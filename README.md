@@ -176,6 +176,15 @@ that library. Install uvr by following its
 [instructions](https://github.com/nbafrank/uvr#installation). Run every script with
 `uvr run`, never bare `Rscript`: bare `Rscript` does not see the project library.
 
+Script 03 scores SOFA with clifR, which needs DuckDB's `icu` extension. DuckDB downloads
+it on first use from `extensions.duckdb.org`, over plain HTTP. On a machine that cannot
+reach that host that way (a secure enclave, or a proxy that carries only HTTPS), put the
+file in DuckDB's extension folder once, for the duckdb version in `uvr.lock` (2.0.0 here):
+download `https://extensions.duckdb.org/v2.0.0/linux_amd64/icu.duckdb_extension.gz`
+(`osx_arm64` on Apple silicon, `windows_amd64` on Windows), unzip it, and save it as
+`~/.duckdb/extensions/v2.0.0/<platform>/icu.duckdb_extension` (on Windows, `~` is the
+user's home folder). DuckDB then loads it from there without downloading.
+
 ### 3. Run the pipeline
 
 One entry point installs the locked packages (`uvr sync`) and runs the stages you
