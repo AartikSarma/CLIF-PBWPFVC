@@ -191,3 +191,54 @@ the report displays.
 - TLC and alveolar volume have about a quarter of PFVC's λ spread, so their
   estimates are imprecise. This is expected, not a failure.
 - Native world: no size signal beyond what synthetic CLIF already contains.
+
+## Amendment 1: the PI's decisions on the first synthetic report (2026-11-28)
+
+These were decided after the first synthetic report, which contained only synthetic
+data, and before any real-site run.
+
+1. **Direct comparison of the alternatives.** For every pair of alternatives (i, j),
+   an encompassing model is fitted for compliance, pressure-support VT and
+   ventilated mortality:
+
+       Y = b0·log PBW + bi·log alt_i + bj·log alt_j + covariates
+
+   Each pair is fitted without adjustment and age-adjusted, on the patients for whom
+   both sizes are valid. The output is the Wald test that each alternative adds to
+   the other, and the AIC of each two-term model on the same sample. The verdict is:
+   - i preferred: i adds to j, and j does not add to i;
+   - j preferred: the reverse;
+   - both add;
+   - not separable: neither adds.
+
+   Pairs are pooled across sites term by term (common effect). The recovery grid
+   reports how often the true size is preferred.
+
+2. **Valid ranges.** Each analysis uses the patients for whom its sizes are defined,
+   instead of one common sample of age ≤ 80:
+   - PFVC and PFVC at 25: GLI 2012, the whole cohort (18–89);
+   - alveolar volume: GLI 2017, to 90;
+   - TLC and FRC: GLI 2021, to 80.
+
+   A head-to-head comparison uses the intersection of the two ranges. The synthetic
+   sites are resampled from the whole cohort, ages 18–89. A planted world whose true
+   size is undefined for a patient leaves that patient out of that world.
+
+3. **Several planted truths.** Each synthetic site is built once per truth (PBW,
+   PFVC, PFVC at 25, alveolar volume, TLC and FRC), as well as the native world. The
+   site analysis, pooling and head-to-head run in every world. The report keeps the
+   PFVC world as the detailed example and adds a truth-by-truth section. The recovery
+   grid adds FRC.
+
+4. **Masking for federated export.** Every file the site analysis writes to
+   `final/surrogate/` is ready to leave the site:
+   - counts of 1 to `min_cell_size − 1` (default 10) are written as "<10";
+   - estimates for a subgroup with fewer patients than that are left blank;
+   - a check before every write refuses an unmasked small count.
+
+   Pooling needs only coefficients, SEs and covariances, so it works from the masked
+   files. This replaces the repository's convention, for this analysis only, of
+   writing raw counts and masking later.
+
+5. **Coupling.** Accepted as proposed: normalised elastance is read beside the
+   coupling diagnostic (Table 4d).
