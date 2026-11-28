@@ -58,7 +58,7 @@
 #   index_dttm, on both clocks) and the previous day's VT/PBW minus it (22_biotrauma_fit.R).
 #   each fit adjusted and unadjusted for age, sex and race
 #
-# Steps, each logged to output/{site}_output/logs/figure4_{stamp}/:
+# Steps, each logged to <output_directory>/{site}/figure4_{stamp}/ (outside the project):
 #   1 build     scripts 01-03 for the ventilated cohort and the no-support cohort,
 #               each only if its derived tables are missing (FORCE_BUILD=1 rebuilds);
 #               for the ventilated cohort 03 runs twice, the second time for the
@@ -204,8 +204,16 @@ DRY <- identical(commandArgs(trailingOnly = TRUE)[1], "--dry-run")
 BASE_SITE <- knob("PBWPFVC_SITE_NAME", jsonlite::fromJSON("config/config.json")$site_name)
 BASE_SITE <- sub("_nosupport$", "", sub("_niv$", "", BASE_SITE))
 if (!nzchar(BASE_SITE)) stop("could not read site_name from config/config.json")
-ROOT    <- file.path("output", paste0(BASE_SITE, "_output"))
-LOG_DIR <- file.path(ROOT, "logs", paste0("figure4_", format(Sys.time(), "%Y%m%d_%H%M%S")))
+# the site's folders, from the configuration every step reads (utils/config.R): the
+# intermediate, results and log folders all sit outside the project (SOP.md). Read for
+# the ventilated cohort; the control's intermediates are controls/nosupport/ below it.
+cfg_env <- new.env()
+Sys.setenv(PBWPFVC_SITE_NAME = BASE_SITE)
+Sys.unsetenv(c("PBWPFVC_COHORT", "PBWPFVC_VTPBW_GATE"))
+source(file.path("utils", "config.R"), local = cfg_env)
+INTERMEDIATE <- cfg_env$config$intermediate_site
+RESULTS      <- cfg_env$config$final_root
+LOG_DIR <- file.path(cfg_env$config$output_directory, BASE_SITE, paste0("figure4_", format(Sys.time(), "%Y%m%d_%H%M%S")))
 if (!DRY) dir.create(LOG_DIR, recursive = TRUE)
 
 # settings every step shares; each step's own settings are added around its run
@@ -304,7 +312,7 @@ build_cohort <- function(cohort, derived) {   # cohort, folder holding its deriv
   # (03), so a ventilated table newer than the control's rebuilds the control.
   icu_ok <- cohort != "nosupport" || file.exists(file.path(derived, "cohort_icu_stays.parquet"))
   own_table <- file.path(derived, "analysis_cross_sectional.parquet")
-  ventilated_table <- file.path(ROOT, "intermediate", "analysis_cross_sectional.parquet")
+  ventilated_table <- file.path(INTERMEDIATE, "analysis_cross_sectional.parquet")
   control_current <- cohort != "nosupport" || !file.exists(own_table) || !file.exists(ventilated_table) ||
     file.mtime(ventilated_table) <= file.mtime(own_table)
   # the ventilated cohort's ungated table comes from a second run of 03, after the gated one
@@ -322,8 +330,8 @@ build_cohort <- function(cohort, derived) {   # cohort, folder holding its deriv
   if (cohort == "imv" && !(built && ungated_current))
     run_step("build_imv_03_variable_derivation_ungated", "code/03_variable_derivation.R", cohort, UNGATED)
 }
-build_cohort("imv",       file.path(ROOT, "intermediate"))
-build_cohort("nosupport", file.path(ROOT, "intermediate", "controls", "nosupport"))
+build_cohort("imv",       INTERMEDIATE)
+build_cohort("nosupport", file.path(INTERMEDIATE, "controls", "nosupport"))
 
 # ---- 2 panels, rebuilt only when something they are built from has changed: a fit made
 #      on an older panel is refitted (22_biotrauma_fit.R compares the times), so an
@@ -346,9 +354,9 @@ build_panel <- function(cohort, derived, panel_env = character(0)) {   # cohort,
   }
   run_step(step_name, "code/21_biotrauma_panel.R", cohort, panel_env)
 }
-build_panel("imv",       file.path(ROOT, "intermediate"))                              # index clock: ventilated all, no lags, channels
-build_panel("imv",       file.path(ROOT, "intermediate"), ICU_CLOCK)                   # icu clock: ventilated on IMV at ICU admission
-build_panel("nosupport", file.path(ROOT, "intermediate", "controls", "nosupport"), ICU_CLOCK)   # icu clock: the control
+build_panel("imv",       INTERMEDIATE)                              # index clock: ventilated all, no lags, channels
+build_panel("imv",       INTERMEDIATE, ICU_CLOCK)                   # icu clock: ventilated on IMV at ICU admission
+build_panel("nosupport", file.path(INTERMEDIATE, "controls", "nosupport"), ICU_CLOCK)   # icu clock: the control
 
 # ---- 2b the ventilated-vs-control mortality contrasts: both cohorts and the control's
 #      icu-clock panel, no fit. Gated and ungated ventilated cohort; channel equality and
@@ -406,7 +414,7 @@ read_centres <- function(center_file, label = "") {
   if (nzchar(sev_center)) message("[", timestamp(), "] severity centres", label, " (ICU-day-0 ventilated mean anchor): ", sev_center)
   list(sev_center = sev_center, markers = anchor_means$marker)
 }
-centres <- read_centres(file.path(ROOT, "final", "injury", paste0("jm_severity_anchor_mean_day0_7d_", BASE_SITE, ".csv")))
+centres <- read_centres(file.path(RESULTS, "injury", paste0("jm_severity_anchor_mean_day0_7d_", BASE_SITE, ".csv")))
 SEV_CENTER <- centres$sev_center
 # the markers each control arm can be read at: those with a centre
 centred_list <- function(markers, centred) paste(intersect(strsplit(markers, ",")[[1]], centred), collapse = ",")
@@ -471,10 +479,10 @@ if (nzchar(CHANNEL_MARKERS) && !"panel_imv" %in% FAILED) {
 #      the gated run's controls refitted by maximum likelihood; only their centre differs.
 if (nzchar(UNGATED_MARKERS)) {
   LME <- c(PBWPFVC_JM_LME_ONLY = "1")
-  build_panel("imv", file.path(ROOT, "intermediate"), UNGATED)
-  build_panel("imv", file.path(ROOT, "intermediate"), c(ICU_CLOCK, UNGATED))
+  build_panel("imv", INTERMEDIATE, UNGATED)
+  build_panel("imv", INTERMEDIATE, c(ICU_CLOCK, UNGATED))
   run_step("anchors_ventilated_ungated", "code/22_biotrauma_fit.R", "imv", c(ventilated_anchor_env, UNGATED))
-  ungated_centres <- read_centres(file.path(ROOT, "final", "ungated", "injury",
+  ungated_centres <- read_centres(file.path(RESULTS, "ungated", "injury",
                                             paste0("jm_severity_anchor_mean_day0_7d_", BASE_SITE, ".csv")), "_ungated")
   ungated_creatinine <- CREATININE && "creatinine" %in% ungated_centres$markers
   fit_arm("ventilated_ungated", "imv", UNGATED_MARKERS, c(UNGATED, LME))
@@ -560,15 +568,15 @@ if (nzchar(UNGATED_MARKERS)) {
 #      entered by double machine learning and by overlap weights. Both cohorts' icu-clock
 #      panels are needed; build_panel() keeps those already up to date.
 if (DML) {
-  build_panel("imv", file.path(ROOT, "intermediate"), c(ICU_CLOCK, UNGATED))
+  build_panel("imv", INTERMEDIATE, c(ICU_CLOCK, UNGATED))
   run_step("dml_contrast", "code/supplement/xsec_dml_contrast.R", "imv", character(0))
   run_step("dml_contrast_ungated", "code/supplement/xsec_dml_contrast.R", "imv", UNGATED)
 }
 
 if (!DRY) {
-  message("\nfigure  -> ", file.path(ROOT, "final", "injury", paste0("biotrauma_fig_main_pfvc_7d_", BASE_SITE, ".pdf")))
-  message("tables  -> ", file.path(ROOT, "final", "injury"), "/, ", file.path(ROOT, "final", "controls"), "/, ",
-          file.path(ROOT, "final", "supplement"), "/ and their ungated twins in ", file.path(ROOT, "final", "ungated"), "/")
+  message("\nfigure  -> ", file.path(RESULTS, "injury", paste0("biotrauma_fig_main_pfvc_7d_", BASE_SITE, ".pdf")))
+  message("tables  -> ", file.path(RESULTS, "injury"), "/, ", file.path(RESULTS, "controls"), "/, ",
+          file.path(RESULTS, "supplement"), "/ and their ungated twins in ", file.path(RESULTS, "ungated"), "/")
   if (length(FAILED)) {
     message("FAILED steps (", length(FAILED), "): ", paste(FAILED, collapse = " "))
     quit(status = 1)
