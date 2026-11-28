@@ -70,8 +70,22 @@ nothing once the alternative is known.
    site A. On real data these rows estimate how much demographic confounding the
    other channels carry.
 
-7. **Recovery (section 9).** See the table: every truth planted 100 times at every
-   site.
+7. **Recovery (section 9; 100 replicates × 5 truths × 3 sites, 1,500 replicates).**
+   - **Compliance** recovers every truth. The true values are covered 93–96% of the
+     time, with and without age adjustment. When PBW is the truth, b1 = 1 and b2 = 0
+     on every alternative, and PBW's coefficient is detected in 83% of sites.
+   - **Mortality with age adjusted, or against the control,** covers the planted
+     effect 93–98% of the time.
+     - Telling PBW and an alternative apart through death has little power: when PBW
+       is the truth, the control contrast rejects b1 = 0 in only 11% of sites.
+   - **Spontaneous tidal volume** covers the truth at sites A and B. At site C the
+     titration trap biases it (b1 ≈ 0.4, b2 ≈ 0.6; coverage 0–18%). That is the
+     planted trap, so the 62–82% average coverage across sites is expected.
+   - **Ranking alternatives.** With PFVC planted, analysing on PFVC at 25 rejects
+     b1 = 0 in only 2% of sites. With TLC planted, analysing on alveolar volume
+     rejects it in 19%. The model separates PBW from lung size, but it does not
+     separate alternatives that differ only by age (PFVC and PFVC at 25), or that are
+     nearly the same variable (TLC and alveolar volume).
 
 ### Deviations from the plan
 
