@@ -73,6 +73,12 @@ coef_table <- function(tab, models, adj_keep = names(SURROGATE_ADJUSTMENTS)) tab
   filter(model %in% models, adjustment %in% adj_keep) %>%
   transmute(site, model, alt = lab[alt], adjustment, n = mask_small(n), b1 = ci(b1, se_b1), b2 = ci(b2, se_b2),
             `p(b1=0)` = f3(p_b1_zero), `p(b2=1)` = f3(p_b2_expected), `SD lambda` = f3(lambda_resid_sd))
+ev_table <- function(tab, models, adj_keep = c("none", "age", "sex", "height")) tab %>%
+  filter(model %in% models, adjustment %in% adj_keep, !is.na(gamma)) %>%
+  transmute(site, model, alt = lab[alt], adjustment,
+            `gamma (95% CI)` = ci(gamma, se_gamma),
+            `E per 0.1 lambda (CI)` = sprintf("%.2f (%.2f)", e_01, e_01_ci),
+            `E per SD lambda (CI)` = sprintf("%.2f (%.2f)", e_sd, e_sd_ci), `SD lambda` = f3(lambda_resid_sd))
 pooled_table <- function(label, channel_, models, adj_keep = c("none", "age", "sex", "height", "race", "age_race")) {
   f <- file.path(root, "All sites", "surrogate", label, paste0("surrogate_pooled_", label, ".csv"))
   if (!file.exists(f)) return(NULL)
@@ -96,6 +102,12 @@ for (p in pools) { t <- pooled_table(p, "compliance", "primary (given log VT)")
 for (p in pools) { t <- pooled_table(p, "compliance", c("naive (coupled)", "healthier lungs (PEEP<=8, SF top third)"), c("none", "age"))
   if (!is.null(t)) md <- c(md, sprintf("**Table 4b (%s, pooled).** The naive model without log VT, and the healthier-lung stratum.", p), "", kable(t), "") }
 for (s in sites[1]) for (nm in c("fig3_compliance", "fig4_compliance_calibration")) { f <- fig(s, nm); if (!is.null(f)) md <- c(md, sprintf("![%s %s](%s)", nm, s, f), "") }
+comp <- rds(sites, "compliance")
+if (!is.null(comp)) md <- c(md, "**Table 4c. PBW's error and compliance, with E-values** (per site; primary model; gamma = -b2 is the change in log Crs per log unit of lambda at a fixed PBW; E-values for RR ~ exp(0.91 d), VanderWeele 2017). Compare with the demographic benchmarks for compliance in Table 6b.", "",
+  kable(ev_table(comp, "primary (given log VT)")), "")
+cp <- rds(c(sites, natives), "coupling")
+if (!is.null(cp)) md <- c(md, "**Table 4d. Coupling diagnostic**: the coefficient on log VT in log Crs (0 = driving pressure follows VT; 1 = it does not, so compliance and Ers x PBW are coupled to the dosing rule by arithmetic). Both synthetic worlds set dP = VT/Crs, so this is 0 by construction here; a real site's value says how far the naive and normalised-elastance readings can be trusted.", "",
+  kable(cp %>% transmute(site, `log VT coefficient` = sprintf("%.3f (SE %.3f)", log_vt_coef, se), n = mask_small(n))), "")
 for (s in natives[1]) { f <- fig(s, "fig4_compliance_calibration"); if (!is.null(f)) md <- c(md, sprintf("Native world (nothing planted), %s: ![calibration native](%s)", s, f), "") }
 
 # ---- 4 elastance ----
@@ -116,14 +128,16 @@ for (p in pools) { t <- pooled_table(p, "psv", c("all minimal support", "PS <= 5
 psv <- rds(sites, "psv")
 if (!is.null(psv)) md <- c(md, "**Table 5b.** Per site, PFVC, no adjustment (site C plants titration of PS towards 7 mL/kg PBW).", "",
   kable(coef_table(psv %>% filter(alt == "pfvc"), c("all minimal support", "PS <= 5", "PS 6-8"), "none")), "")
+if (!is.null(psv)) md <- c(md, "**Table 5c. PBW's error and spontaneous tidal volume, with E-values** (all minimal support).", "",
+  kable(ev_table(psv, "all minimal support")), "")
 f <- fig(sites[length(sites)], "fig5_psv"); if (!is.null(f)) md <- c(md, sprintf("![psv %s](%s)", sites[length(sites)], f), "")
 
 # ---- 6 mortality ----
 mort <- rds(sites, "mortality")
 md <- c(md, "## 6. Mortality (triangulation; confounded by age)", "",
         "Ventilated only: logistic death on log PBW and log alt, log VT and severity. Ventilated vs control: the ventilation-specific terms against the no-support cohort. gamma = -b2 is the error's log-odds per log unit at a fixed PBW; OR per 0.1 log units of lambda; E-values use RR ~ sqrt(OR). Beside them, the observed RR of each demographic (Table 6b): an unmeasured confounder needs only an association of that order with death, because lambda is an exact function of the demographics.", "")
-if (!is.null(mort)) md <- c(md, "**Table 6.** Per site, no adjustment and age-adjusted (the other adjustments are pooled in Table 6c).", "",
-  kable(mort %>% filter(adjustment %in% c("none", "age")) %>%
+if (!is.null(mort)) md <- c(md, "**Table 6.** Per site: unadjusted, and adjusted for age, sex or height one at a time (race and age + race are pooled in Table 6c).", "",
+  kable(mort %>% filter(adjustment %in% c("none", "age", "sex", "height")) %>%
           transmute(site, model, alt = lab[alt], adjustment, deaths = mask_small(n_events),
                     `OR per 0.1 lambda` = ifelse(is.na(gamma), "", sprintf("%.2f (%.2f, %.2f)", exp(0.1 * gamma), exp(0.1 * (gamma - 1.96 * se_gamma)), exp(0.1 * (gamma + 1.96 * se_gamma)))),
                     `E-value (CI)` = ifelse(is.na(e_01), "", sprintf("%.2f (%.2f)", e_01, e_01_ci)),
@@ -131,7 +145,7 @@ if (!is.null(mort)) md <- c(md, "**Table 6.** Per site, no adjustment and age-ad
 bench <- rds(c(sites, natives), "benchmark")
 if (!is.null(bench)) md <- c(md, "**Table 6b.** Observed benchmark RR per SD (age, height) or per group (female, Black).", "",
   kable(bench %>% mutate(rr = f2(rr)) %>% pivot_wider(names_from = demographic, values_from = rr)), "")
-for (p in pools) { t <- pooled_table(p, "mortality", c("ventilated only", "ventilated vs control"), c("none", "age", "sex", "height", "age_race"))
+for (p in pools) { t <- pooled_table(p, "mortality", c("ventilated only", "ventilated vs control"), c("none", "age", "sex", "height", "race", "age_race"))
   if (!is.null(t)) md <- c(md, sprintf("**Table 6c (%s, pooled; b2 = -gamma).**", p), "", kable(t), "") }
 f <- fig(sites[1], "fig7_mortality"); if (!is.null(f)) md <- c(md, sprintf("![mortality](%s)", f), "")
 

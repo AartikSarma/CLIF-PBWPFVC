@@ -59,9 +59,20 @@ ids <- vent$hospitalization_id
 rs <- (if (config$file_type == "parquet") arrow::open_dataset(rs_path) else
          if (config$file_type == "csv") readr::read_csv(rs_path, show_col_types = FALSE) else fst::read_fst(rs_path)) %>%
   select(hospitalization_id, device_category, mode_category, pressure_support_set, peep_set, tidal_volume_obs, minute_vent_obs) %>%
-  filter(hospitalization_id %in% ids, device_category == vocab$device_imv) %>% collect()
+  filter(hospitalization_id %in% ids) %>% collect()
+# Compare on a normalised key (case and whitespace), keep the source values, and report
+# the categories seen, so a site whose spelling differs is visible rather than silently empty.
+norm_key <- function(x) tolower(trimws(x))
+seen <- rs %>% count(device_category, mode_category, name = "rows")
+message("surrogate_extract: device x mode categories among the cohort's rows:")
+print(as.data.frame(seen), row.names = FALSE)
+if (!any(norm_key(rs$device_category) == norm_key(vocab$device_imv), na.rm = TRUE))
+  stop("No device_category matches '", vocab$device_imv, "' for CLIF ", version, "; check the categories above.")
+if (!any(norm_key(rs$mode_category) == norm_key(vocab$mode_ps), na.rm = TRUE))
+  warning("No mode_category matches '", vocab$mode_ps, "' for CLIF ", version, ": no pressure-support rows; check the categories above.")
+rs <- rs %>% filter(norm_key(device_category) == norm_key(vocab$device_imv))
 psv <- rs %>%
-  filter(mode_category == vocab$mode_ps, !is.na(tidal_volume_obs), tidal_volume_obs >= 100, tidal_volume_obs <= 1500,
+  filter(norm_key(mode_category) == norm_key(vocab$mode_ps), !is.na(tidal_volume_obs), tidal_volume_obs >= 100, tidal_volume_obs <= 1500,
          !is.na(pressure_support_set), pressure_support_set <= PS_MAX, !is.na(peep_set), peep_set <= PEEP_MAX) %>%
   group_by(hospitalization_id) %>%
   summarise(psv_vt = median(tidal_volume_obs), psv_ps = median(pressure_support_set),

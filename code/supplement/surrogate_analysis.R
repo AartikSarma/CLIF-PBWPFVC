@@ -21,6 +21,7 @@
 #   surrogate_benchmark_<site>.csv          T7b the observed demographic RRs beside the E-values
 #   surrogate_negative_control_<site>.csv   T8 index creatinine and platelets
 #   surrogate_dosing_<site>.csv             T9 the site's tidal-volume dosing rule
+#   surrogate_coupling_<site>.csv           the coefficient on log VT in log Crs (0 = dP follows VT)
 #   surrogate_co2_<site>.csv                T10 CO2 clearance (exploratory)
 #   surrogate_fig{1..6}_*_<site>.png
 #
@@ -141,6 +142,14 @@ if ("mechanics" %in% blocks) {
              paste("log_vt +", base_mech), expect_b2 = 1, adj_set = c("none", "age"),
              label = "healthier lungs (PEEP<=8, SF top third)")) %>% mutate(site = site, .before = 1)
   write_out(comp, "compliance")
+  # Coupling diagnostic: the coefficient on log VT in log Crs (primary model, PFVC, no
+  # adjustment). 0 = driving pressure follows VT one-for-one, so Crs = VT/dP carries no
+  # VT and Ers x PBW = dP/(VT/PBW) is not coupled to the dosing rule; 1 = driving
+  # pressure does not respond to VT, and compliance and normalised elastance are
+  # coupled to the site's dosing rule by arithmetic.
+  cfit <- stats::lm(stats::as.formula(paste("log_crs ~ log_vt + log(pbw) + log(pfvc) +", base_mech)), data = vm)
+  write_out(tibble(site = site, log_vt_coef = stats::coef(cfit)[["log_vt"]], se = sqrt(stats::vcov(cfit)["log_vt", "log_vt"]),
+                   n = stats::nobs(cfit)), "coupling")
   save_fig(forest(comp, "Compliance: log Crs = b1 log PBW + b2 log alternative (+ covariates). If the alternative is lung size: b1 = 0, b2 = 1", 1),
            "fig3_compliance", 13, 8)
   el <- elastance_gradients(vm, base = "") %>% mutate(site = site, .before = 1)

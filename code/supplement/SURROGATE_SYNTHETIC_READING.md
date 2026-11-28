@@ -28,11 +28,13 @@ nothing once the alternative is known.
    (0, 1) under every single-input adjustment. TLC and alveolar volume give b2 well
    above 1 and b1 below 0: the misspecification pattern. In the native world every
    estimate is near (0, 0).
-   - **Coupling.** The naive model, without log VT, did not favour PBW here. Synthetic
-     CLIF's driving pressure rises about 1:1 with set VT, so coupling cannot appear.
-     On real data, where driving pressure responds less than proportionally, the
-     naive model is expected to move b1 towards the dosing slope. The primary model
-     conditions on log VT for that reason.
+   - **Coupling was not tested.** The naive model, without log VT, did not favour
+     PBW, but it could not have. Both synthetic worlds set driving pressure =
+     VT / Crs, so driving pressure follows VT exactly and there is no coupling to
+     find. On real data, where driving pressure responds less than one-for-one, the
+     naive model is expected to pull b1 towards the site's dosing slope. That is why
+     the primary model conditions on log VT. Table 4d gives the only coupling
+     diagnostic a real site has: the coefficient on log VT in log Crs.
    - **PFVC at 25 cannot be told apart from PFVC.** Analysed on PFVC at 25 with PFVC
      planted, the result is also near (0, 1). The two differ only by GLI's age term,
      which is nearly uncorrelated with log PBW. The two-term model answers PBW against
@@ -42,7 +44,10 @@ nothing once the alternative is known.
 3. **Normalised elastance (Table 4 of section 4).** The planted size leaves almost
    no demographic gradient in log(Ers × size): a sum of squared t of 2–9, against
    530–740 for PBW and 360–1,250 for the other alternatives. This was the most
-   discriminating channel in the synthetic data.
+   discriminating channel here, but it carries the same coupling risk as compliance:
+   Ers × PBW = dP / (VT/PBW). Where driving pressure does not follow VT (Table 4d
+   near 1), a site that doses by mL/kg PBW gives Ers × PBW a flat demographic
+   profile by arithmetic. On real data, read this channel only beside Table 4d.
 
 4. **Spontaneous tidal volume (Table 5).**
    - At sites A and B it recovers (0, 1).
@@ -65,12 +70,23 @@ nothing once the alternative is known.
    - **E-values:** 1.2–1.9 per 0.1 log units. The observed age benchmark is RR 1.5
      per SD. As the plan expected, a bare E-value would mislead here.
 
-6. **Negative-control outcomes and CO2 clearance.** These were not planted. Any
+6. **Standard errors on native outcomes are too small.** Each site draws 4,000
+   patients, with replacement, from the same 2,081, so patients repeat within a site
+   and across sites. Planted outcomes get fresh noise for each copy; native outcomes
+   are copied with the patient. The CIs, p-values and I² are therefore not valid for:
+   - every row in the native world;
+   - the negative controls and CO2 rows at the planted sites.
+
+   For example, native spontaneous VT on TLC has opposite-signed CIs excluding 0 by
+   PS level, which is an artefact of duplicated patients. The planted rows, and the
+   recovery grid, are unaffected.
+
+7. **Negative-control outcomes and CO2 clearance.** These were not planted. Any
    exponent there is synthetic CLIF's own structure, for example platelets on PBW at
    site A. On real data these rows estimate how much demographic confounding the
    other channels carry.
 
-7. **Recovery (section 9; 100 replicates × 5 truths × 3 sites, 1,500 replicates).**
+8. **Recovery (section 9; 100 replicates × 5 truths × 3 sites, 1,500 replicates).**
    - **Compliance** recovers every truth. The true values are covered 93–96% of the
      time, with and without age adjustment. When PBW is the truth, b1 = 1 and b2 = 0
      on every alternative, and PBW's coefficient is detected in 83% of sites.
@@ -87,8 +103,9 @@ nothing once the alternative is known.
      separate alternatives that differ only by age (PFVC and PFVC at 25), or that are
      nearly the same variable (TLC and alveolar volume).
 
-### Deviations from the plan
+### Deviations from the plan, and expectations that failed
 
+**Changed after the first run:**
 - **Healthier-lung stratum.** The plan's "S/F > 315" left no patients, because the
   ventilated cohort is hypoxemic by entry. It was replaced by "PEEP ≤ 8 and S/F in
   the site's top third".
@@ -97,3 +114,27 @@ nothing once the alternative is known.
   inherited synthetic CLIF's 1:1 scaling of driving pressure with its own VT.
 - **Figure 1.** It shows λ centred on the cohort mean, in percent, because the raw
   level of λ is set by units (kg against litres).
+
+**Coded differently from the plan:**
+- **Ventilated-only mortality model.** It has log VT and severity, but no SOFA. Log
+  VT is in it so that the size terms read the denominator of strain.
+- **Control contrast.** It has no separate race and sex terms; the size terms
+  interact with ventilation.
+- **Identifiability table.** It reports the residual SD and the share of λ left,
+  but not the partial R².
+
+**Pre-stated expectations that failed:**
+- *The naive compliance model shows coupling bias towards PBW.* It did not, because
+  the synthetic worlds cannot produce coupling (point 2).
+- *The PS-level check flags the titration trap at site C.* It did not, because the
+  planted titration does not depend on PS level. The trap shows only as between-site
+  heterogeneity.
+
+**Not run:**
+- **Ages 81–89.** Every analysis, including the PFVC rows, uses ages 18–80 (the
+  common sample, because TLC and FRC stop at 80). No full-age sensitivity analysis
+  for PFVC, PFVC at 25 and alveolar volume was run.
+- **Planned exclusions** (`SURROGATE_PLAN.md`, section 3): pressure-control
+  compliance, airway resistance, the late-SBT window and height-error SIMEX.
+- **Other platforms and versions.** CLIF 3.0 (the extract step has its mode map but
+  was not executed), Windows and macOS.

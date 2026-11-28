@@ -61,7 +61,15 @@ check(identical(a1$crs, a2$crs) && identical(a1$deceased, a2$deceased), "the sam
 check(identical(make_site(base, "synth_B", 3)$hospitalization_id, make_site(base, "synth_B", 3)$hospitalization_id), "site resampling is reproducible")
 check(!any(make_site(base, "synth_B", 3)$hospitalization_id %in% base$hospitalization_id), "synthetic sites carry new ids")
 
-message("4. Pooling three identical sites returns the site estimate")
+message("4. E-values agree with the EValue package")
+ev <- EValue::evalues.OLS(est = 0.3, se = 0.1, sd = 1.2, delta = 0.1)
+r <- approx_rr(0.3, 0.1, 0.1, "gaussian", 1.2); e <- evalue_with_ci(r[["rr"]], r[["lo"]], r[["hi"]])
+check(near(e$e_est, ev["E-values", "point"]) && near(e$e_ci, ev["E-values", "lower"]), "continuous outcome: evalues.OLS")
+ev2 <- EValue::evalues.OR(est = exp(0.5), lo = exp(0.5 - 1.96 * 0.2), hi = exp(0.5 + 1.96 * 0.2), rare = FALSE)
+r2 <- approx_rr(0.5, 0.2, 1, "binomial"); e2 <- evalue_with_ci(r2[["rr"]], r2[["lo"]], r2[["hi"]])
+check(near(e2$e_est, ev2["E-values", "point"]) && near(e2$e_ci, ev2["E-values", "lower"]), "common binary outcome: evalues.OR(rare = FALSE)")
+
+message("5. Pooling three identical sites returns the site estimate")
 fe <- metafor::rma(yi = rep(0.8, 3), sei = rep(0.1, 3), method = "EE")
 check(near(as.numeric(fe$b), 0.8) && near(fe$se, 0.1 / sqrt(3)), "common effect of three identical estimates")
 
