@@ -34,8 +34,9 @@
 #                      and the unmeasured severity; gate: only VT/PBW 6-8 enters
 #   Exposure error     sd_lung: true lung size varies about GLI's prediction.
 #                      height_error_cm: charted height is the true height with error.
-#                      denominator: strain follows GLI (gli), GLI at age 25 (age25) or
-#                      GLI without the race term (norace), while the analysis uses GLI
+#                      denominator: strain follows GLI (gli), GLI at age 25 (age25),
+#                      GLI without the race term (norace) or GLI 2021 TLC (tlc), while
+#                      the analysis uses GLI (causal_denominator_sim.R crosses them)
 #
 # The truth a design is scored against is the same in every scenario: the
 # least-squares gradient, on the analysis lambda at a fixed VT/PBW, of each
@@ -89,6 +90,12 @@ confounding_index <- function(patients, index) {
          composite = z(0.6 * z(patients$age10) + 0.8 * female - 0.6 * black + 0.5 * z(patients$height_cm)),
          # the same demographics in exactly GLI's proportions: lambda itself
          gli       = z(patients$ldisc),
+         # the same for the other candidate denominators (causal_denominator_sim.R)
+         gli_age25 = z(patients$ldisc25),
+         tlc       = z(patients$ldisc_tlc),
+         # one input at a time, beyond age and sex
+         black     = black - mean(black[v]),
+         height    = z(patients$height_cm),
          stop("unknown confounding index ", index))
 }
 # The slope per unit of the index that gives the unadjusted model the same lambda
@@ -208,7 +215,8 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
 
   # --- exposure: the lambda strain follows, and the lambda the analysis sees ---
   ld_strain <- switch(sc$denominator, gli = patients$ldisc, age25 = patients$ldisc25, norace = patients$ldisc_norace,
-                      stop("unknown denominator ", sc$denominator))
+                      tlc = patients$ldisc_tlc, stop("unknown denominator ", sc$denominator))
+  if (anyNA(ld_strain[patients$vent == 1])) stop("denominator ", sc$denominator, " is not defined for every patient: subset first")
   if (sc$height_error_cm > 0) {
     if (sc$denominator != "gli") stop("height error is implemented for the GLI denominator only")
     # classical error: charted = true + error. Given the charted height, the true one
@@ -292,7 +300,7 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
   t_death <- rep(NA_real_, n)
   extubated <- rep(FALSE, n)
   grid <- seq(-PRE_DAYS, ON_DAYS + POST_DAYS - GRID_STEP, by = GRID_STEP)
-  out_id <- out_phase <- out_t <- out_y <- vector("list", length(grid))
+  out_id <- out_phase <- out_t <- out_y <- out_s <- vector("list", length(grid))
   for (j in seq_along(grid)) {
     t <- grid[j]
     phase <- rep(NA_integer_, n)
@@ -318,6 +326,9 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
       out_id[[j]] <- drawn; out_phase[[j]] <- phase[drawn]; out_t[[j]] <- tm[drawn]
       out_y[[j]] <- (level + mean_path(tm) + departure(tm) + ar)[drawn] +
         sqrt(1 - sc$ar_share) * sd_now[drawn] * meas_error(length(drawn))
+      # the planted strain effect alone at the same draw: a design fitted to it returns
+      # that design's own estimand (causal_denominator_sim.R)
+      out_s[[j]] <- (ifelse(vent, beta_i * dose, 0) * accrue(vent_time(tm)))[drawn]
     }
     if (t >= 0) {                                 # events take effect at the end of the step
       on <- which(phase == 2L)
@@ -335,7 +346,7 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
     x <- phi * x + sqrt(1 - phi^2) * rnorm(n)
   }
   panel <- data.frame(id = patients$id[unlist(out_id)], phase = c("pre", "on", "post")[unlist(out_phase)],
-                      t = unlist(out_t), y = unlist(out_y), stringsAsFactors = FALSE)
+                      t = unlist(out_t), y = unlist(out_y), y_strain = unlist(out_s), stringsAsFactors = FALSE)
   panel <- panel[patients$id[unlist(out_id)] %in% patients$id[keep], , drop = FALSE]
   panel <- complete_phases(panel)
 
@@ -403,3 +414,38 @@ panel_summaries <- function(panel, patients) {
                          if (sum(d$lag_xx) > 0) sum(d$lag_xy) / sum(d$lag_xx) else NA_real_))
   }))
 }
+
+# ---- Shared by the simulation scripts (causal_testbed.R, causal_denominator_sim.R) ----
+# Monte Carlo summaries of one design in one scenario
+performance <- function(estimate, se, truth, alpha = 0.05) {
+  ok <- !is.na(estimate) & !is.na(se); n <- sum(ok)
+  if (n < 2) return(tibble(n_reps = n))
+  e <- estimate[ok]; s <- se[ok]; tr <- truth[ok]
+  z <- qnorm(1 - alpha / 2)
+  covered <- abs(e - tr) <= z * s; rejected <- abs(e / s) > z
+  emp <- sd(e); model <- sqrt(mean(s^2))
+  tibble(n_reps = n, truth = mean(tr), mean_estimate = mean(e), bias = mean(e - tr), bias_mcse = sd(e - tr) / sqrt(n),
+         empirical_se = emp, empirical_se_mcse = emp / sqrt(2 * (n - 1)), model_se = model,
+         # the model SE relative to the empirical one: below 1, the intervals are too narrow
+         se_ratio = model / emp, coverage = mean(covered), coverage_mcse = sqrt(mean(covered) * (1 - mean(covered)) / n),
+         rejection_rate = mean(rejected), rejection_mcse = sqrt(mean(rejected) * (1 - mean(rejected)) / n),
+         mde_80 = (z + qnorm(0.80)) * emp)
+}
+
+# Separate R processes (not forks), so the same code runs on Windows, macOS and Linux.
+# Every object in the global environment is copied to each worker; NULL for one worker.
+start_workers <- function(workers) {
+  if (workers <= 1) return(NULL)
+  # one thread per process: a multithreaded BLAS in every worker makes them fight for
+  # the same cores and run many times slower than one process alone
+  thread_vars <- c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
+  old_threads <- Sys.getenv(thread_vars, unset = NA)
+  do.call(Sys.setenv, as.list(setNames(rep("1", length(thread_vars)), thread_vars)))
+  cluster <- parallel::makePSOCKcluster(workers)
+  for (v in thread_vars) if (is.na(old_threads[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(old_threads[[v]]), v))
+  invisible(parallel::clusterCall(cluster, function(paths) .libPaths(paths), .libPaths()))
+  invisible(parallel::clusterEvalQ(cluster, suppressPackageStartupMessages({ library(dplyr); library(tibble) })))
+  parallel::clusterExport(cluster, setdiff(ls(globalenv()), c("cluster", "config")), envir = globalenv())
+  cluster
+}
+

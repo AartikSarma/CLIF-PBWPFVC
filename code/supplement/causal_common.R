@@ -187,7 +187,7 @@ load_causal_patients <- function(config) {
                   ~ .x - mean(.x[vent == 1], na.rm = TRUE))) %>%
     select(id, patient_id, arm, vent, t0, t_off_d, stay_end_d, pre_avail_d, death_d, age10, age_z,
            sex_category, race_category, height_cm, pbw, pfvc, ptlc, pva, pfrc, pfvc_age25, crs, peep_set, index_lag_h, sf_ratio_raw = sf_ratio, laer0, lbmi, lpbw, lage, lrest, ldisc, ldisc25, ldisc_norace, ldisc_tlc, ldisc_va, ldisc_frc,
-           fp, lv0, sofa_z, sf_z)
+           fp, lv0, sofa_z, sf_z, sofa_total, vtpbw)
 }
 
 # The patients with lambda on another denominator. `common` keeps only the patients in
@@ -202,6 +202,133 @@ use_denominator <- function(patients, denominator, common = TRUE) {
   out$ldisc <- out[[col]] - mean(out[[col]][out$vent == 1])
   out$ldiff <- (pfvc - mean(pfvc[out$vent == 1])) - out$ldisc
   out
+}
+
+# ---- The cohort, for the manuscript's first table ------------------------------------
+# Aggregates by arm: counts with percentages and medians with quartiles. No outcome is
+# read. A count from 1 to SMALL_CELL - 1 (and its percentage) is masked, as are the
+# quantiles of a group that small.
+SMALL_CELL <- 10L
+describe_causal_cohort <- function(patients, sample_label = "all") {
+  num <- c(age = "age_years", height_cm = "height_cm", pbw_kg = "pbw", pfvc_l = "pfvc", pfvc_age25_l = "pfvc_age25",
+           tlc_l = "ptlc", vt_pbw_ml_kg = "vtpbw", vt_pfvc_ml_l = "vt_pfvc", sofa = "sofa_total", sf_ratio = "sf_ratio_raw")
+  d <- patients
+  d$age_years <- d$age10 * 10
+  d$vt_pfvc <- ifelse(d$vent == 1, d$vtpbw * d$pbw / d$pfvc, NA_real_)
+  mask <- function(n) ifelse(n > 0 & n < SMALL_CELL, NA_real_, n)
+  purrr::map_dfr(split(d, d$arm), function(a) {
+    n_arm <- nrow(a)
+    cats <- list(sex = a$sex_category, race = a$race_category)
+    cat_rows <- purrr::imap_dfr(cats, function(x, v) {
+      tab <- table(x)
+      tibble::tibble(variable = paste0(v, ": ", names(tab)), n = mask(as.numeric(tab)), percent = 100 * mask(as.numeric(tab)) / n_arm)
+    })
+    num_rows <- purrr::imap_dfr(num, function(col, v) {
+      x <- a[[col]]; x <- x[!is.na(x)]
+      ok <- length(x) >= SMALL_CELL
+      tibble::tibble(variable = v, n = mask(length(x)),
+                     median = if (ok) stats::median(x) else NA_real_,
+                     q1 = if (ok) stats::quantile(x, 0.25, names = FALSE) else NA_real_,
+                     q3 = if (ok) stats::quantile(x, 0.75, names = FALSE) else NA_real_)
+    })
+    dplyr::bind_rows(tibble::tibble(variable = "patients", n = mask(n_arm)), cat_rows, num_rows) %>%
+      dplyr::mutate(arm = a$arm[1], sample = sample_label, .before = 1)
+  })
+}
+
+# ---- Which denominator: the three candidates side by side --------------------------
+# PFVC (GLI 2012), PFVC at age 25 (the same equation without its age decline) and TLC
+# (GLI 2021, no race term, defined to age 80). causal_denominator_sim.R plants strain on
+# each and fits the analysis on each; causal_triangulation.R runs the same comparison on
+# a site. Specification fixed in DENOMINATOR_SIM_PROTOCOL.md before any full run.
+DENOMINATOR_CANDIDATES <- c(pfvc = "ldisc", pfvc_age25 = "ldisc25", tlc = "ldisc_tlc")
+# The patients in whom every candidate is defined, with each candidate's lambda centred
+# on the ventilated as l_<candidate>.
+candidate_lambdas <- function(patients) {
+  ok <- stats::complete.cases(patients[unname(DENOMINATOR_CANDIDATES)])
+  out <- patients[ok, , drop = FALSE]
+  for (nm in names(DENOMINATOR_CANDIDATES)) {
+    x <- out[[DENOMINATOR_CANDIDATES[[nm]]]]
+    out[[paste0("l_", nm)]] <- x - mean(x[out$vent == 1])
+  }
+  out
+}
+# the same patients with the analysis lambda (ldisc) set to one candidate
+with_denominator <- function(patients, candidate) {
+  patients$ldisc <- patients[[paste0("l_", candidate)]]
+  patients
+}
+# A design with all three candidates in place of lambda, wherever lambda enters
+joint_denominator_design <- function(design) {
+  terms <- paste0("l_", names(DENOMINATOR_CANDIDATES))
+  design$formula <- gsub("\\bldisc\\b", paste0("(", paste(terms, collapse = " + "), ")"), design$formula)
+  design$target <- sub("ldisc", terms[1], design$target, fixed = TRUE)
+  design
+}
+# What is left of each candidate's lambda to estimate from, before any outcome is read:
+# its SD in the ventilated, its correlation with the others, and the share of its SD
+# left after each input a design frees (the free_* rungs), after all four, and after
+# the adjusted design's demographics (age, sex, race; height left in).
+denominator_identifiability <- function(patients) {
+  v <- patients[patients$vent == 1, , drop = FALSE]
+  cands <- names(DENOMINATOR_CANDIDATES)
+  controls <- c(age = "splines::ns(age10, 4)", sex = "sex_category", race = "race_category",
+                height = "splines::ns(height_cm, 3)",
+                adjusted = "splines::ns(age10, 4) + sex_category + race_category",
+                all_four = "splines::ns(age10, 4) + sex_category + race_category + splines::ns(height_cm, 3)")
+  purrr::map_dfr(cands, function(nm) {
+    x <- v[[paste0("l_", nm)]]
+    left <- vapply(controls, function(rhs) stats::sd(stats::resid(stats::lm(stats::as.formula(paste("x ~", rhs)), data = v))) / stats::sd(x), numeric(1))
+    others <- setdiff(cands, nm)
+    tibble::tibble(candidate = nm, n_ventilated = length(x), sd_lambda = stats::sd(x),
+                   cor_with = paste0(others, " ", sprintf("%.3f", vapply(others, function(o) stats::cor(x, v[[paste0("l_", o)]]), numeric(1))), collapse = "; "),
+                   !!!stats::setNames(as.list(left), paste0("sd_left_after_", names(controls))))
+  })
+}
+
+# The denominator comparison for each of `designs` on one panel. One row per design and
+# candidate:
+#   estimate, se, resid_sd   the design fitted with that candidate alone
+#   selected                 the candidate with the smallest residual SD (the best
+#                            single-denominator fit; with the same other terms this
+#                            is the largest t on the least-squares scale)
+#   joint_estimate, joint_se the candidate's gradient with all three in one model
+#   p_sufficient             Wald test, 2 df, that the OTHER two candidates add nothing
+#                            beside this one: small p rejects this candidate as the
+#                            whole denominator
+#   p_any                    Wald test, 3 df, that all three are zero
+#   joint_ok                 FALSE where the three cannot be separated in this design
+#                            (a candidate dropped as collinear, or not estimable)
+fit_denominator_comparison <- function(designs, patients, panel, family = "gaussian") {
+  cands <- names(DENOMINATOR_CANDIDATES)
+  purrr::map_dfr(seq_len(nrow(designs)), function(i) {
+    d <- designs[i, ]
+    single <- purrr::map_dfr(cands, function(nm) {
+      pats <- with_denominator(patients, nm)
+      prep <- prepare_design(d, pats, panel, raw = family == "poisson")
+      fit_design(prep, if (prep$ok) align_outcome(prep, panel) else NULL, family) %>%
+        dplyr::transmute(candidate = nm, estimate, se, resid_sd)
+    })
+    single$selected <- !is.na(single$resid_sd) & single$resid_sd == suppressWarnings(min(single$resid_sd, na.rm = TRUE))
+    jd <- joint_denominator_design(d)
+    prep <- prepare_design(jd, patients, panel, raw = family == "poisson")
+    fit <- if (prep$ok) fit_coefs(prep, align_outcome(prep, panel), family) else NULL
+    targets <- vapply(cands, function(nm) sub("ldisc", paste0("l_", nm), d$target, fixed = TRUE), character(1))
+    pos <- if (is.null(fit)) rep(NA_integer_, 3) else
+      vapply(targets, function(tg) { w <- which(sorted_term(names(fit$beta)) == sorted_term(tg)); if (length(w) == 1) w else NA_integer_ }, integer(1))
+    joint_ok <- !anyNA(pos)
+    single$joint_estimate <- NA_real_; single$joint_se <- NA_real_; single$p_sufficient <- NA_real_
+    p_any <- NA_real_
+    if (joint_ok) {
+      b <- fit$beta[pos]; V <- fit$V[pos, pos]
+      wald <- function(idx) { w <- tryCatch(as.numeric(t(b[idx]) %*% solve(V[idx, idx, drop = FALSE], b[idx])), error = function(e) NA_real_)
+                              stats::pchisq(w, length(idx), lower.tail = FALSE) }
+      single$joint_estimate <- d$sign * unname(b); single$joint_se <- sqrt(diag(V))
+      single$p_sufficient <- vapply(seq_along(cands), function(k) wald(setdiff(seq_along(cands), k)), numeric(1))
+      p_any <- wald(seq_along(cands))
+    }
+    tibble::tibble(design = d$design, single, p_any = p_any, joint_ok = joint_ok)
+  })
 }
 
 # the phase of a time t (days from t0)
