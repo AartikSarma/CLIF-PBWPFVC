@@ -300,36 +300,8 @@ run_jobs <- function(jobs, fun, ...) {
 # replicate r of cell c always has the same seed, whatever the number of workers
 seed_for <- function(cell, rep) TESTBED_SEED + 100000L * cell + rep
 
-# Monte Carlo summaries of one design in one scenario
-performance <- function(estimate, se, truth) {
-  ok <- !is.na(estimate) & !is.na(se); n <- sum(ok)
-  if (n < 2) return(tibble(n_reps = n))
-  e <- estimate[ok]; s <- se[ok]; tr <- truth[ok]
-  covered <- abs(e - tr) <= z_crit * s; rejected <- abs(e / s) > z_crit
-  emp <- sd(e); model <- sqrt(mean(s^2))
-  tibble(n_reps = n, truth = mean(tr), mean_estimate = mean(e), bias = mean(e - tr), bias_mcse = sd(e - tr) / sqrt(n),
-         empirical_se = emp, empirical_se_mcse = emp / sqrt(2 * (n - 1)), model_se = model,
-         # the model SE relative to the empirical one: below 1, the intervals are too narrow
-         se_ratio = model / emp, coverage = mean(covered), coverage_mcse = sqrt(mean(covered) * (1 - mean(covered)) / n),
-         rejection_rate = mean(rejected), rejection_mcse = sqrt(mean(rejected) * (1 - mean(rejected)) / n),
-         mde_80 = (z_crit + qnorm(0.80)) * emp)
-}
-
-# Separate R processes (not forks), so the same code runs on Windows, macOS and Linux.
-cluster <- NULL
-if (WORKERS > 1) {
-  # one thread per process: a multithreaded BLAS in every worker makes them fight for
-  # the same cores and run many times slower than one process alone
-  thread_vars <- c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
-  old_threads <- Sys.getenv(thread_vars, unset = NA)
-  do.call(Sys.setenv, as.list(setNames(rep("1", length(thread_vars)), thread_vars)))
-  cluster <- parallel::makePSOCKcluster(WORKERS)
-  for (v in thread_vars) if (is.na(old_threads[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(old_threads[[v]]), v))
-  on.exit(parallel::stopCluster(cluster), add = TRUE)
-  invisible(parallel::clusterCall(cluster, function(paths) .libPaths(paths), .libPaths()))
-  invisible(parallel::clusterEvalQ(cluster, suppressPackageStartupMessages({ library(dplyr); library(tibble) })))
-  parallel::clusterExport(cluster, setdiff(ls(globalenv()), c("cluster", "config")))
-}
+# Separate R processes (not forks): causal_generator.R, start_workers()
+cluster <- start_workers(WORKERS)
 
 # A stage's result for one marker: read from the checkpoint when resuming and the
 # settings match, otherwise computed (value is evaluated only then) and saved.

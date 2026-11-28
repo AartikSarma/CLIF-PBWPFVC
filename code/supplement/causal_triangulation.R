@@ -121,6 +121,14 @@
 #                                                  and log BMI (fit_aeration())
 #   causal_triangulation_compliance_scaling_<site>.csv  log Crs on log PBW and each
 #                                                  predicted volume (compliance_scaling())
+#   causal_triangulation_denominator_comparison_<site>.csv  PFVC, PFVC at age 25 and TLC
+#                                                  alone and in one model, with the
+#                                                  selected candidate and sufficiency
+#                                                  tests (fit_denominator_comparison())
+#   causal_triangulation_cohort_<site>.csv         the cohort by arm (counts, medians;
+#                                                  counts under 10 masked), no outcome
+#   causal_triangulation_denominator_identifiability_<site>.csv  what is left of each
+#                                                  candidate's lambda to estimate from
 #   causal_triangulation_age_mediation_<site>.csv  lambda split into its age part and
 #                                                  the rest (fit_age_mediation())
 #   causal_triangulation_<site>.pdf
@@ -178,7 +186,12 @@ fit_encompassing <- function(design, pats, panel, family) {
 }
 
 estimates <- list(); phases <- list(); rule <- list(); denominators <- list(); timecourse <- list(); pbw_separate <- list()
-age_mediation <- list(); aeration <- list()
+age_mediation <- list(); aeration <- list(); denominator_comparison <- list()
+# the three candidate denominators side by side (DENOMINATOR_SIM_PROTOCOL.md): the
+# patients with every candidate defined, and what is left of each lambda to estimate
+# from, before any outcome is read
+candidate_patients <- candidate_lambdas(patients)
+COMPARISON_DESIGNS <- c("unadjusted", "control_did", "off_reversal")
 for (marker in MARKERS) {
   m <- CAUSAL_MARKERS[CAUSAL_MARKERS$marker == marker, ]
   panel <- load_causal_outcome(config, patients, marker)
@@ -211,6 +224,10 @@ for (marker in MARKERS) {
       }
       denominators[[paste(marker, v, den)]] <- rows %>% mutate(marker = marker, vtpbw = v, denominator = den, .before = 1)
     }
+    denominator_comparison[[paste(marker, v)]] <- fit_denominator_comparison(
+      designs[[v]] %>% filter(design %in% COMPARISON_DESIGNS), candidate_patients,
+      panel[panel$id %in% candidate_patients$id, , drop = FALSE], m$family) %>%
+      mutate(marker = marker, vtpbw = v, injury_sign = m$injury_sign, .before = 1)
     timecourse[[paste(marker, v)]] <- map_dfr(TIMECOURSE_DESIGNS, function(dn)
       fit_time_course(designs[[v]] %>% filter(design == dn), patients, panel, m$family)) %>%
       mutate(marker = marker, vtpbw = v, injury_sign = m$injury_sign, .before = 1)
@@ -234,6 +251,13 @@ rule <- bind_rows(rule) %>% mutate(site = site_name, cohort = cohort, .before = 
 denominators <- bind_rows(denominators) %>% with_interval() %>%
   select(site, cohort, marker, vtpbw, denominator, design, estimate, se, conf_low, conf_high, p_value, resid_sd,
          pfvc_extra, pfvc_extra_se, p_candidate_enough, p_pfvc_enough, n_patients, n_obs)
+denominator_comparison <- bind_rows(denominator_comparison) %>% with_interval() %>%
+  select(site, cohort, marker, vtpbw, design, candidate, estimate, se, conf_low, conf_high, p_value, resid_sd, selected,
+         joint_estimate, joint_se, p_sufficient, p_any, joint_ok, injury_sign)
+cohort_table <- bind_rows(describe_causal_cohort(patients, "all"), describe_causal_cohort(candidate_patients, "every candidate defined (age <= 80)")) %>%
+  mutate(site = site_name, cohort = cohort, .before = 1)
+den_identifiability <- denominator_identifiability(candidate_patients) %>%
+  mutate(site = site_name, cohort = cohort, n_left_out_no_tlc = nrow(patients) - nrow(candidate_patients), .before = 1)
 timecourse <- bind_rows(timecourse) %>% with_interval() %>%
   select(site, cohort, marker, vtpbw, design, quantity, window, from, to, estimate, se, conf_low, conf_high, p_value, n_patients, n_obs)
 phases <- bind_rows(phases) %>% mutate(site = site_name, .before = 1)
@@ -249,6 +273,9 @@ out_file <- function(name, ext = "csv") file.path(final_dir, paste0("causal_tria
 write_csv(estimates, out_file("estimates_"))
 write_csv(rule, out_file("rule_"))
 write_csv(denominators, out_file("denominators_"))
+write_csv(denominator_comparison, out_file("denominator_comparison_"))
+write_csv(den_identifiability, out_file("denominator_identifiability_"))
+write_csv(cohort_table, out_file("cohort_"))
 write_csv(timecourse, out_file("timecourse_"))
 write_csv(phases, out_file("phases_"))
 write_csv(pbw_separate, out_file("pbw_separate_"))

@@ -20,6 +20,11 @@
 #   8. the VT/PBW gradient equals the lambda gradient when strain is planted
 #   9. injury and death as states: the thresholds, who is left out, which transition
 #      each patient's events are counted in, and the gradients of a simulated site
+#  14. the denominator crossing (causal_denominator_sim.R): with strain planted on
+#      each candidate and no noise, the matched analysis returns the planted effect,
+#      every design's estimate equals its own estimand (the fit to y_strain) on every
+#      analysis denominator, and the joint comparison returns the planted effect on
+#      the true candidate, zero on the others, and selects it
 # Stops at the first failure; prints "all tests passed" otherwise.
 #
 # Usage: uvr run code/supplement/causal_tests.R
@@ -51,6 +56,8 @@ fab$fp <- ifelse(fab$sex_category == "Female", -1, 1) * 0.004 * (fab$height_cm -
 fab$ldisc <- fab$fp + 0.045 * fab$age10 + 0.05 * (fab$sex_category == "Female") + 0.12 * (fab$race_category == "BLACK")
 fab$ldisc <- fab$ldisc - mean(fab$ldisc[fab$vent == 1])
 fab$ldisc25 <- fab$ldisc - 0.045 * (fab$age10 - mean(fab$age10)); fab$ldisc_norace <- fab$ldisc - 0.12 * (fab$race_category == "BLACK")
+# a TLC-like lambda: mostly the height piece, a small age term, no race term
+fab$ldisc_tlc <- 0.6 * fab$fp + 0.01 * fab$age10 + 0.03 * (fab$sex_category == "Female"); fab$ldisc_tlc <- fab$ldisc_tlc - mean(fab$ldisc_tlc[fab$vent == 1])
 fab$pbw <- 60; fab$age_z <- as.numeric(scale(fab$age10))
 fab$lv0 <- ifelse(fab$vent == 1, rnorm(n, 0, 0.08), 0); fab$lv0[fab$vent == 1] <- fab$lv0[fab$vent == 1] - mean(fab$lv0[fab$vent == 1])
 fab$sofa_z <- rnorm(n); fab$sf_z <- rnorm(n)
@@ -354,5 +361,37 @@ check(max(abs(e_frame$C - e_pan$C_true[match(paste(e_frame$id, e_frame$t), paste
       "the frame's C is the time integral of log VT about the patient's own mean")
 e_fit <- fit_longitudinal(e_frame, c("C", "C_lead", "K"))
 check(abs(e_fit$beta[["C"]] + 0.07) < 1e-6 && abs(e_fit$beta[["C_lead"]]) < 1e-6, "records to estimate: the planted effect, and none on future tidal volume")
+
+# ---- 14. the denominator crossing -----------------------------------------------------------------
+message("14. Strain on each candidate denominator, analysed on each")
+fab_c <- candidate_lambdas(fab)
+check(nrow(fab_c) == nrow(fab) && all(abs(colMeans(fab_c[fab_c$vent == 1, paste0("l_", names(DENOMINATOR_CANDIDATES))])) < 1e-12),
+      "candidate_lambdas keeps everyone with every candidate and centres each on the ventilated")
+den_designs <- causal_designs(vtpbw = TRUE) %>% filter(design %in% c("unadjusted", "adjusted", "control_did", "within_onoff", "off_reversal", "free_age_did", "free_sex_did"))
+cmp_designs <- den_designs %>% filter(design %in% c("unadjusted", "control_did"))
+for (den in names(DENOMINATOR_CANDIDATES)) {
+  gen <- c(pfvc = "gli", pfvc_age25 = "age25", tlc = "tlc")[[den]]
+  ex <- simulate_site(fab_c, fab_calib(0), scenario(beta = -0.15, denominator = gen, base = "matched"), sign = -1, seed = 140)
+  own <- fit_all_designs(den_designs, with_denominator(ex$patients, den), ex$panel)
+  check(max(abs(own$estimate + 0.15)) < 1e-6, paste0(den, ": the matched analysis returns the planted effect in every design"))
+  worst <- 0
+  for (an in names(DENOMINATOR_CANDIDATES)) {
+    pats <- with_denominator(ex$patients, an)
+    for (i in seq_len(nrow(den_designs))) {
+      prep <- prepare_design(den_designs[i, ], pats, ex$panel)
+      if (!prep$ok) next
+      e <- fit_design(prep, align_outcome(prep, ex$panel))$estimate; tr <- fit_design(prep, align_outcome(prep, ex$panel, "y_strain"))$estimate
+      worst <- max(worst, abs(e - tr))
+    }
+  }
+  check(worst < 1e-8, paste0(den, ": without noise every design's estimate is its own estimand on every analysis denominator"))
+  cmp <- fit_denominator_comparison(cmp_designs, ex$patients, ex$panel)
+  ok_joint <- all(cmp$joint_ok) && max(abs(cmp$joint_estimate[cmp$candidate == den] + 0.15)) < 1e-6 &&
+    max(abs(cmp$joint_estimate[cmp$candidate != den])) < 1e-6
+  check(ok_joint, paste0(den, ": the joint model returns the planted effect on the true candidate and zero on the others"))
+  check(all(cmp$selected == (cmp$candidate == den)), paste0(den, ": the comparison selects the true candidate"))
+}
+idx <- sapply(c("gli_age25", "tlc", "black", "height"), function(k) mean(confounding_index(fab_c, k)[fab_c$vent == 1]))
+check(max(abs(idx)) < 1e-12, "the new confounding indices are centred on the ventilated")
 
 message("\nall tests passed")
