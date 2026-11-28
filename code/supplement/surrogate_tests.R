@@ -1,0 +1,68 @@
+# =============================================================================
+# Unit tests for the surrogate analysis (synthetic CLIF only)
+# =============================================================================
+# Run after surrogate_extract.R on synthetic CLIF:  uvr run code/supplement/surrogate_tests.R
+# Prints "all surrogate tests passed" or stops at the first failure.
+# =============================================================================
+
+suppressPackageStartupMessages({ library(dplyr); library(arrow) })
+source("utils/config.R")
+source(file.path("code", "supplement", "surrogate_common.R"))
+source(file.path("code", "supplement", "surrogate_generator.R"))
+if (!identical(config$base_site, "synthetic_clif")) stop("surrogate_tests.R runs on synthetic CLIF only.")
+
+check <- function(ok, what) { if (!isTRUE(ok)) stop("FAILED: ", what); message("  ok  ", what) }
+near <- function(a, b, tol = 1e-6) isTRUE(all(abs(a - b) < tol))
+
+base <- common_sample(prepare_surrogate(arrow::read_parquet(file.path(config$intermediate_site, "analysis_surrogate.parquet"))))
+native <- make_site(base, "synth_A", 1)
+mech_base <- "log_vt + peep_set + zlsf + ns(bmi, 3)"
+prep <- function(d) d %>% mutate(log_vt = log(tidal_volume_set))
+
+message("1. Exact recovery without noise or rounding")
+for (truth in c("pfvc", "pfvc_age25", "pva", "ptlc")) {
+  d <- prep(plant(native, "synth_A", truth, 2, noise = FALSE, round = FALSE))
+  v <- d[d$cohort == "vent", ]
+  vm <- v %>% filter(!is.na(crs)) %>% mutate(log_crs = log(crs))
+  f <- fit_two_size(vm, "log_crs", truth, "none", mech_base)
+  check(near(f$b1, 0) && near(f$b2, 1), paste("compliance, truth", truth, ": b1 = 0, b2 = 1"))
+  fa <- fit_two_size(vm, "log_crs", truth, "age", mech_base)
+  check(near(fa$b1, 0) && near(fa$b2, 1), paste("compliance, truth", truth, ", age-adjusted: b1 = 0, b2 = 1"))
+  vp <- v %>% filter(!is.na(psv_vt)) %>% mutate(log_psv = log(psv_vt))
+  p <- fit_two_size(vp, "log_psv", truth, "none", "psv_ps + psv_peep")
+  check(near(p$b1, 0) && near(p$b2, 1), paste("pressure-support VT, truth", truth, ": b1 = 0, b2 = 1"))
+  m <- suppressWarnings(stats::glm(stats::as.formula("deceased ~ log_pbw + log(get(truth)) + log_vt + zlsf + ns(age, 4)"),
+                                   data = v, family = stats::quasibinomial()))
+  check(near(stats::coef(m)[[3]], -PLANT_DEFAULTS$death_strain, 1e-5) && near(stats::coef(m)[[2]], 0, 1e-5),
+        paste("mortality, truth", truth, ": b2 = -strain, b1 = 0 (age-adjusted)"))
+}
+d <- prep(plant(native, "synth_A", "pbw", 2, noise = FALSE, round = FALSE))
+vm <- d[d$cohort == "vent", ] %>% filter(!is.na(crs)) %>% mutate(log_crs = log(crs))
+for (a in names(SURROGATE_SIZES)) {
+  f <- fit_two_size(vm, "log_crs", a, "none", mech_base)
+  check(near(f$b1, 1) && near(f$b2, 0), paste("compliance, truth PBW, analysed on", a, ": b1 = 1, b2 = 0"))
+}
+
+message("2. The titration trap at site C pulls pressure-support VT towards PBW")
+nc <- make_site(base, "synth_C", 1)
+dc <- prep(plant(nc, "synth_C", "pfvc", 2, noise = FALSE, round = FALSE))
+vp <- dc[dc$cohort == "vent", ] %>% filter(!is.na(psv_vt)) %>% mutate(log_psv = log(psv_vt))
+p <- fit_two_size(vp, "log_psv", "pfvc", "none", "psv_ps + psv_peep")
+check(near(p$b1, 0.4) && near(p$b2, 0.6), "site C: b1 = titration share (0.4), b2 = 1 - 0.4")
+
+message("3. Refusals, E-values, masking, reproducibility")
+check(inherits(try(adjustment_terms("sex_height"), silent = TRUE), "try-error"), "sex + height adjustment is refused")
+check(inherits(try(adjustment_terms("all"), silent = TRUE), "try-error"), "all-inputs adjustment is refused")
+check(near(evalue_rr(2), 2 + sqrt(2)) && near(evalue_rr(0.5), 2 + sqrt(2)), "E-value of RR 2 (and 1/2) is 2 + sqrt(2)")
+check(evalue_with_ci(1.5, 0.9, 2.5)$e_ci == 1, "E-value of a CI crossing 1 is 1")
+check(identical(mask_small(c(0, 3, 10, NA)), c("0", "<10", "10", NA)), "counts 1-9 are masked")
+a1 <- plant(native, "synth_A", "pfvc", 7); a2 <- plant(native, "synth_A", "pfvc", 7)
+check(identical(a1$crs, a2$crs) && identical(a1$deceased, a2$deceased), "the same seed gives the same site")
+check(identical(make_site(base, "synth_B", 3)$hospitalization_id, make_site(base, "synth_B", 3)$hospitalization_id), "site resampling is reproducible")
+check(!any(make_site(base, "synth_B", 3)$hospitalization_id %in% base$hospitalization_id), "synthetic sites carry new ids")
+
+message("4. Pooling three identical sites returns the site estimate")
+fe <- metafor::rma(yi = rep(0.8, 3), sei = rep(0.1, 3), method = "EE")
+check(near(as.numeric(fe$b), 0.8) && near(fe$se, 0.1 / sqrt(3)), "common effect of three identical estimates")
+
+message("all surrogate tests passed")
