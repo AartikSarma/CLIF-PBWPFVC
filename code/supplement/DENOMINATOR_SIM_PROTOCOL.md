@@ -248,3 +248,9 @@ manuscript's tables and figures (MANUSCRIPT_ANALYSIS_PLAN.md).
 
 These and this protocol are fixed before any of them is run on real data. At every
 other site, all of it is outcome-blind.
+
+## 11. Results
+
+Results of the first full run on synthetic CLIF are reported in
+`DENOMINATOR_SIM_RESULTS.md`, apart from this protocol and marked as not
+pre-specified. Nothing above was changed after that run.

@@ -169,7 +169,7 @@ if (!is.null(sim_op)) {
     geom_text(aes(label = sprintf("%.0f", 100 * injury_rate)), size = 2) +
     facet_grid(marker ~ analysis_denominator) +
     scale_fill_gradient(low = "white", high = "#B2182B", limits = c(0, 1), labels = scales::percent, name = "Significant,\ndirection of injury") +
-    labs(x = NULL, y = NULL, caption = "Share of simulated sites (%). Negative and inseparable scenarios should be near 2.5; positive ones near 100. VT/PBW held.") +
+    labs(x = NULL, y = NULL, caption = "Share of simulated sites (%). A valid design is near 2.5 in negative scenarios; inseparable scenarios have no target. VT/PBW held. free_age is in S3.") +
     theme_bw(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
   emit_figure(p, "figure2_simulation", "Planted-truth simulation: share of sites significant in the direction of injury, by scenario, design and analysis denominator",
               "causal_denominator_sim_operating_", width = 12, height = 9)
