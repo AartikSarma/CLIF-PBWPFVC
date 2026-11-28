@@ -19,6 +19,7 @@
 #   surrogate_elastance_<site>.csv          T6 demographic gradients of log(Ers x size)
 #   surrogate_mortality_<site>.csv          T7 death, ventilated only and ventilated vs control, with E-values
 #   surrogate_benchmark_<site>.csv          T7b the observed demographic RRs beside the E-values
+#   surrogate_headtohead_<site>.csv         T7c every pair of alternatives in one model (amendment 1)
 #   surrogate_negative_control_<site>.csv   T8 index creatinine and platelets
 #   surrogate_dosing_<site>.csv             T9 the site's tidal-volume dosing rule
 #   surrogate_coupling_<site>.csv           the coefficient on log VT in log Crs (0 = dP follows VT)
@@ -26,7 +27,7 @@
 #   surrogate_fig{1..6}_*_<site>.png
 #
 # Settings: PBWPFVC_SURROGATE_BLOCKS (default all) = comma list of
-#   distribution, mechanics, psv, mortality, other. A real site may run the
+#   distribution, mechanics, psv, mortality, headtohead, other. A real site may run the
 #   outcome-free blocks (distribution) before the others.
 # =============================================================================
 
@@ -36,17 +37,22 @@ source(file.path("code", "supplement", "surrogate_common.R"))
 
 site <- config$site_name
 out_dir <- final_dir_for("surrogate")
-blocks <- strsplit(Sys.getenv("PBWPFVC_SURROGATE_BLOCKS", "distribution,mechanics,psv,mortality,other"), ",")[[1]]
+blocks <- strsplit(Sys.getenv("PBWPFVC_SURROGATE_BLOCKS", "distribution,mechanics,psv,mortality,headtohead,other"), ",")[[1]]
 src <- file.path(config$intermediate_site, "analysis_surrogate.parquet")
 if (!file.exists(src)) stop("Missing ", src, "; run code/supplement/surrogate_extract.R first.")
 raw <- arrow::read_parquet(src)
-d_all <- add_severity(common_sample(prepare_surrogate(raw)))
+d_all <- add_severity(valid_cohort(prepare_surrogate(raw)))
 vent <- d_all %>% filter(cohort == "vent") %>% mutate(log_vt = log(tidal_volume_set))
 ctrl <- d_all %>% filter(cohort == "control")
-message("surrogate_analysis [", site, "]: ", nrow(vent), " ventilated, ", nrow(ctrl), " controls in the common sample (of ",
+message("surrogate_analysis [", site, "]: ", nrow(vent), " ventilated, ", nrow(ctrl), " controls with PBW and PFVC defined (of ",
         sum(raw$cohort == "vent"), " and ", sum(raw$cohort == "control"), ")")
 
-write_out <- function(x, name) { readr::write_csv(x, file.path(out_dir, paste0("surrogate_", name, "_", site, ".csv"))); invisible(x) }
+# Every file written here is ready to leave the site (amendment 1): small counts masked,
+# and a check refuses any table that still holds one.
+min_cell <- suppressWarnings(as.integer(config$min_cell_size %||% MIN_CELL)); if (is.na(min_cell)) min_cell <- MIN_CELL
+write_out <- function(x, name, group_estimates = character()) {
+  x <- assert_export_safe(mask_export(x, min_cell, group_estimates), min_cell, name)
+  readr::write_csv(x, file.path(out_dir, paste0("surrogate_", name, "_", site, ".csv"))); invisible(x) }
 save_fig <- function(p, name, w = 10, h = 6) ggsave(file.path(out_dir, paste0("surrogate_", name, "_", site, ".png")), p, width = w, height = h, dpi = 150)
 alts <- names(SURROGATE_SIZES)
 adjs <- names(SURROGATE_ADJUSTMENTS)
@@ -59,7 +65,8 @@ grid_fit <- function(data, outcome, base, family = "gaussian", expect_b2 = NA_re
 cohort_tab <- d_all %>% group_by(cohort) %>% summarise(
   n = n(), age_mean = mean(age), female_n = sum(female == 1), black_n = sum(race3 == "Black"), other_race_n = sum(race3 == "Other"),
   height_mean = mean(height_cm), pbw_mean = mean(pbw), pfvc_mean = mean(pfvc), pfvc_age25_mean = mean(pfvc_age25),
-  pva_mean = mean(pva), ptlc_mean = mean(ptlc), pfrc_mean = mean(pfrc),
+  pva_mean = mean(pva, na.rm = TRUE), ptlc_mean = mean(ptlc, na.rm = TRUE), pfrc_mean = mean(pfrc, na.rm = TRUE),
+  age_over_80_n = sum(age > 80), with_tlc_n = sum(!is.na(ptlc)),
   vt_mean = mean(tidal_volume_set, na.rm = TRUE), vtpbw_mean = mean(tidal_volume_set / pbw, na.rm = TRUE),
   with_compliance_n = sum(!is.na(crs)), with_psv_n = sum(!is.na(psv_vt)), deaths_n = sum(deceased == 1, na.rm = TRUE),
   .groups = "drop") %>% mutate(site = site, .before = 1)
@@ -69,11 +76,11 @@ write_out(cohort_tab, "cohort")
 if ("distribution" %in% blocks) {
   dv <- vent %>% mutate(
     height_band = cut(height_cm, c(-Inf, 160, 170, 180, Inf), labels = c("<160", "160-169", "170-179", ">=180"), right = FALSE),
-    age_band = cut(age, c(-Inf, 40, 60, 70, Inf), labels = c("18-39", "40-59", "60-69", "70-80"), right = FALSE),
+    age_band = cut(age, c(-Inf, 40, 60, 70, 80, Inf), labels = c("18-39", "40-59", "60-69", "70-79", "80-89"), right = FALSE),
     sex = ifelse(female == 1, "Female", "Male"))
   groupings <- list(sex_height = c("sex", "height_band"), age = "age_band", race = "race3", all = character())
   dist <- purrr::map_dfr(names(groupings), function(g) purrr::map_dfr(alts, function(a) {
-    dv %>% mutate(lambda = log(pbw / .data[[a]]), lambda_c = 100 * (lambda - mean(lambda)),
+    dv %>% filter(size_ok(dv, a)) %>% mutate(lambda = log(pbw / .data[[a]]), lambda_c = 100 * (lambda - mean(lambda)),
                   pct6 = 100 * 6 * pbw / (1000 * .data[[a]])) %>%
       group_by(across(all_of(groupings[[g]]))) %>%
       summarise(n = n(), lambda_mean = mean(lambda), lambda_sd = sd(lambda),
@@ -83,12 +90,13 @@ if ("distribution" %in% blocks) {
   })) %>% tidyr::unite("subgroup", any_of(c("sex", "height_band", "age_band", "race3")), sep = " ", na.rm = TRUE) %>%
     mutate(subgroup = ifelse(subgroup == "", "all", subgroup), site = site) %>% relocate(site, grouping, subgroup, alt) %>%
     arrange(grouping, subgroup)
-  write_out(dist, "distribution")
+  dist <- write_out(dist, "distribution", group_estimates = c("lambda_mean", "lambda_sd", "lambda_centred_pct", "lambda_centred_sd",
+                                                              "pct_predicted_at_6", "pct_p10", "pct_p90"))
   write_out(identifiability(vent) %>% mutate(site = site, .before = 1), "identifiability")
 
   p1 <- dist %>% filter(grouping != "all") %>%
     mutate(alt = factor(size_label(alt), levels = size_label(alts)),
-           subgroup = factor(subgroup, levels = c("18-39", "40-59", "60-69", "70-80", "White", "Black", "Other",
+           subgroup = factor(subgroup, levels = c("18-39", "40-59", "60-69", "70-79", "80-89", "White", "Black", "Other",
                                                   paste("Female", c("<160", "160-169", "170-179", ">=180")),
                                                   paste("Male", c("<160", "160-169", "170-179", ">=180"))))) %>%
     ggplot(aes(x = subgroup, y = lambda_centred_pct, ymin = lambda_centred_pct - lambda_centred_sd,
@@ -103,7 +111,7 @@ if ("distribution" %in% blocks) {
   save_fig(p1, "fig1_lambda_by_subgroup", 12, 6)
   p2 <- dist %>% filter(grouping %in% c("sex_height", "age", "race")) %>%
     mutate(alt = factor(size_label(alt), levels = size_label(alts)),
-           subgroup = factor(subgroup, levels = c("18-39", "40-59", "60-69", "70-80", "White", "Black", "Other",
+           subgroup = factor(subgroup, levels = c("18-39", "40-59", "60-69", "70-79", "80-89", "White", "Black", "Other",
                                                   paste("Female", c("<160", "160-169", "170-179", ">=180")),
                                                   paste("Male", c("<160", "160-169", "170-179", ">=180"))))) %>%
     ggplot(aes(x = subgroup, y = pct_predicted_at_6, ymin = pct_p10, ymax = pct_p90, colour = alt)) +
@@ -231,6 +239,20 @@ if ("mortality" %in% blocks) {
     labs(x = "odds ratio of death per 0.1 log units of lambda at a fixed PBW (95% CI); E-value for RR ~ sqrt(OR)", y = "adjustment",
          title = "Mortality: does PBW's error against each size predict death?") + theme_bw(base_size = 9)
   save_fig(p5, "fig7_mortality", 14, 7)
+}
+
+# ---- T7c head-to-head between the alternatives (amendment 1) ------------------------
+if ("headtohead" %in% blocks) {
+  vm2 <- vent %>% filter(!is.na(crs), crs > 0) %>% mutate(log_crs = log(crs))
+  vp2 <- vent %>% filter(!is.na(psv_vt), psv_vt > 0) %>% mutate(log_psv = log(psv_vt))
+  specs <- list(
+    list(model = "compliance (given log VT)", d = vm2, y = "log_crs", base = "log_vt + peep_set + zlsf + ns(bmi, 3)", fam = "gaussian"),
+    list(model = "pressure-support VT", d = vp2, y = "log_psv", base = "psv_ps + psv_peep", fam = "gaussian"),
+    list(model = "mortality, ventilated", d = vent, y = "deceased", base = "log_vt + zlsf", fam = "binomial"))
+  h2h <- purrr::map_dfr(specs, function(sp) purrr::map_dfr(alt_pairs(), function(pr) purrr::map_dfr(c("none", "age"), function(j)
+    fit_head_to_head(sp$d, sp$y, pr[1], pr[2], j, sp$base, sp$fam) %>% mutate(model = sp$model, .before = 1)))) %>%
+    mutate(site = site, .before = 1)
+  write_out(h2h, "headtohead")
 }
 
 # ---- T8-T10 other triangulation ---------------------------------------------------

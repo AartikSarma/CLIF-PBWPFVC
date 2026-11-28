@@ -14,7 +14,7 @@ if (!identical(config$base_site, "synthetic_clif")) stop("surrogate_tests.R runs
 check <- function(ok, what) { if (!isTRUE(ok)) stop("FAILED: ", what); message("  ok  ", what) }
 near <- function(a, b, tol = 1e-6) isTRUE(all(abs(a - b) < tol))
 
-base <- common_sample(prepare_surrogate(arrow::read_parquet(file.path(config$intermediate_site, "analysis_surrogate.parquet"))))
+base <- valid_cohort(prepare_surrogate(arrow::read_parquet(file.path(config$intermediate_site, "analysis_surrogate.parquet"))))
 native <- make_site(base, "synth_A", 1)
 mech_base <- "log_vt + peep_set + zlsf + ns(bmi, 3)"
 prep <- function(d) d %>% mutate(log_vt = log(tidal_volume_set))
@@ -43,6 +43,29 @@ for (a in names(SURROGATE_SIZES)) {
   check(near(f$b1, 1) && near(f$b2, 0), paste("compliance, truth PBW, analysed on", a, ": b1 = 1, b2 = 0"))
 }
 
+message("1b. Head-to-head: the encompassing model gives the true size 1 and the other 0")
+for (pr in alt_pairs()) for (truth in pr) {
+  d <- prep(plant(native, "synth_A", truth, 2, noise = FALSE, round = FALSE))
+  vm <- d[d$cohort == "vent", ] %>% filter(!is.na(crs)) %>% mutate(log_crs = log(crs))
+  h <- fit_head_to_head(vm, "log_crs", pr[1], pr[2], "none", mech_base)
+  bt <- if (truth == pr[1]) h$b_i else h$b_j; bo <- if (truth == pr[1]) h$b_j else h$b_i
+  check(near(bt, 1, 1e-5) && near(bo, 0, 1e-5), paste0("compliance, ", pr[1], " vs ", pr[2], ", truth ", truth))
+}
+check(identical(h2h_verdict(c(0.01, 0.5, 0.01, 0.5), c(0.5, 0.01, 0.01, 0.5)),
+                c("i preferred", "j preferred", "both add", "not separable")), "head-to-head verdicts")
+
+dA <- prep(plant(native, "synth_A", "pfvc", 2, noise = FALSE, round = FALSE))
+vA <- dA[dA$cohort == "vent", ] %>% filter(!is.na(crs)) %>% mutate(log_crs = log(crs))
+check(fit_head_to_head(vA, "log_crs", "pfvc", "pfvc_age25", "age", mech_base)$verdict == "not identifiable",
+      "PFVC vs PFVC at 25, age-adjusted: not identifiable (they differ only by the age curve)")
+check(fit_head_to_head(vA, "log_crs", "pva", "ptlc", "none", mech_base)$verdict == "not identifiable",
+      "alveolar volume vs TLC: not identifiable (nearly the same variable)")
+
+message("1c. Valid ranges: a truth undefined over 80 leaves those patients out of its world")
+pt <- plant(native, "synth_A", "ptlc", 2)
+check(all(pt$age <= 80) && any(native$age > 80) && nrow(pt) == sum(!is.na(native$ptlc)), "TLC world holds only patients with TLC defined")
+check(nrow(plant(native, "synth_A", "pfvc", 2)) == nrow(native), "PFVC world keeps every patient (18-89)")
+
 message("2. The titration trap at site C pulls pressure-support VT towards PBW")
 nc <- make_site(base, "synth_C", 1)
 dc <- prep(plant(nc, "synth_C", "pfvc", 2, noise = FALSE, round = FALSE))
@@ -56,6 +79,11 @@ check(inherits(try(adjustment_terms("all"), silent = TRUE), "try-error"), "all-i
 check(near(evalue_rr(2), 2 + sqrt(2)) && near(evalue_rr(0.5), 2 + sqrt(2)), "E-value of RR 2 (and 1/2) is 2 + sqrt(2)")
 check(evalue_with_ci(1.5, 0.9, 2.5)$e_ci == 1, "E-value of a CI crossing 1 is 1")
 check(identical(mask_small(c(0, 3, 10, NA)), c("0", "<10", "10", NA)), "counts 1-9 are masked")
+mx <- mask_export(tibble(grouping = "g", n = c(4, 25), lambda_mean = c(0.1, 0.2), deaths_n = c(3, 40)), group_estimates = "lambda_mean")
+check(identical(mx$n, c("<10", "25")) && is.na(mx$lambda_mean[1]) && mx$lambda_mean[2] == 0.2 && identical(mx$deaths_n, c("<10", "40")),
+      "export masking: small counts masked and small-group estimates blanked")
+check(inherits(try(assert_export_safe(tibble(n = c(5, 30))), silent = TRUE), "try-error"), "export check refuses an unmasked small count")
+check(!inherits(try(assert_export_safe(mx), silent = TRUE), "try-error"), "export check passes a masked table")
 a1 <- plant(native, "synth_A", "pfvc", 7); a2 <- plant(native, "synth_A", "pfvc", 7)
 check(identical(a1$crs, a2$crs) && identical(a1$deceased, a2$deceased), "the same seed gives the same site")
 check(identical(make_site(base, "synth_B", 3)$hospitalization_id, make_site(base, "synth_B", 3)$hospitalization_id), "site resampling is reproducible")

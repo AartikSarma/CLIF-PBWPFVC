@@ -5,7 +5,7 @@
 # The plan is SURROGATE_PLAN.md, section 4.
 #
 # A site is a weighted resample, with replacement and new ids, of the synthetic CLIF
-# per-patient table (analysis_surrogate.parquet, common sample: every size defined).
+# per-patient table (analysis_surrogate.parquet; ages 18-89, PBW and PFVC defined).
 # The sites differ in case mix and tidal-volume dosing, not in biology.
 #
 # Two worlds per site:
@@ -73,6 +73,9 @@ make_site <- function(base, site, seed) {
 plant <- function(d, site, truth, seed, params = PLANT_DEFAULTS, noise = TRUE, round = TRUE) {
   if (!truth %in% c("pbw", names(SURROGATE_SIZES))) stop("unknown truth ", truth)
   spec <- SITE_SPECS[[site]]
+  # A patient for whom the true size is undefined (outside its reference equation's
+  # range: TLC and FRC stop at 80) is not part of this world (amendment 1).
+  n_out <- sum(!size_ok(d, truth)); d <- d[size_ok(d, truth), , drop = FALSE]
   set.seed(seed)
   n <- nrow(d); isv <- d$cohort == "vent"
   e <- function(s) if (noise) stats::rnorm(n, 0, s) else rep(0, n)
@@ -112,6 +115,7 @@ plant <- function(d, site, truth, seed, params = PLANT_DEFAULTS, noise = TRUE, r
   d$deceased <- if (noise) stats::rbinom(n, 1, p) else p
   d$death_prob_true <- p
   attr(d, "truth") <- list(site = site, world = "planted", truth = truth, seed = seed, params = params,
+                           patients_outside_truth_range = n_out,
                            ps_titration = spec$ps_titration, dosing = spec$dosing,
                            expected = list(compliance = c(b1 = if (truth == "pbw") 1 else 0, b2_true_alt = 1),
                                            psv = c(b1 = 0, b2_true_alt = 1),

@@ -49,12 +49,12 @@ adjustment_terms <- function(adj) {
 # adjustment is not interpreted (shown greyed in the report).
 IDENTIFIABLE_SD <- 0.02
 
-# The common sample: every size defined (TLC and FRC stop at 80) and positive.
-common_sample <- function(d) {
-  ok <- !is.na(d$pbw) & d$pbw > 0
-  for (s in names(SURROGATE_SIZES)) ok <- ok & !is.na(d[[s]]) & d[[s]] > 0
-  d[ok, , drop = FALSE]
-}
+# The analysable cohort (amendment 1): PBW and PFVC defined. Every other size is used
+# where its own reference equation is valid (rspiro returns NA outside it: TLC and FRC
+# stop at 80), so each analysis uses its own valid range and a head-to-head uses the
+# intersection.
+valid_cohort <- function(d) d[!is.na(d$pbw) & d$pbw > 0 & !is.na(d$pfvc) & d$pfvc > 0, , drop = FALSE]
+size_ok <- function(d, s) !is.na(d[[s]]) & d[[s]] > 0
 
 # Standard derived columns, whatever the source table.
 prepare_surrogate <- function(d) {
@@ -214,9 +214,74 @@ elastance_gradients <- function(d, base = "") {
   })
 }
 
-# ---- Masking for display ---------------------------------------------------------
-# Result CSVs keep raw counts (repository convention); the report masks counts under
-# the threshold in what it displays.
-mask_small <- function(x, threshold = 10) {
+# ---- Head-to-head between alternatives (amendment 1) ---------------------------------
+# Encompassing model on the patients for whom both sizes are valid:
+#   Y = b0 log PBW + bi log alt_i + bj log alt_j + covariates
+# Wald test that each alternative adds to the other, and the AIC of each two-term model
+# (PBW + one alternative) on the same sample. If alt_i is the size Y scales with, bi is
+# the scaling exponent and bj = 0.
+fit_head_to_head <- function(d, outcome, alt_i, alt_j, adj = "none", base = "", family = "gaussian", min_n = 30) {
+  adj_t <- adjustment_terms(adj)
+  dd <- d; dd$la_i <- log(dd[[alt_i]]); dd$la_j <- log(dd[[alt_j]])
+  extra <- c(if (nzchar(base)) base, if (nzchar(adj_t)) adj_t)
+  f_ij <- stats::as.formula(paste(outcome, "~", paste(c("log_pbw", "la_i", "la_j", extra), collapse = " + ")))
+  dd <- dd[stats::complete.cases(dd[, all.vars(f_ij), drop = FALSE]), , drop = FALSE]
+  out <- tibble(outcome = outcome, alt_i = alt_i, alt_j = alt_j, adjustment = adj, n = nrow(dd))
+  na <- mutate(out, b_i = NA_real_, se_i = NA_real_, b_j = NA_real_, se_j = NA_real_, cov_ij = NA_real_,
+               p_i_adds = NA_real_, p_j_adds = NA_real_, aic_i = NA_real_, aic_j = NA_real_, pair_resid_sd = NA_real_,
+               verdict = NA_character_)
+  if (nrow(dd) < min_n) return(na)
+  # what is left of log(alt_i / alt_j) given log PBW and the adjustment: below the
+  # identifiability floor the pair cannot be told apart (e.g. PFVC and PFVC at 25 once
+  # age is adjusted for, since they differ only by GLI's age curve)
+  dd$diff_ij <- dd$la_i - dd$la_j
+  pair_sd <- stats::sd(stats::resid(stats::lm(stats::as.formula(paste("diff_ij ~", paste(c("log_pbw", if (nzchar(adj_t)) adj_t), collapse = " + "))), data = dd)))
+  fitf <- function(f) tryCatch(if (family == "gaussian") stats::lm(f, data = dd) else
+    suppressWarnings(stats::glm(f, data = dd, family = stats::binomial())), error = function(e) NULL)
+  m <- fitf(f_ij)
+  m_i <- fitf(stats::as.formula(paste(outcome, "~", paste(c("log_pbw", "la_i", extra), collapse = " + "))))
+  m_j <- fitf(stats::as.formula(paste(outcome, "~", paste(c("log_pbw", "la_j", extra), collapse = " + "))))
+  if (is.null(m) || is.null(m_i) || is.null(m_j) || any(is.na(stats::coef(m)[c("la_i", "la_j")]))) return(na)
+  cf <- stats::coef(m); V <- stats::vcov(m)
+  se <- sqrt(diag(V)[c("la_i", "la_j")])
+  dfr <- if (family == "gaussian") m$df.residual else Inf
+  p <- 2 * stats::pt(-abs(cf[c("la_i", "la_j")] / se), df = dfr)
+  verdict <- if (pair_sd < IDENTIFIABLE_SD) "not identifiable" else h2h_verdict(p[[1]], p[[2]])
+  mutate(out, b_i = cf[["la_i"]], se_i = se[[1]], b_j = cf[["la_j"]], se_j = se[[2]], cov_ij = V["la_i", "la_j"],
+         p_i_adds = p[[1]], p_j_adds = p[[2]], aic_i = stats::AIC(m_i), aic_j = stats::AIC(m_j), pair_resid_sd = pair_sd,
+         verdict = verdict)
+}
+h2h_verdict <- function(p_i, p_j, alpha = 0.05) dplyr::case_when(
+  is.na(p_i) | is.na(p_j) ~ NA_character_,
+  p_i < alpha & p_j >= alpha ~ "i preferred",
+  p_j < alpha & p_i >= alpha ~ "j preferred",
+  p_i < alpha & p_j < alpha ~ "both add",
+  TRUE ~ "not separable")
+alt_pairs <- function() { a <- names(SURROGATE_SIZES); utils::combn(a, 2, simplify = FALSE) }
+
+# ---- Masking (amendment 1: every exported file is ready to leave the site) -------
+MIN_CELL <- 10
+COUNT_COLUMNS <- "(^n$|_n$|^n_|^deaths$|^n_events$|^rows$)"
+mask_small <- function(x, threshold = MIN_CELL) {
+  if (is.character(x)) return(x)
   ifelse(!is.na(x) & x > 0 & x < threshold, paste0("<", threshold), as.character(x))
+}
+# Mask count columns; where a row describes a group (subgroup rows of the distribution
+# table), blank its estimates when the group is smaller than the threshold.
+mask_export <- function(x, threshold = MIN_CELL, group_estimates = character()) {
+  cnt <- grep(COUNT_COLUMNS, names(x), value = TRUE)
+  if (length(group_estimates) && "n" %in% names(x) && is.numeric(x$n)) {
+    small <- !is.na(x$n) & x$n > 0 & x$n < threshold
+    for (g in intersect(group_estimates, names(x))) x[[g]][small] <- NA
+  }
+  for (cn in cnt) if (is.numeric(x[[cn]])) x[[cn]] <- mask_small(x[[cn]], threshold)
+  x
+}
+# Refuse to write a table that still holds an unmasked small count.
+assert_export_safe <- function(x, threshold = MIN_CELL, what = "table") {
+  for (cn in grep(COUNT_COLUMNS, names(x), value = TRUE)) {
+    v <- suppressWarnings(as.numeric(x[[cn]]))
+    if (any(!is.na(v) & v > 0 & v < threshold)) stop("export check: ", what, " column ", cn, " holds a count under ", threshold)
+  }
+  invisible(x)
 }

@@ -17,6 +17,7 @@
 #   surrogate_recovery_reps.csv      every replicate's estimates
 #   surrogate_recovery_summary.csv   mean, empirical SD, coverage and rejection rates
 #   surrogate_recovery_fig.png       planted against recovered b1 and b2
+#   surrogate_recovery_h2h.csv       head-to-head (amendment 1): how often each verdict, by pair
 # Settings: PBWPFVC_SURROGATE_REPS (100), PBWPFVC_SURROGATE_WORKERS (4).
 # =============================================================================
 
@@ -28,7 +29,7 @@ if (!identical(config$base_site, "synthetic_clif")) stop("surrogate_recovery.R r
 
 REPS <- as.integer(Sys.getenv("PBWPFVC_SURROGATE_REPS", "100"))
 WORKERS <- as.integer(Sys.getenv("PBWPFVC_SURROGATE_WORKERS", "4"))
-TRUTHS <- c("pbw", "pfvc", "pfvc_age25", "pva", "ptlc")
+TRUTHS <- c("pbw", "pfvc", "pfvc_age25", "pva", "ptlc", "pfrc")
 SEED <- 20261129L
 out_dir <- file.path(config$results_directory, "All sites", "surrogate", "recovery")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
@@ -61,8 +62,14 @@ one_rep <- function(job) {
                                      b1 = cf[[k[1]]], se_b1 = sqrt(V[k[1], k[1]]), b2 = cf[[k[2]]], se_b2 = sqrt(V[k[2], k[2]]),
                                      model = "mortality, vent vs control")
   }
-  bind_rows(res) %>% select(model, alt, adjustment, n, b1, se_b1, b2, se_b2) %>%
+  est <- bind_rows(res) %>% select(model, alt, adjustment, n, b1, se_b1, b2, se_b2) %>%
     mutate(site = job$site, truth = job$truth, rep = job$rep)
+  h2h <- bind_rows(lapply(alt_pairs(), function(pr) bind_rows(
+    fit_head_to_head(vm, "log_crs", pr[1], pr[2], "none", "log_vt + peep_set + zlsf + ns(bmi, 3)") %>% mutate(model = "compliance"),
+    fit_head_to_head(vp, "log_psv", pr[1], pr[2], "none", "psv_ps + psv_peep") %>% mutate(model = "psv")))) %>%
+    select(model, alt_i, alt_j, n, b_i, b_j, p_i_adds, p_j_adds, verdict) %>%
+    mutate(site = job$site, truth = job$truth, rep = job$rep)
+  list(est = est, h2h = h2h)
 }
 
 jobs <- list(); i <- 0
@@ -76,11 +83,22 @@ if (WORKERS > 1) {
   parallel::clusterEvalQ(cl, { Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1"); suppressPackageStartupMessages({ library(dplyr); library(splines) }); NULL })
   parallel::clusterExport(cl, c("natives", "one_rep", "plant", "SITE_SPECS", "PLANT_DEFAULTS", "SURROGATE_SIZES", "SURROGATE_ADJUSTMENTS",
                                 "REFUSED_ADJUSTMENTS", "adjustment_terms", "fit_two_size", "approx_rr", "evalue_with_ci", "evalue_rr",
-                                "round10", "z", "IDENTIFIABLE_SD"))
-  reps <- bind_rows(parallel::parLapplyLB(cl, jobs, one_rep))
-} else reps <- bind_rows(lapply(jobs, one_rep))
+                                "round10", "z", "IDENTIFIABLE_SD", "size_ok", "fit_head_to_head", "h2h_verdict", "alt_pairs"))
+  out <- parallel::parLapplyLB(cl, jobs, one_rep)
+} else out <- lapply(jobs, one_rep)
+reps <- bind_rows(lapply(out, `[[`, "est")); h2h <- bind_rows(lapply(out, `[[`, "h2h"))
 message("recovery: ", length(jobs), " replicates in ", round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1), " min")
 readr::write_csv(reps, file.path(out_dir, "surrogate_recovery_reps.csv"))
+# Head-to-head: share of replicates with each verdict, by pair; and, where the pair holds
+# the truth, how often the truth is preferred.
+h2h_sum <- h2h %>% filter(!is.na(verdict)) %>% group_by(site, truth, model, alt_i, alt_j) %>%
+  summarise(reps = n(), i_preferred = mean(verdict == "i preferred"), j_preferred = mean(verdict == "j preferred"),
+            both_add = mean(verdict == "both add"), not_separable = mean(verdict == "not separable"),
+            mean_b_i = mean(b_i), mean_b_j = mean(b_j), .groups = "drop") %>%
+  mutate(truth_in_pair = truth == alt_i | truth == alt_j,
+         truth_preferred = dplyr::case_when(truth == alt_i ~ i_preferred, truth == alt_j ~ j_preferred, TRUE ~ NA_real_),
+         other_preferred = dplyr::case_when(truth == alt_i ~ j_preferred, truth == alt_j ~ i_preferred, TRUE ~ NA_real_))
+readr::write_csv(h2h_sum, file.path(out_dir, "surrogate_recovery_h2h.csv"))
 
 strain <- PLANT_DEFAULTS$death_strain
 expected <- function(model, alt, truth) {

@@ -240,8 +240,11 @@ The plan is `supplement/SURROGATE_PLAN.md`; the synthetic reading is
 `supplement/SURROGATE_SYNTHETIC_READING.md`. It compares PBW with PFVC, PFVC at 25,
 alveolar volume, TLC and FRC through compliance, normalised elastance, spontaneous
 tidal volume on minimal pressure support, mortality (with E-values and the no-support
-control), negative-control outcomes, the dosing rule and CO2 clearance. Outputs go to
-`final/surrogate/`.
+control), negative-control outcomes, the dosing rule and CO2 clearance, and compares every pair
+of alternatives directly. Each analysis uses the ages where its sizes are valid
+(PFVC 18-89, TLC and FRC to 80). Outputs go to `final/surrogate/` and are masked for
+federated export when written: counts under `min_cell_size` read "<10", and a check
+refuses an unmasked one.
 
 **At a real site**, after scripts 01-03 have run for the ventilated cohort with
 `PBWPFVC_VTPBW_GATE=0` and for `PBWPFVC_COHORT=nosupport`:
@@ -261,9 +264,11 @@ see its header.
 
 **Synthetic sites** (synthetic CLIF only): `surrogate_extract.R`, then
 `code/tools/make_synthetic_sites.R`, `supplement/surrogate_tests.R`,
-`surrogate_analysis.R` for each of `synth_A`, `synth_B`, `synth_C` and their `_native`
-worlds (`PBWPFVC_SITE_NAME=synth_A`), then `supplement/surrogate_recovery.R` (about
-35 minutes on 4 workers), the pooling and the report.
+`surrogate_analysis.R` for each world: `synth_<A|B|C>_native`, and one planted world
+per truth, `synth_<A|B|C>_<pbw|pfvc|pfvc_age25|pva|ptlc|pfrc>`
+(`PBWPFVC_SITE_NAME=synth_A_pfvc`). Then pool each world's three sites
+(`PBWPFVC_POOL_LABEL=<truth>`), run `supplement/surrogate_recovery.R` (about 45
+minutes on 4 workers), and build the report.
 
 In PowerShell, set a variable with `$env:PBWPFVC_SITE_NAME = "synth_A"` before the
 same `uvr run` command.

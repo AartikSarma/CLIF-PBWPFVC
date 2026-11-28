@@ -5,11 +5,13 @@
 # folders of surrogate_pool.R and, if present, surrogate_recovery.R's summary. Small
 # counts (1-9) are masked in every table it displays.
 #
-# Usage: PBWPFVC_RESULTS_ROOT=<root> PBWPFVC_REPORT_SITES=synth_A,synth_B,synth_C \
-#        PBWPFVC_REPORT_NATIVE=synth_A_native,synth_B_native,synth_C_native \
-#        PBWPFVC_REPORT_POOLS=planted,native uvr run code/supplement/surrogate_report.R
-# (for real sites set PBWPFVC_REPORT_SITES to the sites, leave NATIVE empty and
-#  PBWPFVC_REPORT_POOLS to the pooled label). Output: <root>/All sites/surrogate/report/.
+# Usage (synthetic): PBWPFVC_RESULTS_ROOT=<root> PBWPFVC_REPORT_SITES=synth_A_pfvc,synth_B_pfvc,synth_C_pfvc \
+#        PBWPFVC_REPORT_NATIVE=synth_A_native,synth_B_native,synth_C_native PBWPFVC_REPORT_POOLS=pfvc,native \
+#        PBWPFVC_REPORT_TRUTHS=pbw,pfvc,pfvc_age25,pva,ptlc,pfrc uvr run code/supplement/surrogate_report.R
+# For real sites set PBWPFVC_REPORT_SITES to the sites and PBWPFVC_REPORT_POOLS to the pooled
+# label; leave NATIVE and TRUTHS empty. PBWPFVC_REPORT_TRUTHS names the pooled labels of the
+# planted worlds (one per truth) for the truth-by-truth section. Output:
+# <root>/All sites/surrogate/report/.
 # A file named by PBWPFVC_REPORT_READING (markdown) is inserted as the "Reading" section.
 # =============================================================================
 
@@ -20,11 +22,12 @@ sp <- function(v, default) { x <- Sys.getenv(v, default); if (nzchar(x)) strspli
 sites <- sp("PBWPFVC_REPORT_SITES", "synth_A,synth_B,synth_C")
 natives <- sp("PBWPFVC_REPORT_NATIVE", "")
 pools <- sp("PBWPFVC_REPORT_POOLS", "")
+truths <- sp("PBWPFVC_REPORT_TRUTHS", "")
 reading <- Sys.getenv("PBWPFVC_REPORT_READING", "")
 out_dir <- file.path(root, "All sites", "surrogate", "report"); dir.create(file.path(out_dir, "figures"), recursive = TRUE, showWarnings = FALSE)
 
 rd <- function(s, block) { f <- file.path(root, s, "surrogate", paste0("surrogate_", block, "_", s, ".csv"))
-  if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(site = s) else NULL }
+  if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(site = s, across(matches(COUNT_COLUMNS), as.character)) else NULL }
 rds <- function(ss, block) bind_rows(lapply(ss, rd, block = block))
 fig <- function(s, name) {
   src <- file.path(root, s, "surrogate", paste0("surrogate_", name, "_", s, ".png"))
@@ -41,16 +44,16 @@ mask_counts <- function(x) x %>% mutate(across(matches("(^n$|_n$|^n_)"), ~ mask_
 md <- c("# Is PBW a biased surrogate for lung size?", "",
         sprintf("Report generated %s from aggregate files only. Sites: %s%s.", format(Sys.time(), "%Y-%m-%d %H:%M UTC", tz = "UTC"),
                 paste(sites, collapse = ", "), if (length(natives)) paste0("; native worlds: ", paste(natives, collapse = ", ")) else ""),
-        "", "Plan: `code/supplement/SURROGATE_PLAN.md`. Counts of 1-9 are shown as <10.", "",
+        "", "Plan: `code/supplement/SURROGATE_PLAN.md` (with amendment 1). Every site file is masked for export (counts of 1-9 shown as <10; subgroups under 10 blanked). Each analysis uses the patients for whom its sizes are valid: PFVC and PFVC at 25 ages 18-89, alveolar volume to 90, TLC and FRC to 80; a comparison of two sizes uses both ranges.", "",
         "Every model has the form **Y = b1 log PBW + b2 log alt + covariates**. If the alternative (alt) is the size Y scales with, b1 = 0 and b2 = the scaling exponent (1 for compliance and spontaneous tidal volume). gamma = -b2 is the association of PBW's error, lambda = log(PBW/alt), with Y at a fixed PBW.", "")
 if (nzchar(reading) && file.exists(reading)) md <- c(md, "## Reading", "", readLines(reading, encoding = "UTF-8"), "")
 
 # ---- 1 cohorts ----
 coh <- rds(c(sites, natives), "cohort")
-if (!is.null(coh)) md <- c(md, "## 1. Cohorts (common sample: every size defined, age 18-80)", "",
+if (!is.null(coh)) md <- c(md, "## 1. Cohorts (PBW and PFVC defined, ages 18-89)", "",
   kable(coh %>% transmute(site, cohort, n = mask_small(n), age = f2(age_mean), female = mask_small(female_n), Black = mask_small(black_n),
                           height = f2(height_cm <- height_mean), PBW = f2(pbw_mean), PFVC = f2(pfvc_mean), TLC = f2(ptlc_mean),
-                          `VT/PBW` = f2(vtpbw_mean), `with Crs` = mask_small(with_compliance_n), `with PS VT` = mask_small(with_psv_n),
+                          `VT/PBW` = f2(vtpbw_mean), `over 80` = mask_small(age_over_80_n), `with TLC` = mask_small(with_tlc_n), `with Crs` = mask_small(with_compliance_n), `with PS VT` = mask_small(with_psv_n),
                           deaths = mask_small(deaths_n))), "")
 
 # ---- 2 distribution, identifiability ----
@@ -60,8 +63,8 @@ f <- fig(sites[1], "fig2_dose_by_subgroup"); if (!is.null(f)) md <- c(md, sprint
 dist <- rds(sites, "distribution")
 if (!is.null(dist)) md <- c(md, "**Table 2.** PBW's error relative to the cohort average (%, mean) and 6 mL/kg PBW as % of predicted volume, by subgroup (pooled over sites by simple average of site means).", "",
   kable(dist %>% filter(grouping != "all") %>% group_by(grouping, subgroup, alt) %>%
-          summarise(err = mean(lambda_centred_pct), pct = mean(pct_predicted_at_6), n = sum(n), .groups = "drop") %>%
-          mutate(cell = sprintf("%+.1f%% / %.1f%%", err, pct), alt = lab[alt]) %>% select(grouping, subgroup, alt, cell) %>%
+          summarise(err = mean(lambda_centred_pct, na.rm = TRUE), pct = mean(pct_predicted_at_6, na.rm = TRUE), .groups = "drop") %>%
+          mutate(cell = ifelse(is.nan(err), "", sprintf("%+.1f%% / %.1f%%", err, pct)), alt = lab[alt]) %>% select(grouping, subgroup, alt, cell) %>%
           pivot_wider(names_from = alt, values_from = cell)), "")
 idf <- rds(sites, "identifiability")
 if (!is.null(idf)) md <- c(md, "**Table 3.** Identifiability: SD of lambda left after each adjustment (log units; averaged over sites). Below 0.02 a row is not interpreted.", "",
@@ -150,7 +153,23 @@ for (p in pools) { t <- pooled_table(p, "mortality", c("ventilated only", "venti
 f <- fig(sites[1], "fig7_mortality"); if (!is.null(f)) md <- c(md, sprintf("![mortality](%s)", f), "")
 
 # ---- 7 other ----
-md <- c(md, "## 7. Other triangulation", "")
+# ---- 7 head-to-head ----
+h2h_short <- function(v, i, j) dplyr::case_when(v == "i preferred" ~ paste(lab[i], "preferred"), v == "j preferred" ~ paste(lab[j], "preferred"),
+                                                TRUE ~ v)
+md <- c(md, "## 7. Direct comparison of the alternatives (amendment 1)", "",
+        "Every pair of alternatives in one model, Y = b0 log PBW + bi log alt_i + bj log alt_j + covariates, on the patients for whom both are valid. If alt_i is the size Y scales with, bi is the exponent and bj = 0. Verdict: one is preferred when it adds to the other and the other does not; 'not separable' when neither adds; 'both add' when both do. Pooled term by term (common effect); the site verdicts are listed beside.", "")
+for (p in pools) {
+  f <- file.path(root, "All sites", "surrogate", p, paste0("surrogate_pooled_h2h_", p, ".csv"))
+  if (!file.exists(f)) next
+  h <- readr::read_csv(f, show_col_types = FALSE)
+  md <- c(md, sprintf("**Table 7 (%s, pooled).**", p), "",
+          kable(h %>% transmute(model, adjustment, pair = paste(lab[alt_i], "vs", lab[alt_j]),
+                                `b_i (95% CI)` = ci(b_i, se_i), `b_j (95% CI)` = ci(b_j, se_j),
+                                `p(i adds)` = f3(p_i_adds), `p(j adds)` = f3(p_j_adds), verdict = h2h_short(verdict, alt_i, alt_j),
+                                `sum AIC_i - AIC_j` = f2(delta_aic_sum)) %>% arrange(model, adjustment)), "")
+}
+
+md <- c(md, "## 8. Other triangulation", "")
 nc <- rds(sites, "negative_control")
 if (!is.null(nc)) md <- c(md, "**Table 7a. Negative-control outcomes** (index creatinine and platelets; sizes should carry no exponent).", "",
   kable(coef_table(nc, unique(nc$model), "none") %>% select(-`p(b2=1)`)), "")
@@ -162,19 +181,60 @@ if (!is.null(co2)) md <- c(md, "**Table 7c. CO2 clearance, log(VE x PaCO2) (expl
   kable(coef_table(co2, unique(co2$model), "none") %>% select(-`p(b2=1)`)), "")
 
 # ---- 8 pooled forests, recovery ----
-md <- c(md, "## 8. Pooled across sites", "")
+md <- c(md, "## 9. Pooled across sites", "")
 for (p in pools) { f <- pool_fig(p); if (!is.null(f)) md <- c(md, sprintf("**%s** ![pooled %s](%s)", p, p, f), "") }
+# ---- 10 different planted truths ----
+if (length(truths)) {
+  pt <- bind_rows(lapply(truths, function(t) {
+    f <- file.path(root, "All sites", "surrogate", t, paste0("surrogate_pooled_", t, ".csv"))
+    if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(truth = t) else NULL }))
+  ph <- bind_rows(lapply(truths, function(t) {
+    f <- file.path(root, "All sites", "surrogate", t, paste0("surrogate_pooled_h2h_", t, ".csv"))
+    if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(truth = t) else NULL }))
+  md <- c(md, "## 10. Different planted truths (synthetic only)", "",
+          "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (common effect), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). The analysis alternative that is the truth should read 0 / 1 (mechanics) or 0 / -1.5 (mortality); when PBW is the truth every alternative should read 1 / 0 (mechanics) or -1.5 / 0 (mortality).", "")
+  if (nrow(pt)) md <- c(md, "**Table 10a.**", "",
+    kable(pt %>% filter(adjustment == "none", model %in% c("primary (given log VT)", "all minimal support", "ventilated vs control"),
+                        term %in% c("b1 (log PBW)", "b2 (log alternative)")) %>%
+            mutate(term = ifelse(grepl("^b1", term), "b1", "b2")) %>% select(truth, model, alt, term, ce) %>%
+            pivot_wider(names_from = term, values_from = ce) %>%
+            mutate(cell = sprintf("%.2f / %.2f", b1, b2), alt = lab[alt], truth = lab[truth]) %>% select(truth, model, alt, cell) %>%
+            pivot_wider(names_from = alt, values_from = cell) %>% select(truth, model, any_of(unname(lab))) %>%
+            arrange(model, match(truth, lab))), "")
+  pair_order <- vapply(alt_pairs(), function(pr) paste(lab[pr[1]], "vs", lab[pr[2]]), "")
+  if (nrow(ph)) md <- c(md, "**Table 10b. Direct comparison by planted truth** (pooled; mechanics unadjusted, mortality age-adjusted, since death is planted on age; the preferred size, or the verdict).", "",
+    kable(ph %>% filter((model != "mortality, ventilated" & adjustment == "none") | (model == "mortality, ventilated" & adjustment == "age")) %>%
+            mutate(pair = paste(lab[alt_i], "vs", lab[alt_j]),
+                   v = dplyr::case_when(verdict == "i preferred" ~ lab[alt_i], verdict == "j preferred" ~ lab[alt_j], TRUE ~ verdict),
+                   truth = lab[truth]) %>%
+            select(model, truth, pair, v) %>% pivot_wider(names_from = pair, values_from = v) %>%
+            select(model, truth, any_of(pair_order)) %>% arrange(model, match(truth, lab))), "")
+}
+
 rec <- file.path(root, "All sites", "surrogate", "recovery", "surrogate_recovery_summary.csv")
 if (file.exists(rec)) {
   r <- readr::read_csv(rec, show_col_types = FALSE)
   file.copy(file.path(dirname(rec), "surrogate_recovery_fig.png"), file.path(out_dir, "figures", "surrogate_recovery_fig.png"), overwrite = TRUE)
-  md <- c(md, "## 9. Recovery of planted truths (synthetic only)", "",
+  md <- c(md, "## 11. Recovery of planted truths (synthetic only)", "",
           sprintf("Each truth planted %d times per site. Cells where the analysis alternative is the truth (or the truth is PBW): mean estimate, coverage of the true value, and rejection of b1 = 0 / b2 = 0.", max(r$reps)), "",
           kable(r %>% filter(!is.na(exp_b2)) %>%
                   transmute(site, truth = lab[truth], model, adjustment, `analysed on` = lab[alt],
                             `b1 (true)` = sprintf("%.2f (%.1f)", mean_b1, exp_b1), `b2 (true)` = sprintf("%.2f (%.1f)", mean_b2, exp_b2),
                             `cover b1` = f2(cover_b1), `cover b2` = f2(cover_b2), `reject b1=0` = f2(reject_b1_zero), `reject b2=0` = f2(reject_b2_zero))), "",
           "![recovery](figures/surrogate_recovery_fig.png)", "")
+  rh <- file.path(dirname(rec), "surrogate_recovery_h2h.csv")
+  if (file.exists(rh)) {
+    h <- readr::read_csv(rh, show_col_types = FALSE)
+    md <- c(md, "**Table 11b. Direct comparison in the recovery grid.** For each planted truth and each other alternative: the share of replicates (averaged over sites) in which the truth is preferred / the other is preferred / they are not separable. With PBW planted, the share in which neither alternative adds (not separable) is shown.", "",
+            kable(bind_rows(
+              h %>% filter(truth_in_pair) %>% mutate(other = ifelse(truth == alt_i, alt_j, alt_i)) %>%
+                group_by(model, truth, other) %>%
+                summarise(cell = sprintf("%.2f / %.2f / %.2f", mean(truth_preferred), mean(other_preferred), mean(not_separable)), .groups = "drop"),
+              h %>% filter(truth == "pbw") %>% group_by(model, truth) %>%
+                summarise(cell = sprintf("not separable %.2f", mean(not_separable)), .groups = "drop") %>% mutate(other = "any pair")) %>%
+              mutate(truth = lab[truth], other = ifelse(other == "any pair", other, lab[other])) %>%
+              pivot_wider(names_from = other, values_from = cell) %>% arrange(model, match(truth, lab))), "")
+  }
 }
 md_path <- file.path(out_dir, "surrogate_report.md")
 writeLines(enc2utf8(md), md_path, useBytes = TRUE)
