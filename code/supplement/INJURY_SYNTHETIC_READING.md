@@ -69,7 +69,7 @@
 2. **AKI.**
    - v1 options: lengthen the horizon, use KDIGO stage 1 in simulation (PBWPFVC_CAUSAL_AKI_STAGE=1), or drop the AKI two-term from the primary set.
    - **Updated after amendment 1.** With calibrated acute rises the control designs are estimable (about 2,700 events at 5×), but they detect PFVC strain in only 20–62% of replicates. Decide whether AKI stays secondary.
-3. **Alveolar volume, TLC and FRC.** At single-site size they cannot be named. Decide whether the consortium question is "PFVC vs PBW" (answerable per site) or "which reference volume" (pooled only, and possibly not at all for alveolar volume vs TLC).
+3. **Alveolar volume, TLC and FRC.** At single-site size they cannot be named. At 5× (amendment 1), FRC becomes nameable from platelets (wins every pair in 59%), but TLC and alveolar volume still never are. Decide whether the consortium question is "PFVC vs PBW" (answerable per site) or "which reference volume" (pooled only, and possibly not at all for alveolar volume vs TLC).
 4. **Joint models.** Section 7 is a plumbing check only. All 40 two-term fits ran on synthetic CLIF (5 sizes × 4 markers × adjusted and unadjusted; creatinine with RRT as a third cause), and nothing is planted there.
    - Every b2 credible interval covers 0.
    - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
