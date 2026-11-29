@@ -36,11 +36,14 @@ for (truth in c("pfvc", "pfvc_age25", "pva", "ptlc")) {
   check(near(stats::coef(m)[[3]], -PLANT_DEFAULTS$death_strain, 1e-5) && near(stats::coef(m)[[2]], 0, 1e-5),
         paste("mortality, truth", truth, ": b2 = -strain, b1 = 0 (age-adjusted)"))
 }
-d <- prep(plant(native, "synth_A", "pbw", 2, noise = FALSE, round = FALSE))
+# Negative control for the method only (never a site, recovery or report world): if
+# compliance did scale with PBW, the two-term model would say so (b1 = 1, b2 = 0).
+check(inherits(try(plant(native, "synth_A", "pbw", 2), silent = TRUE), "try-error"), "PBW is refused as a planted truth")
+d <- prep(plant(native, "synth_A", "pbw", 2, noise = FALSE, round = FALSE, allow_pbw = TRUE))
 vm <- d[d$cohort == "vent", ] %>% filter(!is.na(crs)) %>% mutate(log_crs = log(crs))
 for (a in names(SURROGATE_SIZES)) {
   f <- fit_two_size(vm, "log_crs", a, "none", mech_base)
-  check(near(f$b1, 1) && near(f$b2, 0), paste("compliance, truth PBW, analysed on", a, ": b1 = 1, b2 = 0"))
+  check(near(f$b1, 1) && near(f$b2, 0), paste("negative control (PBW-scaled compliance), analysed on", a, ": b1 = 1, b2 = 0"))
 }
 
 message("1b. Head-to-head: the encompassing model gives the true size 1 and the other 0")

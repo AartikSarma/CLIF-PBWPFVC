@@ -224,8 +224,9 @@ data, and before any real-site run.
    sites are resampled from the whole cohort, ages 18–89. A planted world whose true
    size is undefined for a patient leaves that patient out of that world.
 
-3. **Several planted truths.** Each synthetic site is built once per truth (PBW,
-   PFVC, PFVC at 25, alveolar volume, TLC and FRC), as well as the native world. The
+3. **Several planted truths.** Each synthetic site is built once per truth (PFVC,
+   PFVC at 25, alveolar volume, TLC and FRC; see amendment 2), as well as the native
+   world. The
    site analysis, pooling and head-to-head run in every world. The report keeps the
    PFVC world as the detailed example and adds a truth-by-truth section. The recovery
    grid adds FRC.
@@ -242,3 +243,19 @@ data, and before any real-site run.
 
 5. **Coupling.** Accepted as proposed: normalised elastance is read beside the
    coupling diagnostic (Table 4d).
+
+## Amendment 2: PBW is never the planted truth (2026-11-29)
+
+The PI's correction: PBW is the biased surrogate in every world, and the question is
+which alternative does better. This amendment overrides section 4 and amendment 1
+wherever they named PBW as a truth:
+
+- **Planted truths.** Only the alternatives are planted: PFVC, PFVC at 25, alveolar
+  volume, TLC and FRC. This applies to the synthetic sites, the pooled worlds and
+  the recovery grid. `plant()` refuses PBW.
+- **Negative control.** A PBW-scaled outcome is kept in `surrogate_tests.R` only,
+  where it checks that the two-term model would report b1 = 1 if an outcome did
+  scale with PBW. It is not a site, a recovery truth or part of any report.
+- **Earlier report.** In the first synthetic report the headline sections used the
+  PFVC-planted world. PBW was one of the five planted truths in its recovery grid:
+  the section 9 rows and the leftmost "truth: PBW" panel of the recovery figure.

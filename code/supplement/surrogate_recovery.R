@@ -2,7 +2,8 @@
 # Surrogate analysis on synthetic sites: do the methods recover a planted truth?
 # =============================================================================
 # Synthetic only (SURROGATE_PLAN.md, section 4). For each synthetic site (synth_A,
-# synth_B, synth_C) and each truth (PBW, PFVC, PFVC at 25, alveolar volume, TLC), it
+# synth_B, synth_C) and each truth (PFVC, PFVC at 25, alveolar volume, TLC, FRC; PBW is never the
+# truth: it is the biased surrogate every model tests against), it
 # plants the truth on the site's native world PBWPFVC_SURROGATE_REPS times (default 100)
 # and fits the primary models of surrogate_analysis.R on every alternative:
 #   compliance  primary (given log VT); none and age
@@ -11,7 +12,6 @@
 # What the right answer is, when the analysis alternative is the truth:
 #   compliance, psv   b1 = 0, b2 = 1
 #   mortality         b1 = 0, b2 = -strain effect (death_strain), given log VT
-# and when PBW is the truth: compliance and psv b1 = 1, b2 = 0; mortality b1 = -strain, b2 = 0.
 #
 # Outputs (<results>/All sites/surrogate/recovery/):
 #   surrogate_recovery_reps.csv      every replicate's estimates
@@ -29,7 +29,7 @@ if (!identical(config$base_site, "synthetic_clif")) stop("surrogate_recovery.R r
 
 REPS <- as.integer(Sys.getenv("PBWPFVC_SURROGATE_REPS", "100"))
 WORKERS <- as.integer(Sys.getenv("PBWPFVC_SURROGATE_WORKERS", "4"))
-TRUTHS <- c("pbw", "pfvc", "pfvc_age25", "pva", "ptlc", "pfrc")
+TRUTHS <- c("pfvc", "pfvc_age25", "pva", "ptlc", "pfrc")   # never PBW: it is the biased surrogate
 SEED <- 20261129L
 out_dir <- file.path(config$results_directory, "All sites", "surrogate", "recovery")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
@@ -94,6 +94,7 @@ readr::write_csv(reps, file.path(out_dir, "surrogate_recovery_reps.csv"))
 h2h_sum <- h2h %>% filter(!is.na(verdict)) %>% group_by(site, truth, model, alt_i, alt_j) %>%
   summarise(reps = n(), i_preferred = mean(verdict == "i preferred"), j_preferred = mean(verdict == "j preferred"),
             both_add = mean(verdict == "both add"), not_separable = mean(verdict == "not separable"),
+            not_identifiable = mean(verdict == "not identifiable"),
             mean_b_i = mean(b_i), mean_b_j = mean(b_j), .groups = "drop") %>%
   mutate(truth_in_pair = truth == alt_i | truth == alt_j,
          truth_preferred = dplyr::case_when(truth == alt_i ~ i_preferred, truth == alt_j ~ j_preferred, TRUE ~ NA_real_),
@@ -103,7 +104,6 @@ readr::write_csv(h2h_sum, file.path(out_dir, "surrogate_recovery_h2h.csv"))
 strain <- PLANT_DEFAULTS$death_strain
 expected <- function(model, alt, truth) {
   mech <- model %in% c("compliance", "psv")
-  if (truth == "pbw") return(if (mech) c(1, 0) else c(-strain, 0))
   if (alt == truth) return(if (mech) c(0, 1) else c(0, -strain))
   c(NA_real_, NA_real_)
 }
@@ -129,7 +129,7 @@ p <- summ %>% filter(adjustment %in% c("none", "age")) %>%
   facet_grid(model ~ truth, scales = "free_y", labeller = labeller(truth = function(x) paste("truth:", x))) +
   labs(x = "analysis alternative", y = "b2 (mean +/- 1.96 empirical SD over replicates)",
        title = "Recovery: the coefficient on log alternative, by planted truth",
-       subtitle = "Mechanics: b2 = 1 only on the true size, and 0 for every alternative when PBW is the truth. Mortality: b2 = -1.5 on the true size") +
+       subtitle = "PBW is the biased surrogate in every world. Mechanics: b2 = 1 on the true size (and b1 = 0). Mortality: b2 = -1.5 on the true size") +
   theme_bw(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom")
 ggsave(file.path(out_dir, "surrogate_recovery_fig.png"), p, width = 14, height = 8, dpi = 150)
 message("recovery: done -> ", out_dir)

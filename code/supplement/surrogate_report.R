@@ -7,7 +7,7 @@
 #
 # Usage (synthetic): PBWPFVC_RESULTS_ROOT=<root> PBWPFVC_REPORT_SITES=synth_A_pfvc,synth_B_pfvc,synth_C_pfvc \
 #        PBWPFVC_REPORT_NATIVE=synth_A_native,synth_B_native,synth_C_native PBWPFVC_REPORT_POOLS=pfvc,native \
-#        PBWPFVC_REPORT_TRUTHS=pbw,pfvc,pfvc_age25,pva,ptlc,pfrc uvr run code/supplement/surrogate_report.R
+#        PBWPFVC_REPORT_TRUTHS=pfvc,pfvc_age25,pva,ptlc,pfrc uvr run code/supplement/surrogate_report.R
 # For real sites set PBWPFVC_REPORT_SITES to the sites and PBWPFVC_REPORT_POOLS to the pooled
 # label; leave NATIVE and TRUTHS empty. PBWPFVC_REPORT_TRUTHS names the pooled labels of the
 # planted worlds (one per truth) for the truth-by-truth section. Output:
@@ -192,7 +192,7 @@ if (length(truths)) {
     f <- file.path(root, "All sites", "surrogate", t, paste0("surrogate_pooled_h2h_", t, ".csv"))
     if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(truth = t) else NULL }))
   md <- c(md, "## 10. Different planted truths (synthetic only)", "",
-          "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (common effect), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). The analysis alternative that is the truth should read 0 / 1 (mechanics) or 0 / -1.5 (mortality); when PBW is the truth every alternative should read 1 / 0 (mechanics) or -1.5 / 0 (mortality).", "")
+          "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (common effect), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). PBW is the biased surrogate in every world and is never the truth. The analysis alternative that is the truth should read 0 / 1 (mechanics) or 0 / -1.5 (mortality); a different alternative shows how far it misses.", "")
   if (nrow(pt)) md <- c(md, "**Table 10a.**", "",
     kable(pt %>% filter(adjustment == "none", model %in% c("primary (given log VT)", "all minimal support", "ventilated vs control"),
                         term %in% c("b1 (log PBW)", "b2 (log alternative)")) %>%
@@ -225,14 +225,11 @@ if (file.exists(rec)) {
   rh <- file.path(dirname(rec), "surrogate_recovery_h2h.csv")
   if (file.exists(rh)) {
     h <- readr::read_csv(rh, show_col_types = FALSE)
-    md <- c(md, "**Table 11b. Direct comparison in the recovery grid.** For each planted truth and each other alternative: the share of replicates (averaged over sites) in which the truth is preferred / the other is preferred / they are not separable. With PBW planted, the share in which neither alternative adds (not separable) is shown.", "",
-            kable(bind_rows(
-              h %>% filter(truth_in_pair) %>% mutate(other = ifelse(truth == alt_i, alt_j, alt_i)) %>%
-                group_by(model, truth, other) %>%
-                summarise(cell = sprintf("%.2f / %.2f / %.2f", mean(truth_preferred), mean(other_preferred), mean(not_separable)), .groups = "drop"),
-              h %>% filter(truth == "pbw") %>% group_by(model, truth) %>%
-                summarise(cell = sprintf("not separable %.2f", mean(not_separable)), .groups = "drop") %>% mutate(other = "any pair")) %>%
-              mutate(truth = lab[truth], other = ifelse(other == "any pair", other, lab[other])) %>%
+    md <- c(md, "**Table 11b. Direct comparison in the recovery grid.** For each planted truth and each other alternative: the share of replicates (averaged over sites) in which the truth is preferred / the other is preferred / they are not separable or not identifiable.", "",
+            kable(h %>% filter(truth_in_pair) %>% mutate(other = ifelse(truth == alt_i, alt_j, alt_i)) %>%
+              group_by(model, truth, other) %>%
+              summarise(cell = sprintf("%.2f / %.2f / %.2f", mean(truth_preferred), mean(other_preferred), mean(not_separable | not_identifiable)), .groups = "drop") %>%
+              mutate(truth = lab[truth], other = lab[other]) %>%
               pivot_wider(names_from = other, values_from = cell) %>% arrange(model, match(truth, lab))), "")
   }
 }

@@ -68,9 +68,13 @@ make_site <- function(base, site, seed) {
   d
 }
 
-# Plant a truth on a site's native world. truth: "pbw" or one of SURROGATE_SIZES.
+# Plant a truth on a site's native world. truth: one of SURROGATE_SIZES.
 # noise = FALSE and round = FALSE give exact relations (unit tests).
-plant <- function(d, site, truth, seed, params = PLANT_DEFAULTS, noise = TRUE, round = TRUE) {
+# PBW is never a planted truth: the question is which alternative is better, and PBW is
+# the biased surrogate in every world. allow_pbw = TRUE exists only for the unit tests'
+# negative control (surrogate_tests.R), never for a site or the recovery grid.
+plant <- function(d, site, truth, seed, params = PLANT_DEFAULTS, noise = TRUE, round = TRUE, allow_pbw = FALSE) {
+  if (truth == "pbw" && !allow_pbw) stop("PBW is never a planted truth; plant one of ", paste(names(SURROGATE_SIZES), collapse = ", "))
   if (!truth %in% c("pbw", names(SURROGATE_SIZES))) stop("unknown truth ", truth)
   spec <- SITE_SPECS[[site]]
   # A patient for whom the true size is undefined (outside its reference equation's
