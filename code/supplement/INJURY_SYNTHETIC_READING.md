@@ -68,5 +68,52 @@
    - Every b2 credible interval covers 0.
    - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
    - The hazard-link R-hat fails in 39 of 40 (about 1.1–7.3), as it did before this PR. Death and extubation hazards from these fits should not be read until longer chains pass.
-   - The joint models were not simulated, so their recovery of a planted b2 is untested.
-   - Decide whether to simulate them or run longer chains before any site runs them.
+   - Amendment 1 tested recovery on planted synthetic CLIF (below). Platelets recover their planted b2; creatinine does not reliably recover it.
+   - Decide whether to run longer chains before any site runs them, and whether the creatinine joint model needs the bias below found first.
+
+**Amendment 1: the joint models on planted synthetic CLIF (2026-11-29, post hoc).**
+
+- **What was run.**
+  - Synthetic CLIF 2.1 was cloned 3× (`make_planted_clif.R`), giving about 1,500–1,650 ventilated patients per fit.
+  - Platelet and creatinine courses were replaced from 12 h before intubation to 10.5 days after, using courses calibrated to native synthetic CLIF.
+  - Three worlds were planted: no strain (null), strain on PFVC, and strain on alveolar volume, at beta = 0.15. PBW is never the truth.
+  - Pipeline: scripts 01–03, 21 with the synthetic marker guard off, 22 (both two-term forms; creatinine with RRT as a third cause), then `injury_jm.R` and `injury_planted_jm.R`.
+  - Each fit's own estimand is the same formula fitted by least squares to the planted signal at the actual draw times.
+  - The hazards are native or simulated (cloned events), so only the longitudinal b2 and b1 are planted truths.
+  - Each world is one realisation, so this is a recovery check, not an operating characteristic.
+- **Results** (b2 in the direction of injury, 95% credible interval, own estimand):
+
+| World | Marker | Form | b2 adjusted | b2 unadjusted | Own |
+|---|---|---|---|---|---|
+| null | platelets | PFVC | −0.003 (−0.034, 0.026) | −0.003 (−0.033, 0.028) | 0 |
+| null | platelets | alveolar vol. | −0.010 (−0.136, 0.123) | −0.016 (−0.138, 0.114) | 0 |
+| null | creatinine | PFVC | **0.054 (0.017, 0.092)** | **0.051 (0.015, 0.090)** | 0 |
+| null | creatinine | alveolar vol. | 0.129 (−0.037, 0.291) | 0.129 (−0.041, 0.292) | 0 |
+| PFVC | platelets | PFVC | 0.116 (0.088, 0.145) | 0.114 (0.087, 0.142) | 0.138 |
+| PFVC | platelets | alveolar vol. | 0.377 (0.258, 0.497) | 0.368 (0.243, 0.499) | 0.44–0.46 |
+| PFVC | creatinine | PFVC | 0.107 (0.070, 0.144) | 0.111 (0.069, 0.153) | 0.136 |
+| PFVC | creatinine | alveolar vol. | 0.437 (0.283, 0.591) | 0.456 (0.283, 0.628) | 0.45–0.48 |
+| alveolar vol. | platelets | PFVC | 0.023 (−0.004, 0.051) | 0.026 (−0.002, 0.053) | 0.022 |
+| alveolar vol. | platelets | alveolar vol. | 0.109 (−0.013, 0.228) | 0.115 (−0.013, 0.239) | 0.11 |
+| alveolar vol. | creatinine | PFVC | **0.068 (0.033, 0.103)** | **0.067 (0.029, 0.106)** | 0.02 |
+| alveolar vol. | creatinine | alveolar vol. | 0.252 (0.092, 0.406) | 0.257 (0.087, 0.419) | 0.11 |
+
+- **Platelets: recovered.**
+  - All 12 intervals cover their own estimand, and the null reads 0.
+  - In the PFVC world the point estimates are about 15% below their own estimand (0.115 against 0.138).
+  - Under strain on alveolar volume, a single site of this size does not detect it: the interval covers 0. This matches the simulation's low power for alveolar volume.
+- **Creatinine: not reliably recovered.**
+  - With nothing planted, the PFVC form reads b2 ≈ 0.05, and its interval excludes 0. The alveolar-volume world shows the same excess on the PFVC form (0.068 against 0.022), and its alveolar-volume form reads 0.25 against 0.11.
+  - A plain mixed model on the same rows shows the excess, so it is in the data the panel builds, not in the joint model.
+  - It is positive in each of the three clones separately, whose planted noise is independent.
+  - Dropping any single covariate does not remove it (lagged S/F, pressor, non-pulmonary SOFA, baseline, VT terms).
+  - The source is not found. Candidates still open: the RRT censoring of the creatinine trajectory (native RRT times on planted values), and the daily-maximum aggregation over periods that start at the panel's index time rather than at intubation.
+  - In the PFVC world, creatinine's PFVC form reads 0.11 against 0.136: low, like platelets, rather than high.
+  - 4 of 12 creatinine intervals miss their own estimand.
+- **Convergence.**
+  - The R-hat of b2 is at most 1.03 in all 24 fits.
+  - b1 covers its own estimand in 22 of 24.
+  - The hazard-link R-hat is not a planted quantity and is not assessed here.
+- **What this changes.**
+  - The platelet joint model can be run at sites as specified.
+  - The creatinine joint model should not be read as evidence of strain until the null excess is explained. At beta = 0.15, an excess of 0.05 is a third of the effect.
