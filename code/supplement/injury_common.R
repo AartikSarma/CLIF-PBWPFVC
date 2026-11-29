@@ -224,3 +224,46 @@ analyse_injury_outcome <- function(patients, panel, marker, column = "y") {
        twoterm = dplyr::bind_rows(twoterm) %>% dplyr::mutate(marker = marker, .before = 1),
        h2h = dplyr::bind_rows(h2h) %>% dplyr::mutate(marker = marker, .before = 1))
 }
+
+# ---- AKI: the two-term exposure on the illness-death hazards ------------------------
+# causal_illness_death.R's states (AKI = KDIGO stage 2 or worse, or RRT started; death
+# with and without it), with the two-term slope's terms on each transition's log hazard
+# (Cox, the cohort a stratum). Strain raises the AKI hazard: with alt the truth and log
+# VT held, b2 = -beta_h and b1 = 0 on the AKI transition (beta_h > 0).
+INJURY_AKI_DESIGNS <- c("unadjusted", "control_did", "free_age_did")
+INJURY_AKI_TRANSITIONS <- c("injury", "death without injury")
+fit_aki_twoterm <- function(design, states, transition = "injury") {
+  dname <- design$design
+  out <- tibble::tibble(design = dname, transition = transition, n_patients = NA_integer_, n_events = NA_integer_,
+                        b1 = NA_real_, se_b1 = NA_real_, b2 = NA_real_, se_b2 = NA_real_, b1_vtpbw = NA_real_, se_b1_vtpbw = NA_real_)
+  states$lv_on <- states$lv0; states$on <- 1
+  arms <- design$arms[[1]]
+  d <- transition_rows(states[states$arm %in% arms, , drop = FALSE], transition)
+  out$n_patients <- nrow(d); out$n_events <- sum(d$event)
+  if (any(table(factor(d$arm[d$event == 1], levels = arms)) < MIN_EVENTS)) return(out)
+  dd <- twoterm_design(design)
+  rhs <- update(as.formula(dd$formula), ~ . - vent)
+  form <- as.formula(paste("survival::Surv(start, stop, event) ~", paste(deparse(rhs[[2]], width.cutoff = 500), collapse = " "),
+                           "+ survival::strata(vent)"))
+  fit <- tryCatch(suppressWarnings(survival::coxph(form, data = d, ties = "efron")), error = function(e) NULL)
+  if (is.null(fit)) return(out)
+  b <- stats::coef(fit); V <- stats::vcov(fit); key <- sorted_term(names(b))
+  pos <- function(term) { w <- which(key == sorted_term(term)); if (length(w) == 1 && !is.na(b[[w]])) w else NA_integer_ }
+  kd <- pos(design$target); kc <- pos(sub("ldisc", "lpbw", design$target, fixed = TRUE)); kg <- pos("lv_on")
+  if (is.na(kd) || is.na(kc)) return(out)
+  lin <- function(w) { idx <- which(w != 0); c(sum(w[idx] * b[idx]), sqrt(as.numeric(t(w[idx]) %*% V[idx, idx, drop = FALSE] %*% w[idx]))) }
+  w <- numeric(length(b)); w2 <- w; w2[kd] <- -1; wv <- w; wv[kc] <- 1; wv[kd] <- 1; w1 <- wv; if (!is.na(kg)) w1[kg] <- -1
+  r2 <- lin(w2); r1 <- lin(w1); rv <- lin(wv)
+  out$b1 <- r1[1]; out$se_b1 <- r1[2]; out$b2 <- r2[1]; out$se_b2 <- r2[2]; out$b1_vtpbw <- rv[1]; out$se_b1_vtpbw <- rv[2]
+  out
+}
+analyse_aki <- function(patients, states) {
+  dplyr::bind_rows(lapply(c(held = TRUE, dropped = FALSE), function(v) {
+    ds <- causal_designs(v) %>% dplyr::filter(design %in% INJURY_AKI_DESIGNS)
+    dplyr::bind_rows(lapply(names(INJURY_CANDIDATES), function(a) {
+      st <- with_alt(states, a)
+      dplyr::bind_rows(lapply(seq_len(nrow(ds)), function(i) dplyr::bind_rows(lapply(INJURY_AKI_TRANSITIONS, function(tr)
+        fit_aki_twoterm(ds[i, ], st, tr))))) %>% dplyr::mutate(alt = a, .before = 1)
+    })) %>% dplyr::mutate(vtpbw = if (v) "held" else "dropped")
+  }))
+}
