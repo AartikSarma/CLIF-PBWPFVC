@@ -12,12 +12,13 @@
      - the rule-gated pairwise comparison names PFVC in 91–92% and a wrong size in 0%.
    - **PFVC at 25:** about half (the rule 39–80%; named 42–44%).
    - **Alveolar volume, TLC and FRC:**
-     - the two-term b2 is detected in about 30–60% of replicates;
+     - the two-term b2 on the true size is detected in 29–87% of replicates for platelets and creatinine (FRC highest), 55–68% for compliance, 16–29% for CO2 clearance and 9–12% for OSI (OSI detects even PFVC only 62% of the time);
      - the rule supports strain in 12% or less (up to 39% when VT also follows severity);
      - the gated comparison names them in at most 7%.
 
    Their lambda (log PBW / size) barely varies once age is accounted for: SD 0.02–0.03 against 0.08 for PFVC. Alveolar volume and TLC are never separable from each other: the pair is below the identifiability floor in every replicate. These three sizes need pooled data. The report gives no reason to think a single site can tell them apart.
-3. **The rule is not specific to a size.** Under strain on PFVC (creatinine) it also supports PFVC at 25 (about 65%) and alveolar volume (about 57%), because their lambdas are correlated. Read alone, "the rule supports X" means "strain along a lambda correlated with X". Naming a size needs the pairwise comparison as well, as the plan's design C requires.
+3. **A two-term b2 on one candidate does not show that the candidate is the truth.** With PFVC as the truth (figure 2), the same model run on alveolar volume reads b2 ≈ 0.4, on TLC ≈ 0.3 and on FRC ≈ −0.25. Their lambdas carry PFVC's age gradient, scaled up or reversed. Recovering b1 = 0 and b2 = 0.15 on the true size is necessary but not sufficient. Telling sizes apart is the job of the pairwise comparison.
+4. **The rule is not specific to a size.** Under strain on PFVC (creatinine) it also supports PFVC at 25 (about 65%) and alveolar volume (about 57%), because their lambdas are correlated. Read alone, "the rule supports X" means "strain along a lambda correlated with X". Naming a size needs the pairwise comparison as well, as the plan's design C requires.
 
 **Targets (plan section 4) — met and missed.**
 
