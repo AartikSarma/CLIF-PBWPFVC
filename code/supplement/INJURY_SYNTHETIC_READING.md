@@ -66,8 +66,14 @@
 **Decisions for Aartik.**
 
 1. **Ventilator-only outcomes.** Either add a design that frees sex, race and height together and adds severity for OSI, CO2 clearance and compliance, or accept their pairwise results as hypothesis-generating. Adding it would be a new design, simulated before any site runs it.
-2. **AKI.** Either lengthen the horizon or use KDIGO stage 1 in simulation to get enough events (PBWPFVC_CAUSAL_AKI_STAGE=1), or drop the AKI two-term from the primary set.
+2. **AKI.**
+   - v1 options: lengthen the horizon, use KDIGO stage 1 in simulation (PBWPFVC_CAUSAL_AKI_STAGE=1), or drop the AKI two-term from the primary set.
+   - **Updated after amendment 1.** With calibrated acute rises the control designs are estimable (about 2,700 events at 5×), but they detect PFVC strain in only 20–62% of replicates. Decide whether AKI stays secondary.
 3. **Alveolar volume, TLC and FRC.** At single-site size they cannot be named. Decide whether the consortium question is "PFVC vs PBW" (answerable per site) or "which reference volume" (pooled only, and possibly not at all for alveolar volume vs TLC).
+5. **New, from amendment 1.**
+   - **Naming rule.** Adopt "name a size only if it wins every one of its pairs" (gated) as the site rule. It was found post hoc, so it would need to be prespecified and re-simulated, including under the confounded negatives at 5×.
+   - **Estimates of the effect's size.** OSI, CO2 clearance, compliance and creatinine are attenuated by 10–25% in this generator, and their intervals undercover at large n. Decide whether to report their b2 as detection only, or first find and fix the source.
+   - **Creatinine joint model.** Explain the excess in the planted data before any site reads it.
 4. **Joint models.** Section 7 is a plumbing check only. All 40 two-term fits ran on synthetic CLIF (5 sizes × 4 markers × adjusted and unadjusted; creatinine with RRT as a third cause), and nothing is planted there.
    - Every b2 credible interval covers 0.
    - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
@@ -125,3 +131,71 @@
 - **What this changes.**
   - The platelet joint model's b2 covers its own estimand and reads 0 under the null. In the PFVC world it reads about 16% low, the same size as the attenuation in the 5× simulation below. Its hazards were never planted.
   - The creatinine joint model should not be read as evidence of strain until the planted-data excess is explained. At beta = 0.15, an excess of 0.05 is a third of the effect.
+
+**Amendment 1: the 5× simulation (2026-11-29, post hoc).**
+
+- **What was run.**
+  - `injury_sim.R` from a frozen worktree (commit 94527bf) with PBWPFVC_INJURY_SIZE=5, PBWPFVC_INJURY_ACUTE=1 and PBWPFVC_INJURY_CELLS=plain.
+  - Five copies of every patient at each site, with outcomes redrawn per copy.
+  - Creatinine gets calibrated acute rises. Simulated 7-day KDIGO-2 is 20.7% ventilated and 2.5% no support, against native 20.3% and 2.7%.
+  - Only the null and the five plain strain cells were run, 100 replicates each: 3,000 replicates, 0 errors, about 5.7 hours.
+  - The confounded negative and inseparable scenarios were **not** re-run at 5×, so their targets stand as tested at 1×.
+  - A check of 20 replicates per cell, creatinine at 5× without acute rises (`_x5_plain`), separates size from acute rises.
+- **Detection of b2 on the true size, 1× → 5×** (site A; control_did for platelets and creatinine, free_age for the ventilator-only outcomes):
+
+| Outcome | PFVC | PFVC at 25 | Alveolar vol. | TLC | FRC | Null |
+|---|---|---|---|---|---|---|
+| Platelets | 100 → 100% | 99 → 100% | 52 → 99% | 45 → 96% | 79 → 100% | 2 → 4% |
+| Creatinine | 100 → 100% | 96 → 99% | 40 → 65% | 31 → 52% | 68 → 97% | 2 → 5% |
+| OSI | 58 → 98% | 45 → 100% | 9 → 24% | 9 → 30% | 9 → 25% | 4 → 2% |
+| CO2 clearance | 99 → 100% | 97 → 100% | 24 → 83% | 28 → 84% | 17 → 77% | 3 → 3% |
+| Compliance | 100 → 100% | 100 → 100% | 66 → 100% | 66 → 100% | 52 → 100% | 2 → 3% |
+
+- **Null rates.**
+  - 1–5% at 5×, from 100 replicates per cell (Monte Carlo SE about 2 points at 5%).
+  - The control designs for creatinine (5%) and platelets (4%) sit above the 2.5% target, by about 1–1.5 Monte Carlo SE.
+- **The rule (rule_both) supports the truth**:
+  - platelets: PFVC 100%, PFVC at 25 99%, FRC 69%, alveolar volume 63%, TLC 38%;
+  - creatinine: PFVC 99%, PFVC at 25 73%, FRC 16%, alveolar volume 15%, TLC 10%;
+  - under the null, 0–0.2%.
+- **Naming, per replicate** (`injury_sim_naming.R`; platelets and creatinine, gated). The "wins every pair" rule is post hoc.
+
+| Truth | Platelets 1× | Platelets 5× | Creatinine 1× | Creatinine 5× |
+|---|---|---|---|---|
+| PFVC wins every pair | 83% | 79% | 81% | 82% |
+| PFVC at 25 wins every pair | 39% | 83% | 40% | 65% |
+| FRC wins every pair | 5% | 59% | 7% | 13% |
+| TLC / alveolar volume wins every pair | 0% / 0% | 0% / 0% | 0% / 0% | 0% / 0% |
+| A wrong size wins every pair (worst cell) | 0% | 0% | 0% | 2% |
+| Some wrong size named in some pair (worst cell) | 32% | 61% | 53% | 41% |
+
+  - Size makes FRC and PFVC at 25 nameable from platelets.
+  - TLC and alveolar volume still never win, because they cannot beat each other: the pair stays below the identifiability floor.
+  - Naming every size that wins any pair names a wrong one often, and more often at 5× (up to 61% under alveolar-volume truth).
+- **Bias against each design's own estimand: size exposes it.** Ratio of mean b2 to its own estimand, truth PFVC; coverage at 5×:
+
+| Outcome (design) | Ratio, 1× | Ratio, 5× | Coverage, 5× |
+|---|---|---|---|
+| Platelets (control_did) | 0.99 | 0.99 | 96% |
+| Creatinine (control_did) | 0.93 | 0.78 | 18% |
+| Creatinine, no acute rises (control_did) | — | 0.93 | 80% |
+| OSI (free_age) | 0.83 | 0.80 | 76% |
+| CO2 clearance (free_age) | 0.88 | 0.87 | 74% |
+| Compliance (free_age) | 0.87 | 0.85 | 18% |
+
+  - Unadjusted designs cover less: 0% for compliance, 11% for creatinine and 33% for CO2 clearance.
+  - **The ratios barely move with size.** These are fixed biases that the smaller SEs expose, not small-sample effects.
+  - **The acute rises cause creatinine's extra attenuation.** Without them, creatinine at 5× reads 0.93, as at 1×. The acute rises are planted independent of strain, so they should not move b2.
+  - **The mechanism is not tested.** One candidate: the realistic generator plants informative measurement and dropout. Draws come sooner, and death and extubation change, when the latent marker is worse, including its autocorrelated noise. The own estimand is fitted to the noise-free signal on the same rows, so it cannot carry that. This would explain a fixed attenuation, but it would not explain why the acute rises add to it.
+  - **What it means for sites.** Detection holds. An estimate of the size of the strain effect from OSI, CO2 clearance, compliance or creatinine is biased toward zero by about 10–25% in this generator. Their intervals should not be read as covering the truth.
+- **AKI (KDIGO-2 in 7 days, hazard scale).**
+  - Events rose from about 60–90 per replicate to about 2,700. The control designs are now estimable in every cell.
+  - Null rates 2–3%.
+  - Under PFVC truth: control_did detects 62%, free_age_did 20%, unadjusted 100%. Under alveolar-volume truth: 7%, 6% and 39%.
+  - The unadjusted hazard b2 fell from −3.7 at 1× to −0.8, because acute rises that are independent of strain now supply most events.
+  - There is no own estimand on the hazard scale, so only detection and null rates are reported.
+- **What size did not fix.**
+  - TLC against alveolar volume.
+  - The ventilator-only outcomes' lack of a rule.
+  - The fixed attenuation above.
+  - The confounded negatives were not re-tested.
