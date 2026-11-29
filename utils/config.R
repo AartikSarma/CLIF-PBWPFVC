@@ -119,7 +119,7 @@ load_project_config <- function() {
 # (final/ungated/<block>/ with PBWPFVC_VTPBW_GATE=0).
 # A control cohort keeps everything in final/controls/, whatever the block, because its
 # file names already say which cohort they are and the comparison reads one folder.
-FINAL_BLOCKS <- c("cross_sectional", "injury", "supplement", "surrogate")
+FINAL_BLOCKS <- c("cross_sectional", "injury", "supplement", "manuscript", "surrogate")
 final_dir_for <- function(block) {
   if (!block %in% FINAL_BLOCKS) stop("final_dir_for(): unknown block '", block, "'; blocks are ", paste(FINAL_BLOCKS, collapse = ", "))
   block_dir <- if (config$cohort != "imv") config$final_dir else

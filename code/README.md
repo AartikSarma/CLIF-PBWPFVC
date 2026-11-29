@@ -216,6 +216,19 @@ Linux needs none of this. Windows is untested.
   without injury; frailty predicts one on every route. The testbed's `illness_death`
   stage runs it on simulated sites where death follows the marker, strain directly, or
   age alone.
+  `causal_denominator_sim.R` asks which predicted volume sets strain. It plants
+  strain on PFVC, PFVC at age 25 or TLC (or plants only a confounder), fits every
+  design that reads lambda on each of the three, and scores each design against its
+  own estimand: the design fitted to the planted strain alone. It also scores the
+  denominator comparison: which candidate is selected, and which survive a test that
+  the other two add nothing. Its protocol is
+  [`supplement/DENOMINATOR_SIM_PROTOCOL.md`](supplement/DENOMINATOR_SIM_PROTOCOL.md).
+  `causal_triangulation.R` runs the same comparison on a site.
+  `manuscript_tables.R` reads these result files and builds the manuscript's tables
+  1-4, figures 1-3 and supplements S1-S8 in `final/manuscript/`. It fits nothing, so
+  the same code serves synthetic and real sites. The order of runs and the readings
+  fixed in advance are in
+  [`supplement/MANUSCRIPT_ANALYSIS_PLAN.md`](supplement/MANUSCRIPT_ANALYSIS_PLAN.md).
   `causal_tests.R` holds the unit tests and needs no data. All of these are the
   longitudinal model alone, with no joint model for death or liberation. Not in a
   runner; `causal_triangulation.R`, `causal_illness_death.R` and `causal_testbed.R` each

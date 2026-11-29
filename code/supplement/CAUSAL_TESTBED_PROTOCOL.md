@@ -222,8 +222,10 @@ with `$env:PBWPFVC_CAUSAL_REPS = "1000"` before the command.
 - In the `illness_death` stage death is simulated only on the ventilator and within 7
   days, so few controls die: the control contrast on the death transitions is often not
   estimable there. Injury is seen only when the marker is measured.
-- The denominator comparison of `causal_triangulation.R` is not simulated beyond the two
-  wrong-denominator stress scenarios.
+- The denominator comparison of `causal_triangulation.R` is not simulated here beyond
+  the two wrong-denominator stress scenarios. `causal_denominator_sim.R`
+  (DENOMINATOR_SIM_PROTOCOL.md) simulates it, crossing strain on PFVC, PFVC at age 25
+  and TLC with the analysis on each.
 - The separate-terms check of `causal_triangulation.R` (log PBW freed beside lambda with
   VT/PBW dropped, and rho) has unit tests but is not simulated, and is not in the rule.
 - So do the age-mediation split (lambda's age part against the rest) and the aeration
