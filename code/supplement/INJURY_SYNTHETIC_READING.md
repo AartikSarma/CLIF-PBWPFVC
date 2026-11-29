@@ -60,4 +60,9 @@
 1. **Ventilator-only outcomes.** Either add a design that frees sex, race and height together and adds severity for OSI, CO2 clearance and compliance, or accept their pairwise results as hypothesis-generating. Adding it would be a new design, simulated before any site runs it.
 2. **AKI.** Either lengthen the horizon or use KDIGO stage 1 in simulation to get enough events (PBWPFVC_CAUSAL_AKI_STAGE=1), or drop the AKI two-term from the primary set.
 3. **Alveolar volume, TLC and FRC.** At single-site size they cannot be named. Decide whether the consortium question is "PFVC vs PBW" (answerable per site) or "which reference volume" (pooled only, and possibly not at all for alveolar volume vs TLC).
-4. **Joint models.** Section 7 is a plumbing check only: synthetic CLIF has nothing planted, and the hazard-link R-hat fails. See below.
+4. **Joint models.** Section 7 is a plumbing check only. All 40 two-term fits ran on synthetic CLIF (5 sizes × 4 markers × adjusted and unadjusted; creatinine with RRT as a third cause), and nothing is planted there.
+   - Every b2 credible interval covers 0.
+   - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
+   - The hazard-link R-hat fails in 39 of 40 (about 1.1–7.3), as it did before this PR. Death and extubation hazards from these fits should not be read until longer chains pass.
+   - The joint models were not simulated, so their recovery of a planted b2 is untested.
+   - Decide whether to simulate them or run longer chains before any site runs them.
