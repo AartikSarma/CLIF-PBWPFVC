@@ -33,6 +33,7 @@ scen_order <- function(x) factor(x, levels = unique(c("null", "age_everywhere", 
 op <- rd(file.path(sim_dir, "injury_sim_operating.csv")); ru <- rd(file.path(sim_dir, "injury_sim_rule.csv"))
 tt <- rd(file.path(sim_dir, "injury_sim_twoterm.csv")); hh <- rd(file.path(sim_dir, "injury_sim_h2h.csv"))
 ak <- rd(file.path(sim_dir, "injury_sim_aki.csv")); tm <- rd(file.path(sim_dir, "injury_sim_timing.csv"))
+gh <- rd(file.path(sim_dir, "injury_sim_h2h_gated.csv"))     # injury_sim_gated.R
 reps <- if (!is.null(tt)) max(tt$reps) else NA
 
 md <- c("# Which lung size predicts organ injury on the ventilator?", "",
@@ -52,6 +53,10 @@ if (!is.null(op)) {
          subtitle = "A valid design is near 2.5% in negative scenarios; inseparable scenarios have no target") +
     theme_minimal(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
   md <- c(md, "## 1. False positives by design", "", sprintf("![negative](%s)", save_fig(p, "fig1_negative", 15, 6)), "")
+  nul <- op %>% filter(scenario == "null") %>% group_by(marker) %>%
+    summarise(cells = n(), `mean rate` = sprintf("%.1f%%", 100 * mean(injury_rate)), `cells above 3 MCSE` = sum(injury_rate > 0.025 + 3 * sqrt(0.025 * 0.975 / reps)),
+              `highest cell` = pct(max(injury_rate)), .groups = "drop") %>% mutate(marker = mlab[marker])
+  md <- c(md, sprintf("**The null scenario, every design, candidate, VT handling and site.** Target: each design within 3 Monte Carlo SEs of 2.5%% (with %s replicates, at most %.1f%%). Among this many cells a few above the band are expected by chance; the pooled rate is the check.", reps, 100 * (0.025 + 3 * sqrt(0.025 * 0.975 / reps))), "", kable(nul), "")
 }
 # ---- 2. Decision rule ----
 if (!is.null(ru)) {
@@ -75,7 +80,7 @@ if (!is.null(tt)) {
                                                                     !grepl("\\+", scenario), design %in% c("control_did", "unadjusted")) %>%
     mutate(truth = LAB[truth], alt = factor(LAB[alt], levels = LAB), marker = mlab[marker]) %>%
     ggplot(aes(alt, b2_inj, ymin = b2_inj - 1.96 * sd_b2, ymax = b2_inj + 1.96 * sd_b2, colour = design)) +
-    geom_hline(yintercept = c(0, EFFECT), linetype = c(1, 2), colour = "grey50") +
+    geom_hline(yintercept = 0, colour = "grey50") + geom_hline(yintercept = EFFECT, linetype = 2, colour = "grey50") +
     geom_pointrange(position = position_dodge(width = 0.5), size = 0.2) + facet_grid(marker ~ truth, labeller = labeller(truth = function(x) paste("truth:", x))) +
     labs(x = "analysis candidate", y = "b2, direction of injury (mean +/- 1.96 SD over replicates)",
          title = "Two-term slope by planted truth: b2 should reach the dashed line on the true candidate only") +
@@ -105,6 +110,18 @@ if (!is.null(hh)) {
     labs(x = "the other candidate in the pair", y = "planted truth", fill = "Truth\npreferred", title = "Direct comparison: how often the planted size wins its pair (site A)") +
     theme_minimal(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
   md <- c(md, sprintf("![h2h](%s)", save_fig(ph, "fig3_h2h", 13, 8)), "")
+  if (!is.null(gh)) {
+    gp <- gh %>% filter(stage == "grid")
+    md <- c(md, "**Gated by the rule (the plan's design C; outcomes with a control).** A size is named only when it is preferred in its pair *and* the rule supports a strain effect on it in the same replicate (control_did pairs, site A). Positive scenarios without a second confounder: the planted size named / a wrong size named, averaged over the pairs containing the truth:", "",
+            kable(gp %>% filter(kind == "positive", !grepl("\\+", scenario), alt_i == truth | alt_j == truth) %>% group_by(marker, truth) %>%
+                    summarise(`truth named` = pct(mean(named_truth)), `wrong size named` = sprintf("%.1f%%", 100 * mean(named_wrong)), .groups = "drop") %>%
+                    mutate(marker = mlab[marker], truth = LAB[truth])), "",
+            "Negative and inseparable scenarios: a size named (gated) beside the ungated pairwise rate, averaged over all pairs. Target for negative scenarios: at most 5%. Inseparable scenarios are a ventilation effect aligned with one candidate's lambda by construction, so no design is expected to reject them.", "",
+            kable(gp %>% filter(kind != "positive") %>% group_by(marker, kind, scenario) %>%
+                    summarise(gated = sprintf("%.1f%%", 100 * mean(named_wrong)), ungated = pct(mean(ungated_named)), .groups = "drop") %>%
+                    mutate(marker = mlab[marker], scenario = scen_order(scenario)) %>% arrange(marker, kind, scenario)), "",
+            "The ventilator-only outcomes (OSI, CO2 clearance, compliance) have no rule, so their ungated rates above are their operating rates.", "")
+  }
   sites <- h %>% filter(kind == "positive", !grepl("\\+", scenario)) %>% bind_rows(hh %>% filter(stage == "sites")) %>%
     filter(alt_i == truth | alt_j == truth) %>% mutate(truth_pref = ifelse(alt_i == truth, i_preferred, j_preferred),
                                                        other_pref = ifelse(alt_i == truth, j_preferred, i_preferred))
@@ -115,9 +132,10 @@ if (!is.null(hh)) {
 # ---- 5. AKI ----
 if (!is.null(ak)) {
   md <- c(md, "## 5. AKI (KDIGO stage 2 from the simulated creatinine), two-term on the AKI hazard", "",
-          "Share of site-A replicates in which b2 is significant in the direction of injury (more AKI with a larger strain error), by scenario, analysed on each candidate (control_did, VT held). Under a negative scenario this is a false positive.", "",
-          kable(ak %>% filter(stage == "grid", design == "control_did") %>% mutate(scenario = scen_order(scenario)) %>%
-                  transmute(scenario, alt = LAB[alt], cell = pct(injury_b2)) %>% pivot_wider(names_from = alt, values_from = cell) %>% arrange(scenario)), "")
+          "**Not estimable in simulation.** The simulated creatinine gives too few AKI events per replicate for the cause-specific hazards (the transition needs at least 20 events in each arm): the designs with the no-support control are not estimated in almost every replicate, and where the unadjusted fit runs its b2 has a Monte Carlo SD far above the effect. The AKI two-term model is therefore **not validated** by this simulation. Events and estimable share by design (site A, all scenarios):", "",
+          kable(ak %>% filter(stage == "grid") %>% group_by(design) %>%
+                  summarise(`mean AKI events` = sprintf("%.0f", mean(mean_events, na.rm = TRUE)), `cells estimated` = pct(mean(!is.na(mean_b2))),
+                            `SD of b2 where estimated` = f2(median(sd_b2, na.rm = TRUE)), .groups = "drop")), "")
 }
 # ---- 6. The synthetic sites as observed ----
 obs <- function(tab, world) bind_rows(lapply(SITES, function(s) {
