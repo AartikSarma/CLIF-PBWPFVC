@@ -728,14 +728,15 @@ placebo_check <- function(ld, rhs, random_spec, mk, counts, stamp) {
 # n_patients_after_<step>.
 prepare_fit_data <- function(mk, stamp) {
   # --- cohort restriction (reference-volume stratum, ICU day 0, index SF band)
-  if (nzchar(REF_STRATUM) || ICU_DAY0 || nzchar(SF_BAND)) {
+  if (nzchar(REF_STRATUM) || ICU_DAY0 || nzchar(SF_BAND) || TWOTERM_FORM) {
     n_cohort <- nrow(surv_all)
     surv_all <- restricted_patients(mk)
     long_all <- long_all %>% semi_join(surv_all, by = "hospitalization_id")
     stamp("restricted to ", nrow(surv_all), " of ", n_cohort, " patients",
           if (nzchar(REF_STRATUM)) paste0("; ", REF_STRATUM, ", age <= ", REF_STRATUM_MAX_AGE, ", every reference volume") else "",
           if (ICU_DAY0) "; on the cohort's support at ICU admission (icu_day0)" else "",
-          if (nzchar(SF_BAND)) paste0("; index SF in [", sf_band_limits[1], ", ", sf_band_limits[2], ")") else "")
+          if (nzchar(SF_BAND)) paste0("; index SF in [", sf_band_limits[1], ", ", sf_band_limits[2], ")") else "",
+          if (TWOTERM_FORM) paste0("; ages the candidate's equation covers (", TWOTERM_FORMS[[MOD_FORM]], " finite)") else "")
   }
   entry_steps <- tibble(.rows = 1L)
   note_step <- function(d, step, what) {
