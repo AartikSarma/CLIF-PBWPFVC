@@ -41,7 +41,7 @@ jm <- read_csv(file.path(final_dir_for("surrogate"), paste0("injury_jm_", site, 
 
 files <- list.files(config$output_dir, pattern = "^jm_fit_(platelets|creatinine)_main_.*_twoterm_(pfvc|va)_.*\\.rds$", full.names = TRUE)
 out <- bind_rows(lapply(files, function(f) {
-  b <- readRDS(f); m <- b$marker; sg <- SIGN[[m]]; form <- regmatches(basename(f), regexpr("twoterm_[a-z0-9]+", basename(f)))
+  b <- readRDS(f); m <- sub("^jm_fit_([a-z]+)_main_.*", "\\1", basename(f)); sg <- SIGN[[m]]; form <- regmatches(basename(f), regexpr("twoterm_[a-z0-9]+", basename(f)))
   ld <- as.data.frame(b$long_data)
   # the draw behind each period's value (21: periods from 21's t0 by result time; min / max)
   pick <- labs %>% filter(lab_category == LAB[[m]]) %>% inner_join(t0_21, by = "hospitalization_id") %>%
