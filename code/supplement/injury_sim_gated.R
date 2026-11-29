@@ -11,7 +11,8 @@
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(readr) })
 source("utils/config.R")
-sim_dir <- file.path(config$results_directory, "All sites", "surrogate", "injury_sim")
+# PBWPFVC_INJURY_SIM_TAG names a tagged run of injury_sim.R (e.g. "_x5_acute_plain"); default the untagged run
+sim_dir <- file.path(config$results_directory, "All sites", "surrogate", paste0("injury_sim", Sys.getenv("PBWPFVC_INJURY_SIM_TAG", "")))
 scen <- read_csv(file.path(sim_dir, "injury_sim_scenarios.csv"), show_col_types = FALSE) %>% select(marker, cell, scenario, truth, kind)
 files <- list.files(file.path(sim_dir, "checkpoints"), pattern = "^(platelets|creatinine)_(grid|sites)\\.rds$", full.names = TRUE)
 if (!length(files)) stop("no checkpoints in ", sim_dir, ": run injury_sim.R first")
