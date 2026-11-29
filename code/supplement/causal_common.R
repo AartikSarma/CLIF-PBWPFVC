@@ -119,23 +119,24 @@ CAUSAL_DENOMINATORS <- c(pfvc = "ldisc", pfvc_age25 = "ldisc25", tlc = "ldisc_tl
 # ---- Data -----------------------------------------------------------------------
 # One row per patient, both arms. Columns: id, arm, vent (1/0), t0, t_off_d (days from
 # t0; NA when never off), the demographics, lambda (ldisc) and its pieces, severity.
-load_causal_patients <- function(config) {
+# vent_only = TRUE reads the ventilated cohort alone (make_planted_clif.R; not the designs)
+load_causal_patients <- function(config, vent_only = FALSE) {
   site_root <- dirname(config$output_dir)
   if (config$cohort != "imv") stop("the causal designs read both cohorts themselves; unset PBWPFVC_COHORT")
   vent_file <- file.path(config$output_dir, paste0("analysis_cross_sectional", config$cs_suffix, ".parquet"))
   ctrl_dir  <- file.path(config$output_dir, "controls", "nosupport")
   ctrl_file <- file.path(ctrl_dir, "analysis_cross_sectional.parquet")
   if (!file.exists(vent_file)) stop("missing ", vent_file, ": run scripts 01-03 first")
-  if (!file.exists(ctrl_file)) stop("no no-support cohort: run scripts 01-03 with PBWPFVC_COHORT=nosupport first")
+  if (!vent_only && !file.exists(ctrl_file)) stop("no no-support cohort: run scripts 01-03 with PBWPFVC_COHORT=nosupport first")
   keep <- c("hospitalization_id", "patient_id", "index_dttm", "age_at_admission", "sex_category",
             "race_category", "height_cm", "pbw", "pfvc", "pfvc_age25", "pva", "ptlc", "pfrc", "sf_ratio", "sofa_total",
             "admission_dttm", "discharge_dttm", "death_dttm")
   vent <- read_parquet(vent_file) %>%
     select(all_of(keep), vtpbw, last_imv_dttm, any_of(c("crs", "peep_set", "bmi"))) %>% mutate(arm = "ventilated")
   for (col in c("crs", "peep_set", "bmi")) if (!col %in% names(vent)) vent[[col]] <- NA_real_
-  ctrl <- read_parquet(ctrl_file) %>%
+  ctrl <- if (vent_only) NULL else read_parquet(ctrl_file) %>%
     select(all_of(keep), escalation_dttm, any_of("bmi")) %>% mutate(arm = "no support", vtpbw = NA_real_, crs = NA_real_, peep_set = NA_real_)
-  if (!"bmi" %in% names(ctrl)) ctrl$bmi <- NA_real_
+  if (!is.null(ctrl) && !"bmi" %in% names(ctrl)) ctrl$bmi <- NA_real_
   # the on switch: the stay's first invasive-ventilation record
   wf_file <- file.path(config$output_dir, "resp_support_waterfall_clean.parquet")
   if (!file.exists(wf_file)) stop("missing ", wf_file, ": run script 02 first")
@@ -145,7 +146,7 @@ load_causal_patients <- function(config) {
   vent <- vent %>% left_join(first_imv, by = "hospitalization_id") %>%
     mutate(t0 = pmin(coalesce(first_imv_dttm, index_dttm), index_dttm),
            t_off = last_imv_dttm) %>% select(-first_imv_dttm, -last_imv_dttm)
-  ctrl <- ctrl %>% filter(!patient_id %in% vent$patient_id) %>%
+  if (!is.null(ctrl)) ctrl <- ctrl %>% filter(!patient_id %in% vent$patient_id) %>%
     mutate(t0 = index_dttm, t_off = escalation_dttm) %>% select(-escalation_dttm)
   days <- function(a, b) as.numeric(difftime(a, b, units = "days"))
   bind_rows(vent, ctrl) %>%

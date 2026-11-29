@@ -46,7 +46,11 @@
 
 **What did not work.**
 
-- **AKI.** The simulated creatinine gives too few KDIGO-2 events (about 70 per replicate) for the designs with the no-support control. They were estimated in 14% of cells. Where the unadjusted design ran, the Monte Carlo SD of b2 was about 2.5, against an effect of 0.15. **The AKI two-term model is not validated by this simulation.**
+- **AKI (corrected 2026-11-29).**
+  - **Unadjusted design: works.** On the hazard scale it reads b2 ≈ −3.7 under strain on PFVC (SD 0.67) and detects it in 100% of replicates.
+  - **Control designs: not estimable** in 86% of cells. The simulated creatinine gave about 10 KDIGO-2 events in the no-support arm in 7 days, against 84 in native synthetic CLIF.
+  - **Cause: the generator, not sample size.** It matched creatinine's typical slopes but not its acute rises. Amendment 1 adds calibrated acute rises.
+  - **Correction:** an earlier version compared an SD on the hazard scale (about 2.5, under the null) with the slope effect of 0.15. Those are different scales.
 - **Any vasopressor was not simulated**, though plan section 4 says it would be. It is analysed at sites only, with no operating characteristics.
 
 **Deviations from the plan.**
