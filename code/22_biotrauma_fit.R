@@ -69,7 +69,8 @@
 #
 # Environment knobs (default first):
 #   PBWPFVC_JM_MODIFIER     pfvc | channels | disc | saturated | none | disc_level |
-#                           vtpfvc | pfvc_dose   form of the size term; figure 4 is pfvc,
+#                           vtpfvc | pfvc_dose | twoterm_{pfvc,pfvc25,va,tlc,frc}   form of the
+#                           size term (twoterm: log PBW beside one candidate, INJURY_SURROGATE_PLAN.md); figure 4 is pfvc,
 #                           the others are not in the paper
 #   PBWPFVC_JM_GRID         daily | 6h; PBWPFVC_JM_HORIZON (7 days, daily grid) or
 #                           PBWPFVC_JM_HORIZON_H (48 hours, 6h grid) -- 20_biotrauma_grid.R
@@ -218,7 +219,8 @@ if (LAMBDA_FORM && LAMBDA > 1) stop("lambda forms run from lambda000 to lambda10
 # agecomp_sd:vtpbw_c:vent_day (and ldisc25_sd:vtpbw_c:vent_day) are non-zero, with the
 # same sign as the divergence; a non-strain effect of age predicts no dose modification.
 # Ventilated cohort only (a control has no tidal volume).
-stopifnot(LAMBDA_FORM || MOD_FORM %in% c("disc", "saturated", "none", "pfvc", "disc_level", "channels", "vtpfvc", "pfvc_dose",
+TWOTERM_FORM <- MOD_FORM %in% names(TWOTERM_FORMS)        # 20_biotrauma_grid.R
+stopifnot(LAMBDA_FORM || TWOTERM_FORM || MOD_FORM %in% c("disc", "saturated", "none", "pfvc", "disc_level", "channels", "vtpfvc", "pfvc_dose",
                                          "pfvc25", "disc25_level", "agedose", names(REFVOL_FORMS)))
 if (MOD_FORM %in% names(REFVOL_FORMS) && !nzchar(REF_STRATUM))
   stop("the ", MOD_FORM, " form needs a reference-volume stratum: set PBWPFVC_JM_REF_STRATUM=white or notwhite")
@@ -240,7 +242,8 @@ if (!HAS_DOSE && MOD_FORM %in% c("disc", "saturated", "none", "vtpfvc", "pfvc_do
 # the one the severity anchor modifies in a severity-standardised control
 SIZE_EXPOSURE <- switch(MOD_FORM, disc_level = "ldisc_sd", vtpfvc = "vtpfvc_c", pfvc25 = "log_pfvc25_sd",
                         disc25_level = "ldisc25_sd", disc_tlc = "ldisc_tlc_sd", disc_va = "ldisc_va_sd",
-                        disc_frc = "ldisc_frc_sd", agedose = "agecomp_sd", if (LAMBDA_FORM) "ldisc_lambda_sd" else "log_pfvc_sd")
+                        disc_frc = "ldisc_frc_sd", agedose = "agecomp_sd",
+                        if (LAMBDA_FORM) "ldisc_lambda_sd" else if (TWOTERM_FORM) TWOTERM_FORMS[[MOD_FORM]] else "log_pfvc_sd")
 adj_label <- function(adjusted) if (MOD_FORM == "channels") "channels" else if (adjusted) "adjusted" else "unadjusted"
 # The survival submodel. Its job is the correction for who leaves the
 # panel (death, extubation, escalation), not the size effect, which the mortality
@@ -403,6 +406,9 @@ REFVOL_SCALE <- map(REFVOL_FORMS, function(volume) {
 for (form in names(REFVOL_FORMS))
   surv_all[[paste0("l", form, "_sd")]] <- (log(surv_all$pbw / surv_all[[REFVOL_FORMS[[form]]]]) - REFVOL_SCALE[[form]]$mean) /
     REFVOL_SCALE[[form]]$sd
+# log PBW, standardised over this panel's patients, for the two-term forms
+LPBW_SCALE <- list(mean = mean(log(surv_all$pbw)), sd = sd(log(surv_all$pbw)))
+surv_all$lpbw_sd <- (log(surv_all$pbw) - LPBW_SCALE$mean) / LPBW_SCALE$sd
 # the lambda form's exposure, standardised the same way (NA in every other form)
 lambda_raw <- log(surv_all$pbw / surv_all$pfvc_age25) - LAMBDA * (log(surv_all$pfvc_gli) - log(surv_all$pfvc_age25))
 LAMBDA_SCALE <- list(mean = mean(lambda_raw), sd = sd(lambda_raw))
@@ -540,7 +546,7 @@ scale_tbl <- tibble(cohort = config$cohort, sd_log_pfvc = meta$cohort_scale$log_
                     # the age-25 exposures, over this panel's patients (above)
                     sd_log_pfvc25 = AGE25_SCALE$log_pfvc25_sd, sd_ldisc25 = AGE25_SCALE$ldisc25_sd,
                     sd_ldisc_tlc = REFVOL_SCALE$disc_tlc$sd, sd_ldisc_va = REFVOL_SCALE$disc_va$sd,
-                    sd_ldisc_frc = REFVOL_SCALE$disc_frc$sd,
+                    sd_ldisc_frc = REFVOL_SCALE$disc_frc$sd, sd_log_pbw = LPBW_SCALE$sd,
                     lambda = LAMBDA, sd_ldisc_lambda = LAMBDA_SCALE$sd, sd_agecomp = AGECOMP_SCALE$sd,
                     n_patients = meta$cohort_scale$n_patients, horizon_days = JM_HORIZON, site = site_name)
 # log_pfvc_sd is log_pfvc standardised by those constants
@@ -555,6 +561,8 @@ restricted_patients <- function(mk) {
   if (nzchar(REF_STRATUM)) kept <- kept[in_ref_stratum(kept), ] %>%
     filter(if_all(all_of(paste0("l", names(REFVOL_FORMS), "_sd")), is.finite))
   if (nzchar(SF_BAND)) kept <- kept %>% filter(!is.na(sf_index), sf_index >= sf_band_limits[1], sf_index < sf_band_limits[2])
+  # a two-term form uses the patients its candidate covers (TLC and FRC stop at 80)
+  if (TWOTERM_FORM) kept <- kept %>% filter(is.finite(.data[[TWOTERM_FORMS[[MOD_FORM]]]]))
   kept
 }
 
@@ -757,7 +765,7 @@ prepare_fit_data <- function(mk, stamp) {
     inner_join(surv_all %>% select(hospitalization_id, np_sofa, bmi, age10, sex_category,
                                    race_category, vtpfvc_pt_mean, vtpbw_idx,
                                    ldisc_c, log_pbw, log_pfvc, log_pfvc_sd, ldisc_sd, log_pfvc25_sd, ldisc25_sd, vtpfvc_c, vtpfvc_idx,
-                                   ldisc_tlc_sd, ldisc_va_sd, ldisc_frc_sd, ldisc_lambda_sd, agecomp_sd, all_of(CHANNELS), all_of(mk$y0)),
+                                   ldisc_tlc_sd, ldisc_va_sd, ldisc_frc_sd, ldisc_lambda_sd, agecomp_sd, lpbw_sd, all_of(CHANNELS), all_of(mk$y0)),
                by = "hospitalization_id") %>%
     filter(!is.na(np_sofa),
            if (DOSE_ROWS) !is.na(vtpbw_idx) else TRUE,
@@ -934,7 +942,8 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
   #     nlme fail with "NA/NaN/Inf in foreign function call"
   num_cols <- intersect(c("log_y", "log_y0", "on_y0", if (HAS_DOSE) c("l_vtpbw_within", "vtpbw_idx"), "ldisc_c",
                           "log_pbw", "log_pfvc", "log_pfvc_sd", "ldisc_sd", "log_pfvc25_sd", "ldisc25_sd",
-                          if (MOD_FORM %in% names(REFVOL_FORMS) || LAMBDA_FORM || MOD_FORM == "agedose") SIZE_EXPOSURE, CHANNELS, CUM_TERM,
+                          if (MOD_FORM %in% names(REFVOL_FORMS) || LAMBDA_FORM || TWOTERM_FORM || MOD_FORM == "agedose") SIZE_EXPOSURE,
+                          if (TWOTERM_FORM) "lpbw_sd", CHANNELS, CUM_TERM,
                           if (MOD_FORM == "vtpfvc") "vtpfvc_c",
                           "l_log_sf", "l_pressor", "np_sofa", "sev_anchor_c", if (mk$y %in% PRESSURE_MARKERS) "bmi",
                           "age10"), names(ld))
@@ -961,7 +970,8 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
   # disc form: PFVC as an effect modifier of the clinician's dose; the slope of
   # l_vtpbw_within is modified by centred log PBW/PFVC discordance (and, adjusted,
   # by linear age).
-  mod_terms <- if (LAMBDA_FORM) c(if (HAS_DOSE) "l_vtpbw_within", "ldisc_lambda_sd", "ldisc_lambda_sd:vent_day") else switch(MOD_FORM,
+  mod_terms <- if (LAMBDA_FORM) c(if (HAS_DOSE) "l_vtpbw_within", "ldisc_lambda_sd", "ldisc_lambda_sd:vent_day") else
+    if (TWOTERM_FORM) c(if (HAS_DOSE) "l_vtpbw_within", size_terms_for(MOD_FORM)) else switch(MOD_FORM,
     # the age modification of the dose slope is LINEAR in age: a 4-df spline
     # interaction is four weakly identified parameters that fail the R-hat gate
     # even on synthetic data; the age main effect keeps its spline

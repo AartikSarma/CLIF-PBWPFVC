@@ -270,11 +270,20 @@ SIZE_TERMS <- list(
   disc       = c("ldisc_c", "l_vtpbw_within:ldisc_c"),
   saturated  = c("log_pbw", "log_pfvc", "l_vtpbw_within:log_pbw", "l_vtpbw_within:log_pfvc"),
   none       = "l_vtpbw_within")
+# The two-term forms: standardised log PBW beside one candidate's standardised lambda =
+# log(PBW / candidate), each with its divergence (x vent_day). Fitted as (log PBW, lambda),
+# which is far less collinear than (log PBW, log candidate); injury_jm.R transforms the
+# posterior draws to b1 (log PBW) and b2 (log candidate) per log unit. Races pooled.
+TWOTERM_FORMS <- c(twoterm_pfvc = "ldisc_sd", twoterm_pfvc25 = "ldisc25_sd", twoterm_va = "ldisc_va_sd",
+                   twoterm_tlc = "ldisc_tlc_sd", twoterm_frc = "ldisc_frc_sd")
 # a term with its components sorted, so vent_day:log_pfvc_sd matches log_pfvc_sd:vent_day
 sorted_term <- function(term) vapply(strsplit(term, ":"), function(p) paste(sort(p), collapse = ":"), character(1))
 size_terms_for <- function(form) {
   # the lambda sweep's forms (22_biotrauma_fit.R): lambda000 to lambda100
   if (grepl("^lambda[0-9]{3}$", form)) return(c("ldisc_lambda_sd", "ldisc_lambda_sd:vent_day"))
+  # the two-term forms (INJURY_SURROGATE_PLAN.md): log PBW and one candidate's lambda
+  if (form %in% names(TWOTERM_FORMS)) { l <- TWOTERM_FORMS[[form]]
+    return(c("lpbw_sd", l, "lpbw_sd:vent_day", paste0(l, ":vent_day"))) }
   if (!form %in% names(SIZE_TERMS)) stop("unknown modifier form '", form, "': no size terms")
   SIZE_TERMS[[form]]
 }
