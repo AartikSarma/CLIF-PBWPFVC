@@ -161,7 +161,8 @@ unchanged and the PR notes this.
   and its single-candidate denominator fits.
 
 Whether `causal_illness_death.R` and the reference-volume (TLC, alveolar volume,
-FRC) joint-model forms have been run there is for the PI to confirm.
+FRC) joint-model forms were ever run there: the PI does not recall, and has no
+access to any results (2026-11-29). They are treated as outcome-blind.
 
 **Not seen at any site:**
 - the two-term slope models;
