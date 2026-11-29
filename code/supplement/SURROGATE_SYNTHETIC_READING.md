@@ -117,7 +117,23 @@ this report run from those files alone.
 
 ### Recovery (section 11; 100 replicates × 5 truths × 3 sites)
 
-RECOVERY_PLACEHOLDER
+- **Compliance** recovers every planted alternative. The true (0, 1) is covered
+  94–95% of the time on average, unadjusted and age-adjusted, and at least 88% in
+  every cell.
+- **Mortality**, age-adjusted or against the control, covers the planted effect 95%
+  of the time.
+- **Spontaneous tidal volume** covers the truth 95% of the time at sites A and B,
+  and 14% at site C. Site C is the planted titration trap.
+- **Direct comparison (compliance).** In every pair that contains the planted
+  alternative, it is preferred in 93–98% of replicates. The wrong alternative is
+  never preferred; the rest are "both add".
+  - The one exception is alveolar volume against TLC. That pair is reported as not
+    identifiable in 100% of replicates, whichever of the two is planted.
+  - Spontaneous VT behaves the same way: the truth is preferred in 85% of
+    replicates overall, including the titrated site C.
+- **Reading.** At three sites of 4,000 ventilated patients, the methods name the
+  better alternative when one is true. They say plainly when two alternatives cannot
+  be told apart. They never pick the wrong one.
 
 ### Deviations from the plan, and expectations that failed
 

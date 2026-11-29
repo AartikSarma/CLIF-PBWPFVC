@@ -216,7 +216,7 @@ if (file.exists(rec)) {
   r <- readr::read_csv(rec, show_col_types = FALSE)
   file.copy(file.path(dirname(rec), "surrogate_recovery_fig.png"), file.path(out_dir, "figures", "surrogate_recovery_fig.png"), overwrite = TRUE)
   md <- c(md, "## 11. Recovery of planted truths (synthetic only)", "",
-          sprintf("Each truth planted %d times per site. Cells where the analysis alternative is the truth (or the truth is PBW): mean estimate, coverage of the true value, and rejection of b1 = 0 / b2 = 0.", max(r$reps)), "",
+          sprintf("Each truth planted %d times per site. PBW is never the truth. Cells where the analysis alternative is the planted truth: mean estimate, coverage of the true value, and rejection of b1 = 0 / b2 = 0.", max(r$reps)), "",
           kable(r %>% filter(!is.na(exp_b2)) %>%
                   transmute(site, truth = lab[truth], model, adjustment, `analysed on` = lab[alt],
                             `b1 (true)` = sprintf("%.2f (%.1f)", mean_b1, exp_b1), `b2 (true)` = sprintf("%.2f (%.1f)", mean_b2, exp_b2),
