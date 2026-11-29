@@ -70,16 +70,16 @@
    - v1 options: lengthen the horizon, use KDIGO stage 1 in simulation (PBWPFVC_CAUSAL_AKI_STAGE=1), or drop the AKI two-term from the primary set.
    - **Updated after amendment 1.** With calibrated acute rises the control designs are estimable (about 2,700 events at 5×), but they detect PFVC strain in only 20–62% of replicates. Decide whether AKI stays secondary.
 3. **Alveolar volume, TLC and FRC.** At single-site size they cannot be named. Decide whether the consortium question is "PFVC vs PBW" (answerable per site) or "which reference volume" (pooled only, and possibly not at all for alveolar volume vs TLC).
-5. **New, from amendment 1.**
-   - **Naming rule.** Adopt "name a size only if it wins every one of its pairs" (gated) as the site rule. It was found post hoc, so it would need to be prespecified and re-simulated, including under the confounded negatives at 5×.
-   - **Estimates of the effect's size.** OSI, CO2 clearance, compliance and creatinine are attenuated by 10–25% in this generator, and their intervals undercover at large n. Decide whether to report their b2 as detection only, or first find and fix the source.
-   - **Creatinine joint model.** Explain the excess in the planted data before any site reads it.
 4. **Joint models.** Section 7 is a plumbing check only. All 40 two-term fits ran on synthetic CLIF (5 sizes × 4 markers × adjusted and unadjusted; creatinine with RRT as a third cause), and nothing is planted there.
    - Every b2 credible interval covers 0.
    - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
    - The hazard-link R-hat fails in 39 of 40 (about 1.1–7.3), as it did before this PR. Death and extubation hazards from these fits should not be read until longer chains pass.
    - Amendment 1 tested recovery on planted synthetic CLIF (below). Platelets recover their planted b2. Creatinine carries an unexplained excess on lambda that is already in the planted data.
    - Decide whether to run longer chains before any site runs them, and whether the creatinine excess must be explained first.
+5. **New, from amendment 1.**
+   - **Naming rule.** Adopt "name a size only if it wins every one of its pairs" (gated) as the site rule. It was found post hoc, so it would need to be prespecified and re-simulated, including under the confounded negatives at 5×.
+   - **Estimates of the effect's size.** OSI, CO2 clearance, compliance and creatinine are attenuated by 10–25% in this generator, and their intervals undercover at large n. Decide whether to report their b2 as detection only, or first find and fix the source.
+   - **Creatinine joint model.** Explain the excess in the planted data before any site reads it.
 
 **Amendment 1: the joint models on planted synthetic CLIF (2026-11-29, post hoc).**
 
