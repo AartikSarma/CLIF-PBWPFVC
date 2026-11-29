@@ -15,7 +15,8 @@ INJ <- new.env(); sys.source(file.path("code", "supplement", "injury_common.R"),
 LAB <- INJ$INJURY_LABELS; OUT <- INJ$INJURY_OUTCOMES; CANDS <- names(LAB)
 root <- Sys.getenv("PBWPFVC_RESULTS_ROOT", "results")
 reading <- Sys.getenv("PBWPFVC_INJURY_READING", "")
-SIM_TAG <- Sys.getenv("PBWPFVC_INJURY_SIM_TAG", "")   # a tagged injury_sim.R run, e.g. "_x5_acute_plain"
+SIM_TAG <- Sys.getenv("PBWPFVC_INJURY_SIM_TAG", "")   # a tagged injury_sim.R run, e.g. "_x5_acute_plain"; the
+# simulation sections then read that run, but the observed-site sections still read the untagged <site>_<world> folders
 sim_dir <- file.path(root, "All sites", "surrogate", paste0("injury_sim", SIM_TAG))
 out_dir <- file.path(root, "All sites", "surrogate", paste0("injury_report", SIM_TAG)); dir.create(file.path(out_dir, "figures"), recursive = TRUE, showWarnings = FALSE)
 SITES <- c("synth_A", "synth_B", "synth_C")

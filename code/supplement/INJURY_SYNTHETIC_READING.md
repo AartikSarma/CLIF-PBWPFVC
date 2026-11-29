@@ -5,7 +5,7 @@
 1. **The two-term slope recovers the planted strain whichever size is the truth.**
    - With VT held, b2 on the true size is within about 0.01 of its own estimand (0.15) for platelets and creatinine, with b1 near 0.
    - Coverage is 89–95% in their adjusted designs.
-   - **Corrected 2026-11-29.** v1 said "in every outcome". For OSI, CO2 clearance and compliance, b2 is 0.015–0.04 low (about 13–20% of the effect), and coverage falls to 72–80% where the SE is smallest (PFVC). The 5× run below makes this plain.
+   - **Corrected 2026-11-29.** v1 said "in every outcome". For OSI, CO2 clearance and compliance, b2 reads 10–15% low under PFVC (ratio to its own estimand 0.85–0.90, site A), and lower for some other truths (down to 0.63). Coverage under PFVC at 1× is 72% for compliance and 94–96% for OSI and CO2 clearance. The 5× run below makes this plain.
    - The unadjusted design undercovers (66–81%) because the age confounding in `+ age_everywhere` biases it.
 2. **Whether the truth can be detected and named depends on the candidate, not the outcome.** At one site of about 2,300 ventilated patients:
    - **PFVC.** Detection and naming are close to certain:
@@ -74,12 +74,12 @@
    - Every b2 credible interval covers 0.
    - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
    - The hazard-link R-hat fails in 39 of 40 (about 1.1–7.3), as it did before this PR. Death and extubation hazards from these fits should not be read until longer chains pass.
-   - Amendment 1 tested recovery on planted synthetic CLIF (below). Platelets recover their planted b2. Creatinine carries an unexplained excess on lambda that is already in the planted data.
-   - Decide whether to run longer chains before any site runs them, and whether the creatinine excess must be explained first.
+   - Amendment 1 tested recovery on planted synthetic CLIF (below). Platelets recover their planted b2. Creatinine reads an excess on lambda in two of three planted worlds (chance not excluded).
+   - Decide whether to run longer chains before any site runs them, and whether to settle creatinine's coverage with more planted realisations first.
 5. **New, from amendment 1.**
    - **Naming rule.** Adopt "name a size only if it wins every one of its pairs" (gated) as the site rule. It was found post hoc, so it would need to be prespecified and re-simulated, including under the confounded negatives at 5×.
-   - **Estimates of the effect's size.** OSI, CO2 clearance, compliance and creatinine are attenuated by 10–25% in this generator, and their intervals undercover at large n. Decide whether to report their b2 as detection only, or first find and fix the source.
-   - **Creatinine joint model.** Explain the excess in the planted data before any site reads it.
+   - **Estimates of the effect's size.** OSI, CO2 clearance, compliance and creatinine are attenuated by 10–22% in this generator, and their intervals undercover at large n. Decide whether to report their b2 as detection only, or first find and fix the source.
+   - **Creatinine joint model.** Run more planted realisations to settle whether its null excess is bias or chance.
 
 **Amendment 1: the joint models on planted synthetic CLIF (2026-11-29, post hoc).**
 
@@ -112,17 +112,18 @@
   - All 12 intervals cover their own estimand, and the null reads 0.
   - In the PFVC world the point estimates are about 15% below their own estimand (0.115 against 0.138).
   - Under strain on alveolar volume, a single site of this size does not detect it: the interval covers 0. This matches the simulation's low power for alveolar volume.
-- **Creatinine: an unexplained excess on lambda.**
+- **Creatinine: an excess on lambda in two of three worlds; chance not excluded.**
   - **The excess.** With nothing planted, the PFVC form reads b2 ≈ 0.05, and its interval excludes 0. The alveolar-volume world shows a similar excess on the PFVC form (0.068 against 0.022). 4 of 12 creatinine intervals miss their own estimand.
-  - **It is in the planted draws, before the panel.**
-    - A plain random-slope model on the raw planted draws shows it: 0.0053 per day per SD of lambda in the null world (t = 2.3).
-    - In the alveolar-volume world, with the known planted signal subtracted, it is 0.0055 (t = 2.5): the same size, from an independent plant seed.
-    - Every row in the window is a planted draw. Dropping covariates does not remove it, and platelets show none.
-  - **It is not chance, and not yet explained.**
-    - Redrawing the null world's courses 20 times with the generator's procedure (`injury_planted_redraw.R`: same patients, baselines and draw times) centres at 0 (mean 0.0006, SD 0.0027).
-    - So something shared by the two worlds and absent from the redraws carries it. Two worlds landing at about 2 SD in the same direction is unlikely by chance.
-    - Per-patient slopes do not depend on the baseline level or the number of draws.
-    - Remaining differences between the plant and the redraw: the native baselines themselves, the rounding of creatinine to 0.01, and the time-zone handling of intubation time in `make_planted_clif.R`.
+  - **It is in the planted draws, before the panel.** A plain random-slope model on the raw planted draws, with the known planted signal subtracted, gives per day per SD of lambda:
+    - null world: 0.0053 (t = 2.3);
+    - alveolar-volume world: 0.0055 (t = 2.5);
+    - PFVC world: −0.0018 (t = −0.8).
+    - Every row in the window is a planted draw, and platelets show nothing.
+  - **Redraw test** (`injury_planted_redraw.R`).
+    - The null world's courses were redrawn 20 times with the generator's procedure, on the same patients, baselines and draw times.
+    - The redraws centre at 0: mean 0.0006, SD 0.0027. Rounding creatinine to 0.01, as the plant does, changes nothing.
+    - Two worlds about 2 SD high and one slightly low is unusual but not excluded by chance, and the plant code has no path from lambda to the slope.
+  - **The practical reading.** Creatinine's intervals may be too narrow: 4 of 12 miss. More planted realisations, at about 1.3 hours per world, would settle whether this is a bias or chance.
   - In the PFVC world, creatinine's PFVC form reads 0.11 against 0.136: low, like platelets.
 - **Convergence.**
   - The R-hat of b2 is at most 1.03 in all 24 fits.
@@ -130,7 +131,7 @@
   - The hazard-link R-hat is not a planted quantity and is not assessed here.
 - **What this changes.**
   - The platelet joint model's b2 covers its own estimand and reads 0 under the null. In the PFVC world it reads about 16% low, the same size as the attenuation in the 5× simulation below. Its hazards were never planted.
-  - The creatinine joint model should not be read as evidence of strain until the planted-data excess is explained. At beta = 0.15, an excess of 0.05 is a third of the effect.
+  - The creatinine joint model's intervals may be too narrow: a site could read a third of the effect under the null more often than 2.5% of the time. Read creatinine alongside platelets, and settle it with more planted realisations before relying on it alone.
 
 **Amendment 1: the 5× simulation (2026-11-29, post hoc).**
 
@@ -141,15 +142,15 @@
   - Only the null and the five plain strain cells were run, 100 replicates each: 3,000 replicates, 0 errors, about 5.7 hours.
   - The confounded negative and inseparable scenarios were **not** re-run at 5×, so their targets stand as tested at 1×.
   - A check of 20 replicates per cell, creatinine at 5× without acute rises (`_x5_plain`), separates size from acute rises.
-- **Detection of b2 on the true size, 1× → 5×** (site A; control_did for platelets and creatinine, free_age for the ventilator-only outcomes):
+- **Detection of b2 on the true size, 1× → 5×** (site A, grid stage, at both sizes; control_did for platelets and creatinine, free_age for the ventilator-only outcomes):
 
 | Outcome | PFVC | PFVC at 25 | Alveolar vol. | TLC | FRC | Null |
 |---|---|---|---|---|---|---|
-| Platelets | 100 → 100% | 99 → 100% | 52 → 99% | 45 → 96% | 79 → 100% | 2 → 4% |
-| Creatinine | 100 → 100% | 96 → 99% | 40 → 65% | 31 → 52% | 68 → 97% | 2 → 5% |
-| OSI | 58 → 98% | 45 → 100% | 9 → 24% | 9 → 30% | 9 → 25% | 4 → 2% |
-| CO2 clearance | 99 → 100% | 97 → 100% | 24 → 83% | 28 → 84% | 17 → 77% | 3 → 3% |
-| Compliance | 100 → 100% | 100 → 100% | 66 → 100% | 66 → 100% | 52 → 100% | 2 → 3% |
+| Platelets | 100 → 100% | 98 → 100% | 51 → 99% | 38 → 96% | 87 → 100% | 2 → 4% |
+| Creatinine | 100 → 100% | 95 → 99% | 36 → 65% | 29 → 52% | 82 → 97% | 2 → 5% |
+| OSI | 62 → 98% | 43 → 100% | 12 → 24% | 11 → 30% | 9 → 25% | 3 → 2% |
+| CO2 clearance | 99 → 100% | 99 → 100% | 25 → 83% | 29 → 84% | 16 → 77% | 3 → 3% |
+| Compliance | 100 → 100% | 100 → 100% | 68 → 100% | 68 → 100% | 55 → 100% | 2 → 3% |
 
 - **Null rates.**
   - 1–5% at 5×, from 100 replicates per cell (Monte Carlo SE about 2 points at 5%).
@@ -177,17 +178,17 @@
 | Outcome (design) | Ratio, 1× | Ratio, 5× | Coverage, 5× |
 |---|---|---|---|
 | Platelets (control_did) | 0.99 | 0.99 | 96% |
-| Creatinine (control_did) | 0.93 | 0.78 | 18% |
-| Creatinine, no acute rises (control_did) | — | 0.93 | 80% |
-| OSI (free_age) | 0.83 | 0.80 | 76% |
-| CO2 clearance (free_age) | 0.88 | 0.87 | 74% |
-| Compliance (free_age) | 0.87 | 0.85 | 18% |
+| Creatinine (control_did) | 0.92 | 0.78 | 18% |
+| Creatinine, no acute rises (control_did; 20 reps) | — | 0.94 | 80% |
+| OSI (free_age) | 0.90 | 0.80 | 76% |
+| CO2 clearance (free_age) | 0.90 | 0.86 | 74% |
+| Compliance (free_age) | 0.85 | 0.86 | 18% |
 
   - Unadjusted designs cover less: 0% for compliance, 11% for creatinine and 33% for CO2 clearance.
-  - **The ratios barely move with size.** These are fixed biases that the smaller SEs expose, not small-sample effects.
-  - **The acute rises cause creatinine's extra attenuation.** Without them, creatinine at 5× reads 0.93, as at 1×. The acute rises are planted independent of strain, so they should not move b2.
+  - **The ratios move little with size** (OSI 0.90 → 0.80; the others within 0.04, apart from creatinine with acute rises). These are mostly fixed biases that the smaller SEs expose, not small-sample effects.
+  - **The acute rises cause creatinine's extra attenuation.** Without them, creatinine at 5× reads 0.94, as at 1× (0.92). The acute rises are planted independent of strain, so they should not move b2.
   - **The mechanism is not tested.** One candidate: the realistic generator plants informative measurement and dropout. Draws come sooner, and death and extubation change, when the latent marker is worse, including its autocorrelated noise. The own estimand is fitted to the noise-free signal on the same rows, so it cannot carry that. This would explain a fixed attenuation, but it would not explain why the acute rises add to it.
-  - **What it means for sites.** Detection holds. An estimate of the size of the strain effect from OSI, CO2 clearance, compliance or creatinine is biased toward zero by about 10–25% in this generator. Their intervals should not be read as covering the truth.
+  - **What it means for sites.** Detection holds. An estimate of the size of the strain effect from OSI, CO2 clearance, compliance or creatinine is biased toward zero by about 10–22% in this generator. Their intervals should not be read as covering the truth.
 - **AKI (KDIGO-2 in 7 days, hazard scale).**
   - Events rose from about 60–90 per replicate to about 2,700. The control designs are now estimable in every cell.
   - Null rates 2–3%.
