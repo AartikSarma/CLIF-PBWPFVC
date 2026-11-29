@@ -48,8 +48,8 @@ rows <- map_dfr(files, function(f) {
   lam <- TWOTERM_FORMS[[form]]
   parts <- strsplit(sub("^jm_fit_", "", basename(f)), "_main_")[[1]]
   marker <- parts[1]; adj <- sub("_.*", "", parts[2])
-  nm <- names(b$lme$coefficients$fixed)
-  chains <- lapply(b$jm$mcmc$betas1, function(x) { x <- as.matrix(x); colnames(x) <- nm; x })
+  # the draws carry the longitudinal fixed-effect names (nlme and GLMMadaptive submodels alike)
+  chains <- lapply(b$jm$mcmc$betas1, as.matrix); nm <- colnames(chains[[1]])
   col <- function(term) { w <- which(sorted_term(nm) == sorted_term(term)); if (length(w) == 1) w else NA_integer_ }
   out <- list()
   for (part in c("divergence", "level")) {
@@ -58,13 +58,14 @@ rows <- map_dfr(files, function(f) {
     if (is.na(kp) || is.na(kl)) next
     b2c <- lapply(chains, function(x) -x[, kl] / sd_of[[lam]])
     b1c <- lapply(chains, function(x) x[, kp] / scale$sd_log_pbw + x[, kl] / sd_of[[lam]])
-    b2 <- unlist(b2c); b1 <- unlist(b1c); s <- SIGN[[marker]] %||% NA_real_
+    d2 <- unlist(b2c); d1 <- unlist(b1c); s <- SIGN[[marker]] %||% NA_real_   # draws (not b1/b2: tibble() would see its own columns)
     out[[part]] <- tibble(marker = marker, adjustment = adj, form = form, candidate = lam, part = part,
                           rrt_cause = grepl("_rrtcause", basename(f)),
-                          b1 = mean(b1), b1_lo = quantile(b1, 0.025), b1_hi = quantile(b1, 0.975),
-                          b2 = mean(b2), b2_lo = quantile(b2, 0.025), b2_hi = quantile(b2, 0.975),
-                          p_b2_injury = mean(-s * b2 > 0), rhat_b2 = split_rhat(b2c), rhat_b1 = split_rhat(b1c),
-                          draws = length(b2), n_patients = length(unique(b$lme$groups[[1]])))
+                          b1 = mean(d1), b1_lo = unname(quantile(d1, 0.025)), b1_hi = unname(quantile(d1, 0.975)),
+                          b2 = mean(d2), b2_lo = unname(quantile(d2, 0.025)), b2_hi = unname(quantile(d2, 0.975)),
+                          p_b2_injury = mean(-s * d2 > 0), rhat_b2 = split_rhat(b2c), rhat_b1 = split_rhat(b1c),
+                          draws = length(d2), n_patients = b$counts$n_patients, n_deaths = b$counts$n_deaths,
+                          n_extubations = b$counts$n_extubations, n_rrt = b$counts$n_rrt)
   }
   bind_rows(out)
 })
