@@ -277,6 +277,15 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
   t_off <- rep(Inf, n)                            # ventilator time stops here
   vent_time <- function(t) pmax(pmin(t, t_off) + lead, 0) * (t > -lead)
   arm_i <- ifelse(vent, 1L, 2L)                   # the cohort's row of the calibration tables
+  # acute rises (INJURY_SURROGATE_PLAN.md amendment 1): with the site's calibrated chance per
+  # cohort, one rise of at least a doubling over a day at a random time in the window,
+  # in the direction of injury and independent of strain (so y_strain is unchanged).
+  # Only when the calibration carries acute_p (calibrate_acute); never in the matched base.
+  # The rise starts in the first 1.6 days, so it crosses a doubling at about 0.8-2.4 days:
+  # native synthetic CLIF's KDIGO-2 events fall at 0.8-2.4 days (10th-90th centile).
+  acute_hit <- if (!is.null(calib$acute_p)) runif(n) < calib$acute_p[arm_i] else rep(FALSE, n)
+  acute_tau <- runif(n, 0, 1.6); acute_size <- log(2) + abs(rnorm(n, 0, 0.3))
+  acute <- function(t) ifelse(acute_hit, sign * acute_size * pmin(pmax(t - acute_tau, 0), 1), 0)
   # the cohort's mean path: its observed mean slope in each phase, joined at t0 and t_off
   mean_path <- function(t) drift[arm_i, "pre"] * pmin(t, 0) + drift[arm_i, "on"] * pmin(pmax(t, 0), t_off) +
     drift[arm_i, "post"] * pmax(t - t_off, 0)
@@ -328,7 +337,7 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
       tm <- rep(t, n); tm[drawn] <- pmax(next_draw[drawn], t)
       next_draw[drawn] <- tm[drawn] + gap[drawn] * runif(length(drawn), 0.6, 1.4)
       out_id[[j]] <- drawn; out_phase[[j]] <- phase[drawn]; out_t[[j]] <- tm[drawn]
-      out_y[[j]] <- (level + mean_path(tm) + departure(tm) + ar)[drawn] +
+      out_y[[j]] <- (level + mean_path(tm) + departure(tm) + acute(tm) + ar)[drawn] +
         sqrt(1 - sc$ar_share) * sd_now[drawn] * meas_error(length(drawn))
       # the planted strain effect alone at the same draw: a design fitted to it returns
       # that design's own estimand (causal_denominator_sim.R)
@@ -378,6 +387,37 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
 # generator that plugs them in as if they were the truth produces data that are too
 # noisy or too smooth once curvature and autocorrelation are added. A few passes of a
 # correction under the scenario's own base, at no effect.
+# The acute-rise chance per cohort (amendment 1): a few passes so that the simulated
+# share of eligible patients reaching the injury threshold within ON_DAYS, in the null
+# world, matches the target (native synthetic CLIF's own share, from illness_death_counts).
+# Needs causal_common.R (load_injury_times, illness_death_states). Creatinine only.
+calibrate_acute <- function(patients, calib, target, sign, seed, passes = 4) {
+  stopifnot(all(c("ventilated", "no support") %in% names(target)))
+  p <- c(0, 0); calib$acute_p <- p
+  share <- function(cal, s) {
+    sim <- simulate_site(patients, cal, scenario(), sign, s)
+    values <- rbind(data.frame(id = sim$patients$id, t = 0, value = exp(sim$patients$level0)),
+                    data.frame(id = sim$panel$id, t = sim$panel$t, value = exp(sim$panel$y)))
+    st <- illness_death_states(sim$patients, load_injury_times(NULL, sim$patients, "creatinine", values = values,
+                                                                rrt = tibble::tibble(id = character(), t = numeric())), horizon = ON_DAYS)
+    ev <- vapply(c("ventilated", "no support"), function(a) {
+      r <- transition_rows(st[st$arm == a, , drop = FALSE], "injury"); sum(r$event) / max(sum(st$eligible & st$arm == a), 1) }, 0)
+    ev
+  }
+  base_share <- share(calib, seed)
+  tg <- unname(target[c("ventilated", "no support")]); bs <- unname(base_share)
+  eff <- c(0.6, 0.6)                                 # share of hits that land inside follow-up
+  for (k in seq_len(passes)) {
+    p <- pmin(pmax((tg - bs) / eff, 0), 0.9)
+    got <- unname(share(within(calib, acute_p <- p), seed + k))
+    eff <- ifelse(p > 0, pmin(pmax((got - bs) / p, 0.05), 1), eff)
+  }
+  p <- pmin(pmax((tg - bs) / eff, 0), 0.9)
+  calib$acute_p <- unname(p)
+  calib$acute_check <- list(target = target, without = base_share, with = share(calib, seed + 99))
+  calib
+}
+
 tune_generator <- function(patients, calib, base, sign, seed, passes = 8) {
   target <- calib$noise; shape <- calib$shape
   n_arm <- as.numeric(table(factor(patients$arm, ARMS)))

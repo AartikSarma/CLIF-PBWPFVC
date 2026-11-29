@@ -25,6 +25,14 @@
 # Settings: PBWPFVC_INJURY_REPS (100), PBWPFVC_INJURY_OUTCOMES (the simulated five),
 #   PBWPFVC_INJURY_STAGES (grid,sites,observed), PBWPFVC_CAUSAL_WORKERS (4),
 #   PBWPFVC_INJURY_RESUME (1).
+# Amendment 1 (INJURY_SURROGATE_PLAN.md):
+#   PBWPFVC_INJURY_SIZE (1)    every site's patients resampled this many times, new ids;
+#                              the generator is still calibrated on the original patients
+#   PBWPFVC_INJURY_ACUTE (0)   1: creatinine gets acute rises calibrated to native 7-day
+#                              KDIGO-2 incidence per cohort (calibrate_acute)
+#   PBWPFVC_INJURY_CELLS (all) "plain": the null and the five plain strain cells only
+#   Outputs, checkpoints and observed-site folders carry a suffix (_x<k>, _acute) whenever
+#   these differ from the defaults, so earlier runs are kept.
 # =============================================================================
 
 rm(list = ls())
@@ -47,7 +55,11 @@ EFFECT <- 0.15                 # beta per log unit of VT / true size, in the dir
 SEED <- 20261130L
 ARM_SCALE <- 0.3
 SITES <- c("synth_A", "synth_B", "synth_C")
-out_dir <- file.path(config$results_directory, "All sites", "surrogate", "injury_sim")
+SIZE <- as.integer(Sys.getenv("PBWPFVC_INJURY_SIZE", "1")); stopifnot(SIZE >= 1)
+ACUTE <- Sys.getenv("PBWPFVC_INJURY_ACUTE", "0") == "1"
+CELLS <- Sys.getenv("PBWPFVC_INJURY_CELLS", "all"); stopifnot(CELLS %in% c("all", "plain"))
+RUN_TAG <- paste0(if (SIZE > 1) paste0("_x", SIZE) else "", if (ACUTE) "_acute" else "", if (CELLS != "all") paste0("_", CELLS) else "")
+out_dir <- file.path(config$results_directory, "All sites", "surrogate", paste0("injury_sim", RUN_TAG))
 ckpt_dir <- file.path(out_dir, "checkpoints"); dir.create(ckpt_dir, recursive = TRUE, showWarnings = FALSE)
 CANDS <- names(INJURY_CANDIDATES)
 
@@ -55,9 +67,17 @@ base <- as.data.frame(load_causal_patients(config))
 message("base: ", sum(base$vent == 1), " ventilated, ", sum(base$vent == 0), " no support")
 
 # ---- Sites ---------------------------------------------------------------------------
+# SIZE copies of every patient (amendment 1), new ids; outcomes are redrawn per patient,
+# so copies share covariates but not trajectories or events
+enlarge <- function(q, site) {
+  if (SIZE == 1) return(q)
+  q <- q[rep(seq_len(nrow(q)), SIZE), , drop = FALSE]
+  q$id <- sprintf("%s-x%d-%06d", site, SIZE, seq_len(nrow(q))); q$patient_id <- q$id
+  rownames(q) <- NULL; q
+}
 make_injury_site <- function(p, site, seed) {
-  if (site == "synth_A") return(p)
   set.seed(seed)
+  if (site == "synth_A") return(enlarge(p, site))
   black <- p$race_category == "BLACK"
   w <- switch(site, synth_B = exp(0.3 * (p$age10 - 6.2)) * (1 + 1.5 * black) * exp(-0.04 * (p$height_cm - 170)),
               synth_C = exp(-0.3 * (p$age10 - 6.2)))
@@ -69,7 +89,7 @@ make_injury_site <- function(p, site, seed) {
   if (site == "synth_C") vt <- 10 * round(q$pbw * pmin(pmax(6 - 0.4 * q$sf_z, 5), 8) / 10)
   q$vtpbw <- ifelse(v, vt / q$pbw, NA_real_)
   q$lv0 <- ifelse(v, log(q$vtpbw) - mean(log(q$vtpbw[v])), 0)
-  q
+  enlarge(q, site)
 }
 site_patients <- setNames(lapply(seq_along(SITES), function(i) make_injury_site(base, SITES[i], SEED + i)), SITES)
 
@@ -100,7 +120,10 @@ scenario_table <- function(patients, beta) {
     add(paste0("strain_", a, " + age_everywhere"), a, "positive", scenario(beta = beta, denominator = INJURY_GENERATOR[[a]], d_all = size("age")))
     add(paste0("strain_", a, " + vt_by_severity"), a, "positive", scenario(beta = beta, denominator = INJURY_GENERATOR[[a]], vt_model = "indication"))
   }
-  bind_rows(rows) %>% mutate(cell = row_number(), .before = 1)
+  out <- bind_rows(rows) %>% mutate(cell = row_number(), .before = 1)
+  if (CELLS == "plain") out <- out %>% filter(scenario == "null" | grepl("^strain_[a-z0-9_]+$", scenario)) %>%
+    mutate(cell = row_number())          # jobs index cells by position
+  out
 }
 
 # ---- One replicate ------------------------------------------------------------------------
@@ -131,19 +154,29 @@ one_replicate <- function(marker, sc, range, calib, sign, seed, patients, with_a
 cluster <- start_workers(WORKERS)
 run_jobs <- function(jobs, fun) if (is.null(cluster)) lapply(jobs, fun) else parallel::parLapplyLB(cluster, jobs, fun, chunk.size = 2)
 checkpoint <- function(key, expr) {
-  path <- file.path(ckpt_dir, paste0(key, ".rds")); settings <- list(reps = REPS, seed = SEED, effect = EFFECT)
+  path <- file.path(ckpt_dir, paste0(key, ".rds")); settings <- list(reps = REPS, seed = SEED, effect = EFFECT, size = SIZE, acute = ACUTE, cells = CELLS)
   if (RESUME && file.exists(path)) { s <- readRDS(path); if (identical(s$settings, settings)) { message("  ", key, ": reused"); return(s$value) } }
   value <- force(expr); saveRDS(list(settings = settings, value = value), path); value
 }
 
 # ---- Run ------------------------------------------------------------------------------------
 z <- qnorm(0.975)
-all <- list(operating = list(), rule = list(), twoterm = list(), h2h = list(), aki = list(), scen = list(), timing = list())
+all <- list(operating = list(), rule = list(), twoterm = list(), h2h = list(), aki = list(), scen = list(), timing = list(), acute = list())
 for (marker in OUTCOMES) {
   m <- INJURY_OUTCOMES[INJURY_OUTCOMES$marker == marker, ]; sign <- m$sign
   t_start <- Sys.time()
   panel_raw <- as.data.frame(load_injury_outcome(config, base, marker, complete = FALSE))
   calib <- tune_generator(base, calibrate_site(base, panel_raw, complete_phases(panel_raw)), "realistic", sign, SEED)
+  if (ACUTE && marker == "creatinine") {
+    nat <- illness_death_states(base, load_injury_times(config, base, "creatinine"), horizon = ON_DAYS)
+    target <- vapply(c("ventilated", "no support"), function(a)
+      sum(transition_rows(nat[nat$arm == a, , drop = FALSE], "injury")$event) / sum(nat$eligible & nat$arm == a), 0)
+    calib <- calibrate_acute(base, calib, target, sign, SEED)
+    message("creatinine acute rises: chance ", paste(round(calib$acute_p, 3), collapse = " / "), " (ventilated / no support); 7-day KDIGO-2 ",
+            paste(sprintf("%.3f", calib$acute_check$with), collapse = " / "), " against native ", paste(sprintf("%.3f", target), collapse = " / "))
+    all$acute[[marker]] <- tibble(cohort = c("ventilated", "no support"), acute_p = calib$acute_p, native = target,
+                                  simulated_without = unname(calib$acute_check$without), simulated_with = unname(calib$acute_check$with))
+  }
   cells <- scenario_table(base, sign * EFFECT)
   all$scen[[marker]] <- cells %>% select(-params) %>% mutate(marker = marker, .before = 1)
   message("\n", marker, ": generator tuned (", round(as.numeric(difftime(Sys.time(), t_start, units = "mins")), 1), " min)")
@@ -200,7 +233,7 @@ for (marker in OUTCOMES) {
     cell <- if (w == "pfvc") cells$cell[cells$scenario == "strain_pfvc"] else cells$cell[cells$scenario == "null"]
     r <- one_replicate(marker, cells$params[[cell]], cells$range[cell], calib, sign, SEED + 17L * match(s, SITES) + (w == "pfvc"),
                        site_patients[[s]], with_aki = marker == "creatinine")
-    dir <- file.path(config$results_directory, paste0(s, "_", w), "surrogate"); dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+    dir <- file.path(config$results_directory, paste0(s, RUN_TAG, "_", w), "surrogate"); dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     for (tab in c("designs", "rule", "twoterm", "h2h", "aki")) if (!is.null(r[[tab]]) && nrow(r[[tab]])) {
       f <- file.path(dir, paste0("injury_", tab, "_", marker, "_", s, "_", w, ".csv"))
       x <- assert_export_safe(mask_export(r[[tab]] %>% mutate(site = paste0(s, "_", w), marker = marker, .before = 1)), what = tab)
@@ -211,4 +244,8 @@ for (marker in OUTCOMES) {
 if (!is.null(cluster)) parallel::stopCluster(cluster)
 for (nm in c("operating", "rule", "twoterm", "h2h", "aki", "timing")) write_csv(bind_rows(all[[nm]]), file.path(out_dir, paste0("injury_sim_", nm, ".csv")))
 write_csv(bind_rows(all$scen), file.path(out_dir, "injury_sim_scenarios.csv"))
+if (length(all$acute)) write_csv(bind_rows(all$acute), file.path(out_dir, "injury_sim_acute.csv"))
+write_csv(tibble(size = SIZE, acute = ACUTE, cells = CELLS, reps = REPS, seed = SEED, effect = EFFECT,
+                 ventilated_site_A = sum(site_patients$synth_A$vent == 1), no_support_site_A = sum(site_patients$synth_A$vent == 0)),
+          file.path(out_dir, "injury_sim_settings.csv"))
 message("injury_sim: done -> ", out_dir)
