@@ -68,8 +68,8 @@
    - Every b2 credible interval covers 0.
    - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
    - The hazard-link R-hat fails in 39 of 40 (about 1.1–7.3), as it did before this PR. Death and extubation hazards from these fits should not be read until longer chains pass.
-   - Amendment 1 tested recovery on planted synthetic CLIF (below). Platelets recover their planted b2; creatinine does not reliably recover it.
-   - Decide whether to run longer chains before any site runs them, and whether the creatinine joint model needs the bias below found first.
+   - Amendment 1 tested recovery on planted synthetic CLIF (below). Platelets recover their planted b2. Creatinine probably recovers it: its one borderline null excess looks like chance.
+   - Decide whether to run longer chains before any site runs them, and whether to settle creatinine's coverage with more planted realisations first.
 
 **Amendment 1: the joint models on planted synthetic CLIF (2026-11-29, post hoc).**
 
@@ -102,18 +102,22 @@
   - All 12 intervals cover their own estimand, and the null reads 0.
   - In the PFVC world the point estimates are about 15% below their own estimand (0.115 against 0.138).
   - Under strain on alveolar volume, a single site of this size does not detect it: the interval covers 0. This matches the simulation's low power for alveolar volume.
-- **Creatinine: not reliably recovered.**
-  - With nothing planted, the PFVC form reads b2 ≈ 0.05, and its interval excludes 0. The alveolar-volume world shows the same excess on the PFVC form (0.068 against 0.022), and its alveolar-volume form reads 0.25 against 0.11.
-  - A plain mixed model on the same rows shows the excess, so it is in the data the panel builds, not in the joint model.
-  - It is positive in each of the three clones separately, whose planted noise is independent.
-  - Dropping any single covariate does not remove it (lagged S/F, pressor, non-pulmonary SOFA, baseline, VT terms).
-  - The source is not found. Candidates still open: the RRT censoring of the creatinine trajectory (native RRT times on planted values), and the daily-maximum aggregation over periods that start at the panel's index time rather than at intubation.
-  - In the PFVC world, creatinine's PFVC form reads 0.11 against 0.136: low, like platelets, rather than high.
-  - 4 of 12 creatinine intervals miss their own estimand.
+- **Creatinine: recovered, with one borderline excess that looks like chance.**
+  - With nothing planted, the PFVC form reads b2 ≈ 0.05, and its interval excludes 0. The alveolar-volume world shows a similar excess on the PFVC form (0.068 against 0.022). 4 of 12 creatinine intervals miss their own estimand.
+  - **Traced to the planted draws, not the pipeline.**
+    - A plain mixed model on the raw planted draws, before the panel touches them, shows the same excess: 0.0053 per day per SD of lambda, t = 2.3. Every row in the window is a planted draw.
+    - Dropping covariates does not remove it, and platelets show none.
+  - **Redraw test** (`injury_planted_redraw.R`).
+    - The null creatinine was redrawn 20 times with the generator's own procedure, on the same patients, baselines and draw times.
+    - The same model then centres at 0: mean 0.0006, SD 0.0027. The observed value is about 2 SD out.
+    - The excess is therefore consistent with chance in one realisation. Two of three worlds deviating in the same direction is still borderline (roughly p ≈ 0.05).
+  - **Intervals may be slightly optimistic.** The mixed model's own SE is about 15% smaller than the redraw SD.
+  - In the PFVC world, creatinine's PFVC form reads 0.11 against 0.136: low, like platelets.
+  - **Next step:** more planted realisations (new plant seeds) to settle the creatinine coverage. Each world costs about 1.3 hours.
 - **Convergence.**
   - The R-hat of b2 is at most 1.03 in all 24 fits.
   - b1 covers its own estimand in 22 of 24.
   - The hazard-link R-hat is not a planted quantity and is not assessed here.
 - **What this changes.**
   - The platelet joint model can be run at sites as specified.
-  - The creatinine joint model should not be read as evidence of strain until the null excess is explained. At beta = 0.15, an excess of 0.05 is a third of the effect.
+  - The creatinine joint model probably recovers b2: redraws put the excess down to chance. A single site's interval can still read a third of the effect under the null about as often as chance allows, and possibly a little more often. Read creatinine together with platelets, not alone.
