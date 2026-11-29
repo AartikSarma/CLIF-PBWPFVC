@@ -181,3 +181,62 @@ access to any results (2026-11-29). They are treated as outcome-blind.
   ventilated-only designs and `within_onoff`/`off_reversal`.
 - Only CLIF 2.1 on Linux will be executed. CLIF 3.0, Windows and macOS are reviewed
   only.
+
+## Amendment 1 (2026-11-29, post hoc): larger synthetic data, enough outcomes
+
+This amendment was written after the first simulation's results were read
+(`INJURY_SYNTHETIC_READING.md`). It responds to the PI: "Create larger synthetic data with
+enough outcomes. Modify synthetic_clif if the fidelity of simulated data is limiting the
+analysis." PBW is still never a planted truth. Nothing below changes a design, a target or
+a decision rule. What changes is the size and fidelity of the synthetic data.
+
+**What limited the first run (measured before building anything):**
+- **AKI in simulation: fidelity, not size.**
+  - Native synthetic CLIF has 461 KDIGO-2 events among ventilated patients and 84 among
+    no-support patients within 7 days.
+  - The generator's simulated creatinine gives 59 and 10 for the same patients, about 8
+    times fewer. Its slopes match creatinine's typical course but not the tail of large
+    acute rises.
+  - The control designs then fall under the 20-event minimum. The unadjusted AKI hazard
+    did work: b2 about -3.7 on the hazard scale under PFVC, detected in 100%.
+- **Power for alveolar volume, TLC and FRC: size.** Projected from the replicate z
+  values, b2 detection and the pairwise win rate reach about 80-95% at 5 times the
+  patients for platelets, creatinine and compliance. OSI needs about 20 times.
+- **Joint models on synthetic CLIF: fidelity and size.**
+  - Only 529 of 1,430 ventilated patients with a platelet count after day 0 have a
+    day-0 value, and 263 have two or more.
+  - The platelets fit sees 14 deaths. The creatinine fit sees 23 RRT events.
+  - Nothing is planted, so the joint models' recovery has never been tested.
+
+**Changes:**
+1. **Generator, AKI fidelity.** An optional acute-rise component for creatinine:
+   - each patient has an arm-specific chance of one acute rise (at least a doubling,
+     over about a day) at a random time in the window;
+   - the chance is calibrated so that simulated 7-day KDIGO-2 incidence per arm matches
+     native synthetic CLIF;
+   - the rise is independent of strain, so the planted truth and y_strain are unchanged.
+     Strain still acts only through the slope, as in section 1.
+2. **Size.** `injury_sim.R` gains a size multiplier: site A's patients are resampled k
+   times with new ids. The generator is calibrated on the original patients.
+   - Outputs, checkpoints and observed-site folders are keyed by size, and the first
+     run's results are kept.
+   - A reduced grid is run at k = 5: the null plus the five plain strain cells, all
+     simulated outcomes, 100 replicates.
+3. **Planted synthetic CLIF for the joint models.**
+   - A larger CLIF 2.1 dataset is built from the 10k synthetic data: hospitalizations
+     are cloned with new ids and shifted times.
+   - Platelet and creatinine lab values over the first week of ventilation are
+     replaced by draws from the generator, with daily labs and a day-0 baseline, and
+     strain planted on PFVC (and a null copy).
+   - Scripts 01-03, 21 and 22 then run on it unchanged, which tests whether the two-term
+     joint models recover b1 = 0 and b2 = -beta.
+   - Deaths, extubation and RRT stay the cloned native events. Duplicated events shrink
+     the hazard intervals by about the square root of k without adding information, so
+     the hazard part is read for convergence only.
+
+**What size will not fix (stated before the run):**
+- Alveolar volume vs TLC stays below the identifiability floor: resampling adds no new
+  λ values.
+- Ungated naming under the null stays near 6-9%. It is a per-test error rate.
+- Under the confounded negatives, the designs that don't adjust for the confounder fail
+  more often at larger n, not less. The `vt_by_severity` bias does not shrink.
