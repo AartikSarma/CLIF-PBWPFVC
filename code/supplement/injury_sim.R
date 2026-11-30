@@ -30,7 +30,8 @@
 #                              the generator is still calibrated on the original patients
 #   PBWPFVC_INJURY_ACUTE (0)   1: creatinine gets acute rises calibrated to native 7-day
 #                              KDIGO-2 incidence per cohort (calibrate_acute)
-#   PBWPFVC_INJURY_CELLS (all) "plain": the null and the five plain strain cells only
+#   PBWPFVC_INJURY_CELLS (all) "plain": the null and the five plain strain cells only; "pfvc": null and strain_pfvc
+#   PBWPFVC_SIM_BASE_OVERRIDE (unset) diagnostic realistic-base parameters, e.g. "ar_share=0"
 #   Outputs, checkpoints and observed-site folders carry a suffix (_x<k>, _acute) whenever
 #   these differ from the defaults, so earlier runs are kept.
 # =============================================================================
@@ -57,8 +58,10 @@ ARM_SCALE <- 0.3
 SITES <- c("synth_A", "synth_B", "synth_C")
 SIZE <- as.integer(Sys.getenv("PBWPFVC_INJURY_SIZE", "1")); stopifnot(SIZE >= 1)
 ACUTE <- Sys.getenv("PBWPFVC_INJURY_ACUTE", "0") == "1"
-CELLS <- Sys.getenv("PBWPFVC_INJURY_CELLS", "all"); stopifnot(CELLS %in% c("all", "plain"))
-RUN_TAG <- paste0(if (SIZE > 1) paste0("_x", SIZE) else "", if (ACUTE) "_acute" else "", if (CELLS != "all") paste0("_", CELLS) else "")
+CELLS <- Sys.getenv("PBWPFVC_INJURY_CELLS", "all"); stopifnot(CELLS %in% c("all", "plain", "pfvc"))
+OVERRIDE <- Sys.getenv("PBWPFVC_SIM_BASE_OVERRIDE", "")    # diagnostic: realistic-base parameters (causal_generator.R)
+RUN_TAG <- paste0(if (SIZE > 1) paste0("_x", SIZE) else "", if (ACUTE) "_acute" else "", if (CELLS != "all") paste0("_", CELLS) else "",
+                  if (nzchar(OVERRIDE)) paste0("_dbg_", gsub("[^a-z0-9]+", "", gsub("=", "", gsub(",", "_", OVERRIDE)))) else "")
 out_dir <- file.path(config$results_directory, "All sites", "surrogate", paste0("injury_sim", RUN_TAG))
 ckpt_dir <- file.path(out_dir, "checkpoints"); dir.create(ckpt_dir, recursive = TRUE, showWarnings = FALSE)
 CANDS <- names(INJURY_CANDIDATES)
@@ -123,6 +126,7 @@ scenario_table <- function(patients, beta) {
   out <- bind_rows(rows) %>% mutate(cell = row_number(), .before = 1)
   if (CELLS == "plain") out <- out %>% filter(scenario == "null" | grepl("^strain_[a-z0-9_]+$", scenario)) %>%
     mutate(cell = row_number())          # jobs index cells by position
+  if (CELLS == "pfvc") out <- out %>% filter(scenario %in% c("null", "strain_pfvc")) %>% mutate(cell = row_number())
   out
 }
 
@@ -154,7 +158,7 @@ one_replicate <- function(marker, sc, range, calib, sign, seed, patients, with_a
 cluster <- start_workers(WORKERS)
 run_jobs <- function(jobs, fun) if (is.null(cluster)) lapply(jobs, fun) else parallel::parLapplyLB(cluster, jobs, fun, chunk.size = 2)
 checkpoint <- function(key, expr) {
-  path <- file.path(ckpt_dir, paste0(key, ".rds")); settings <- list(reps = REPS, seed = SEED, effect = EFFECT, size = SIZE, acute = ACUTE, cells = CELLS)
+  path <- file.path(ckpt_dir, paste0(key, ".rds")); settings <- list(reps = REPS, seed = SEED, effect = EFFECT, size = SIZE, acute = ACUTE, cells = CELLS, override = OVERRIDE)
   if (RESUME && file.exists(path)) { s <- readRDS(path); if (identical(s$settings, settings)) { message("  ", key, ": reused"); return(s$value) } }
   value <- force(expr); saveRDS(list(settings = settings, value = value), path); value
 }

@@ -66,10 +66,26 @@ SCENARIO_DEFAULTS <- list(
 # stress scenarios move a single parameter from here.
 REALISTIC_BASE <- list(curvature = 1, ar_share = 0.5, error_df = 5, u_slope = 0.5,
                        info_measure = 0.3, info_off = 0.3, info_death = 0.5, sd_lung = 0.13)
+# Diagnostics (INJURY_SYNTHETIC_READING.md, amendment 2): PBWPFVC_SIM_BASE_OVERRIDE sets
+# realistic-base parameters, e.g. "info_measure=0,info_off=0,info_death=0", to switch one
+# piece of realism off at a time. Unset, the realistic base is unchanged.
+BASE_OVERRIDE <- local({
+  x <- Sys.getenv("PBWPFVC_SIM_BASE_OVERRIDE", "")
+  if (!nzchar(x)) list() else {
+    kv <- strsplit(strsplit(x, ",")[[1]], "=")
+    out <- setNames(lapply(kv, function(p) as.numeric(p[2])), vapply(kv, `[`, "", 1))
+    bad <- setdiff(names(out), names(REALISTIC_BASE))
+    if (length(bad) || any(is.na(unlist(out)))) stop("PBWPFVC_SIM_BASE_OVERRIDE: unknown or non-numeric ", paste(bad, collapse = ", "))
+    out
+  }
+})
 scenario <- function(..., base = c("realistic", "matched")) {
   base <- match.arg(base)
   sc <- SCENARIO_DEFAULTS
-  if (base == "realistic") sc[names(REALISTIC_BASE)] <- REALISTIC_BASE
+  if (base == "realistic") {
+    sc[names(REALISTIC_BASE)] <- REALISTIC_BASE
+    sc[names(BASE_OVERRIDE)] <- BASE_OVERRIDE       # diagnostic runs only (empty by default)
+  }
   over <- list(...)
   unknown <- setdiff(names(over), names(sc))
   if (length(unknown)) stop("unknown scenario parameter: ", paste(unknown, collapse = ", "))
