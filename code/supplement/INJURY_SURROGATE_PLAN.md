@@ -240,3 +240,51 @@ a decision rule. What changes is the size and fidelity of the synthetic data.
 - Ungated naming under the null stays near 6-9%. It is a per-test error rate.
 - Under the confounded negatives, the designs that don't adjust for the confounder fail
   more often at larger n, not less. The `vt_by_severity` bias does not shrink.
+
+## Amendment 2 (2026-11-30, before any fit): a joint model for the size of the effect
+
+Aartik's decision on the attenuation (INJURY_SYNTHETIC_READING.md, amendment 2): "Use a
+joint model that handles informative dropout." It applies to the magnitude of b2 for
+OSI, CO2 clearance, compliance and creatinine. Detection stays with the slope designs.
+The joint model is tested on the generator before it is added to scripts 21 and 22 for
+CO2 clearance and compliance. OSI and creatinine are already markers in 22.
+
+**Why the generator and not planted CLIF.** The planted CLIF keeps the cloned native
+events and a fixed daily draw schedule. It has no informative dropout and no informative
+measurement. Only `simulate_site` under the realistic base has both.
+
+**Test (`injury_sim_jm.R`).**
+- Data:
+  - `simulate_site` under the realistic base, site A, ventilated patients, on-ventilator draws to day 7.
+  - Draws are aggregated as script 21 does: one value per patient-day, the worst in the injury direction. For OSI and creatinine that is the maximum. For compliance it is the minimum. For CO2 clearance it is the maximum of log(VE × PaCO2).
+  - Creatinine keeps its acute rises.
+- Longitudinal submodel:
+  - Formula: the free_age two-term slope formula as a mixed model, y ~ t × (log PBW + λ + ns(age, 4) + SOFA + SF + index VT/PBW).
+  - Random intercept and slope per patient.
+  - b2 is read from the t × λ term, as in `fit_twoterm`.
+- Survival submodel and association:
+  - Survival: cause-specific Cox for death and liberation on the ventilator, with SOFA, SF and age, administratively censored at day 7.
+  - Association: the current value of y on each cause (`value(y):strata`), as in 22.
+- Estimates, from the same rows of each simulated dataset:
+  - b2 from the mixed model alone.
+  - b2 from the joint model (posterior mean and 95% interval).
+  - The own estimand: the same fixed-effect formula fitted by least squares to the noise-free strain part.
+  - The main contrast is paired: joint model minus mixed model, and each against own.
+- Cells, chosen to separate dropout from measurement:
+  - (a) strain on PFVC, realistic base;
+  - (b) strain on PFVC, realistic base with `info_measure = 0`;
+  - (c) null, realistic base.
+- Replicates: at least 10 per cell and outcome. The number is set from a one-replicate timing run before the grid, and each replicate is checkpointed.
+- Chains: 3, with 3,500 iterations and 500 burn-in, as script 22's default.
+
+**Pass criteria, stated now.**
+- Cell (b): the joint model's mean ratio to own is within 0.95–1.05 (± 2 MCSE). This is the check that the joint model corrects informative dropout.
+- Cell (a): the joint model's ratio is reported. The expectation, stated in advance, is that it improves on the mixed model but does not reach 1, because a shared-random-effects model does not model draw frequency. Informative measurement carried about half the shortfall in the switch table.
+- Cell (c): mean b2 is within 2 MCSE of 0, and the 95% intervals exclude 0 in no more than 2 of 10 replicates.
+- Creatinine's acute rises are not a smooth trajectory, so a residual there is expected and will be reported, not tuned away.
+
+**Not done without Aartik's word.**
+- A visit-process (measurement-frequency) model, if cell (a) leaves a residual.
+- Changing the hazard age spline. He keeps the spline and wants longer chains. A 2-df spline is under consideration.
+- A K=1 planting.
+- Prespecifying the naming rule.
