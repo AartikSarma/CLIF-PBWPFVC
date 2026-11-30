@@ -20,7 +20,7 @@ source("utils/config.R")
 source(here::here("code", "20_biotrauma_grid.R"))
 source(here::here("code", "supplement", "causal_common.R"))
 site <- config$site_name
-world <- sub("^synthetic_clif_x[0-9]+_", "", site)
+world <- sub("^synthetic_clif_x[0-9]+(_s[0-9]+)?_", "", site)     # _s<n>: a planting from another seed
 LAMBDA <- c(null = NA, pfvc = "ldisc", pfvc_age25 = "ldisc25", va = "ldisc_va", tlc = "ldisc_tlc", frc = "ldisc_frc")
 if (!world %in% names(LAMBDA)) stop("not a planted world site: ", site)
 BETA <- as.numeric(Sys.getenv("PBWPFVC_PLANT_BETA", "0.15"))
