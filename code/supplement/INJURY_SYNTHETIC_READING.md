@@ -292,7 +292,7 @@ Aartik asked for more planted worlds for creatinine and longer chains for the ha
   - Runs: 14,000 iterations, 3,000 burn-in, thin 10, against the default.
   - Worst hazard R-hat: 1.71 → 1.27 (adjusted) and 2.05 → 1.10 (unadjusted).
   - The terms still failing are the age spline, `ns(age10, 4)`, in the death and RRT hazards. The size terms pass.
-  - b2 is unchanged: −0.107 → −0.109 adjusted, −0.111 → −0.109 unadjusted. R-hat of b2 ≤ 1.03. This is in the joint model's injury-direction sign, the opposite of the table above.
+  - b2 is unchanged: 0.107 → 0.109 adjusted, 0.111 → 0.109 unadjusted, in the injury direction used above. The model's raw coefficient carries the opposite sign. R-hat of b2 ≤ 1.03.
   - Each fit takes about 45 minutes. The hazards were never planted (they are cloned native events), so these R-hats are a convergence check only.
   - The age spline is the remaining problem. Options: a simpler age term in the hazards (linear, or 2 df), or still longer chains.
 - **What this changes.**
