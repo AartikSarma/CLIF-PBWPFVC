@@ -296,6 +296,11 @@ synthetic set; after the prep and surrogate stages:
 uvr run code/00_run_pipeline.R -- --stages injury_quick
 ```
 
+**Lagged, day-by-day** (`supplement/injury_lag.R`, stage `injury_lag`, preliminary): each
+day's strain log(VT / size) for PBW and every alternative against the marker's change 1-3
+days later (per size, two-term, and within-patient), with lag-response and trajectory
+figures. About a minute on the synthetic set.
+
 **Across sites** (aggregates only): `code/pooling/surrogate_pool.R`, then
 `supplement/surrogate_report.R`. Each reads its settings from environment variables;
 see its header.
