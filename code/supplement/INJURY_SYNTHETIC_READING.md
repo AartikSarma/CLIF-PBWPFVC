@@ -200,3 +200,52 @@
   - The ventilator-only outcomes' lack of a rule.
   - The fixed attenuation above.
   - The confounded negatives were not re-tested.
+
+**Amendment 2: why OSI, CO2 clearance, compliance and creatinine read low (2026-11-30, post hoc).**
+
+This amendment answers Aartik's request to debug the low readings before treating these outcomes as detection only. It covers the PFVC-truth cell at 5× on site A only. Code: `PBWPFVC_SIM_BASE_OVERRIDE` and `PBWPFVC_INJURY_CELLS=pfvc` in `injury_sim.R`, and `injury_sim_decompose.R`. Nothing in the defaults changed.
+
+- **The null holds.** In the existing 5× null cells, mean b2 is within about 0.017 of 0 for every outcome and alternative. False-positive rates are 1–7%. So the low readings shrink a real effect; they do not create one.
+- **One switch at a time.** Mean b2 ÷ own estimand for the main design; 20 replicates per run (baseline: 100). The ratio's Monte Carlo SE is about 0.02–0.06.
+
+  | Realistic base with… | Creatinine | OSI | CO2 | Compliance |
+  |---|---|---|---|---|
+  | nothing off (baseline) | 0.78 | 0.80 | 0.86 | 0.86 |
+  | everything off | 1.00 | 1.01 | 0.95 | 1.01 |
+  | informative measurement, liberation and death off | 1.04 | 0.98 | 0.99 | 1.00 |
+  | informative measurement off | 0.89 | 0.92 | 0.89 | 0.94 |
+  | informative liberation off | 0.89 | 0.86 | 0.96 | 0.95 |
+  | informative death off | 0.78 | 0.80 | 0.88 | 0.88 |
+  | curvature off | 0.81 | 0.92 | 0.93 | 0.92 |
+  | AR noise off / t errors off / severity slope off / lung SD off | 0.77–0.81 | 0.75–0.86 | 0.84–0.86 | 0.84–0.86 |
+
+- **Which part of y carries the bias.**
+  - Each design is linear in y, so b2 on y is the sum of b2 on each part of y, fitted on the same rows. Ten replicates.
+  - **AR noise and measurement error contribute about 0.** This rules out amendment 1's candidate, which was selection on the autocorrelated noise.
+  - **The bias sits in each patient's own time course:**
+    - random slope: −0.013 for compliance, +0.015 for OSI;
+    - curvature: −0.007 to +0.010;
+    - for creatinine, the acute rises: +0.016, which is the largest single part.
+  - **Platelets net out:** curvature −0.004 against AR +0.006.
+- **Mechanism.**
+  - The generator's "worse than expected" includes the planted strain term. So, under PFVC truth, more-exposed patients are drawn more often and liberated later.
+  - Compliance, lowest to highest PFVC tertile: 8.1 → 10.8 draws on the ventilator; liberated by day 7, 79% → 66%; deaths 7% → 14%.
+  - Their windows are longer and more densely sampled. A trajectory that is not linear in time (curvature, an acute rise, a random slope correlated with staying) then gives a fitted slope that varies with exposure. That variation partly cancels the planted gradient.
+  - This explains why the acute rises add to creatinine's attenuation even though they are independent of strain, and why the effect is multiplicative.
+  - This is informative follow-up acting on the slope estimand: a property of the designs under this generator, not a coding error.
+- **Two panel changes, tested (10 replicates; ratio against the own estimand on the same rows).**
+
+  | Panel | Creatinine | OSI | CO2 | Compliance | Platelets |
+  |---|---|---|---|---|---|
+  | as analysed | 0.80 | 0.86 | 0.93 | 0.86 | 1.01 |
+  | one draw per patient-day | 0.81 | 0.96 | 0.94 | 0.93 | 1.00 |
+  | on-ventilator draws to day 3 | 1.06 | 1.02 | 1.05 | 1.00 | 1.07 |
+  | both | 1.07 | 1.16 | 1.07 | 1.02 | 1.06 |
+
+  - One draw per day removes part of the informative-measurement share (OSI, compliance) and leaves creatinine alone.
+  - A day-3 window removes the attenuation but overshoots by about 5%, including for platelets, which were unbiased. It also discards data.
+  - Neither is a clean fix. The null cell was not re-run under either.
+- **Reading.**
+  - Detection with these outcomes stands.
+  - Their b2 is a conservative magnitude: about 15–20% low in this generator, more when acute rises are common.
+  - Whether to adopt a fix (window, thinning) or to estimate the size of the effect only with the joint model, which models informative dropout directly, is Aartik's decision. The realistic base and the own estimand are unchanged.

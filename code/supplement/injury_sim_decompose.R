@@ -28,7 +28,19 @@ REPS <- as.integer(Sys.getenv("PBWPFVC_DECOMP_REPS", "6"))
 SIZE <- as.integer(Sys.getenv("PBWPFVC_INJURY_SIZE", "5"))
 OUTCOMES <- strsplit(Sys.getenv("PBWPFVC_INJURY_OUTCOMES", "platelets,creatinine,osi,co2,compliance"), ",")[[1]]
 OVERRIDE <- Sys.getenv("PBWPFVC_SIM_BASE_OVERRIDE", "")
+# a candidate fix, applied to the panel before fitting (the own estimand uses the same rows):
+# "all" (as analysed), "window3" (on-ventilator draws to day 3 only), "daily" (one draw per
+# patient-phase-day, the first), "window3_daily" (both)
+PANEL <- Sys.getenv("PBWPFVC_DECOMP_PANEL", "all"); stopifnot(PANEL %in% c("all", "window3", "daily", "window3_daily"))
+CELL <- Sys.getenv("PBWPFVC_DECOMP_CELL", "strain_pfvc"); stopifnot(CELL %in% c("strain_pfvc", "null"))
 TAG <- if (nzchar(OVERRIDE)) paste0("_dbg_", gsub("[^a-z0-9]+", "", gsub("=", "", gsub(",", "_", OVERRIDE)))) else ""
+TAG <- paste0(TAG, if (PANEL != "all") paste0("_", PANEL), if (CELL != "strain_pfvc") paste0("_", CELL))
+shape_panel <- function(panel) {
+  if (grepl("window3", PANEL)) panel <- panel[!(panel$phase == "on" & panel$t > 3), , drop = FALSE]
+  if (grepl("daily", PANEL)) { panel <- panel[order(panel$id, panel$t), , drop = FALSE]
+    panel <- panel[!duplicated(paste(panel$id, panel$phase, floor(panel$t))), , drop = FALSE] }
+  complete_phases(panel)
+}
 EFFECT <- 0.15; SEED <- 20261130L                 # as injury_sim.R
 MAIN <- c(platelets = "control_did", creatinine = "control_did", osi = "free_age", co2 = "free_age", compliance = "free_age")
 PARTS <- c("y", "y_strain", "c_level", "c_mean", "c_slope", "c_curve", "c_vent", "c_acute", "c_ar", "c_err")
@@ -50,13 +62,14 @@ for (marker in OUTCOMES) {
       sum(transition_rows(nat[nat$arm == a, , drop = FALSE], "injury")$event) / sum(nat$eligible & nat$arm == a), 0)
     calib <- calibrate_acute(base, calib, target, sign, SEED)
   }
-  sc <- scenario(beta = sign * EFFECT, denominator = INJURY_GENERATOR[["pfvc"]])
+  sc <- if (CELL == "null") scenario() else scenario(beta = sign * EFFECT, denominator = INJURY_GENERATOR[["pfvc"]])
   design <- injury_designs(marker, TRUE, "twoterm") %>% filter(design == MAIN[[marker]])
   P <- site[!is.na(site[[INJURY_CANDIDATES[["pfvc"]]]]), , drop = FALSE]
   for (r in seq_len(REPS)) {
     sim <- simulate_site(P, calib, sc, sign, SEED + 1000L * r)
     panel <- sim$panel
     if (!m$control) panel <- panel[panel$phase == "on" & panel$id %in% sim$patients$id[sim$patients$vent == 1], , drop = FALSE]
+    panel <- shape_panel(panel)
     pa <- with_alt(sim$patients, "pfvc")
     dec[[length(dec) + 1]] <- bind_rows(lapply(PARTS, function(col)
       fit_twoterm(design, pa, panel, column = col) %>% transmute(marker, rep = r, part = col, b2)))
