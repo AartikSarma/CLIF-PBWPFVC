@@ -287,7 +287,7 @@ measurement. Only `simulate_site` under the realistic base has both.
 - A visit-process (measurement-frequency) model, if cell (a) leaves a residual.
 - Changing the hazard age spline. He keeps the spline and wants longer chains. A 2-df spline is under consideration.
 - A K=1 planting.
-- Prespecifying the naming rule.
+- (The "wins every pair" naming rule is dropped, Aartik 2026-11-30: different measures of lung volume may answer different questions. It is not part of the analysis.)
 
 **Addendum (2026-11-30, before the run): a single-copy planting for creatinine's intervals.**
 Aartik agreed to plant the synthetic CLIF without patient copies (K = 1). The aim is to

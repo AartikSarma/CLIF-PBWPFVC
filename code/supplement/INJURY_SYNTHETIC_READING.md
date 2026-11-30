@@ -11,7 +11,7 @@
    - **PFVC.** Detection and naming are close to certain:
      - the rule supports strain in 81–100% of replicates;
      - the rule-gated pairwise comparison names PFVC in 91–92% of the pairs that contain PFVC, and a wrong size in 0% of those pairs.
-     - **Corrected 2026-11-29.** Those rates are per pair. A site compares every pair at once. Per replicate, under strain on PFVC, some other size is also named in at least one pair in 32% (platelets) and 53% (creatinine) of replicates, usually PFVC at 25 over a third size. Naming only a size that wins every one of its pairs (post hoc, `injury_sim_naming.R`) names PFVC in 81–83% and a wrong size in 0%. See amendment 1.
+     - **Corrected 2026-11-29.** Those rates are per pair. A site compares every pair at once. Per replicate, under strain on PFVC, some other size is also named in at least one pair in 32% (platelets) and 53% (creatinine) of replicates, usually PFVC at 25 over a third size. PFVC is the only size named in 45–66% of replicates (`injury_sim_naming.R`). See amendment 1. A post-hoc "wins every pair" rule was considered and dropped (Aartik, 2026-11-30): different measures of lung volume may be relevant to different questions, so forcing a single winner is artificial, and the rule was post hoc.
    - **PFVC at 25:** about half (the rule 39–80%; named 42–44%).
    - **Alveolar volume, TLC and FRC:**
      - the two-term b2 on the true size is detected in 29–87% of replicates for platelets and creatinine (FRC highest), 55–68% for compliance, 16–29% for CO2 clearance and 9–12% for OSI (OSI detects even PFVC only 62% of the time);
@@ -40,7 +40,6 @@
     - a wrong size is named in at most 0.2% of the planted-world pairs that contain the truth;
     - and in at most 1.1% of pairs in negative scenarios.
   - **Missed per replicate (corrected 2026-11-29).** Under strain on PFVC, some wrong size is named in at least one pair in 32–53% of replicates.
-  - **Met per replicate with the post-hoc "wins every pair" rule.** A wrong size wins every pair in at most 2% of replicates, in every planted world and every negative scenario. The exceptions are the inseparable ones, where it is 79–85%, as their construction implies.
   - **Missed without the gate**, which is how the ventilator-only outcomes operate, since they have no rule:
     - under the null, 6–9% of pairs name a size;
     - under sex, race or severity confounding, 22–52% do with age freed, and up to 64% unadjusted.
@@ -69,7 +68,7 @@
 2. **AKI.**
    - v1 options: lengthen the horizon, use KDIGO stage 1 in simulation (PBWPFVC_CAUSAL_AKI_STAGE=1), or drop the AKI two-term from the primary set.
    - **Updated after amendment 1.** With calibrated acute rises the control designs are estimable (about 2,700 events at 5×), but they detect PFVC strain in only 20–62% of replicates. Decide whether AKI stays secondary.
-3. **Alveolar volume, TLC and FRC.** At single-site size they cannot be named. At 5× (amendment 1), FRC becomes nameable from platelets (wins every pair in 59%), but TLC and alveolar volume still never are. Decide whether the consortium question is "PFVC vs PBW" (answerable per site) or "which reference volume" (pooled only, and possibly not at all for alveolar volume vs TLC).
+3. **Alveolar volume, TLC and FRC.** At single-site size they cannot be named. At 5× (amendment 1), FRC becomes nameable from platelets (named, and alone, in 69%). TLC and alveolar volume are named in 38–63% of replicates but rarely alone (10–11%), because they cannot be told apart. Decide whether the consortium question is "PFVC vs PBW" (answerable per site) or "which reference volume" (pooled only, and possibly not at all for alveolar volume vs TLC).
 4. **Joint models.** Section 7 is a plumbing check only. All 40 two-term fits ran on synthetic CLIF (5 sizes × 4 markers × adjusted and unadjusted; creatinine with RRT as a third cause), and nothing is planted there.
    - Every b2 credible interval covers 0.
    - The split R-hat of b2 is at most 1.10 in 38 of 40 fits. The exceptions are platelets unadjusted, TLC (1.34) and FRC (1.23).
@@ -77,9 +76,11 @@
    - Amendment 1 tested recovery on planted synthetic CLIF (below). Platelets recover their planted b2. Creatinine reads an excess on lambda in two of three planted worlds (chance not excluded).
    - Decide whether to run longer chains before any site runs them, and whether to settle creatinine's coverage with more planted realisations first.
 5. **New, from amendment 1.**
-   - **Naming rule.** Adopt "name a size only if it wins every one of its pairs" (gated) as the site rule. It was found post hoc, so it would need to be prespecified and re-simulated, including under the confounded negatives at 5×.
-   - **Estimates of the effect's size.** OSI, CO2 clearance, compliance and creatinine are attenuated by 10–22% in this generator, and their intervals undercover at large n. Decide whether to report their b2 as detection only, or first find and fix the source.
-   - **Creatinine joint model.** Run more planted realisations to settle whether its null excess is bias or chance.
+   - **Naming rule. Decided 2026-11-30: dropped.** Aartik: "Different measures of lung volume may be relevant to different questions, so this rule seems both artificial and post hoc." It is not part of the analysis.
+   - **Estimates of the effect's size. Decided 2026-11-30:** use a joint model that handles informative dropout for the size of the effect from OSI, CO2 clearance, compliance and creatinine. It is tested on the generator first (plan amendment 2).
+   - **Creatinine joint model. Decided 2026-11-30:** more planted seeds (amendment 2 addendum: the excess does not repeat), then a single-copy planting to tell cloning from the model as the cause of its narrow intervals (running).
+   - **Hazard age spline. Decided 2026-11-30:** keep the spline (PFVC is non-linear in age) and run longer chains. A 2-df spline is under Aartik's consideration and is not used without his word.
+   - **AKI. Decided:** stays a secondary outcome.
 
 **Amendment 1: the joint models on planted synthetic CLIF (2026-11-29, post hoc).**
 
@@ -159,20 +160,21 @@
   - platelets: PFVC 100%, PFVC at 25 99%, FRC 69%, alveolar volume 63%, TLC 38%;
   - creatinine: PFVC 99%, PFVC at 25 73%, FRC 16%, alveolar volume 15%, TLC 10%;
   - under the null, 0–0.2%.
-- **Naming, per replicate** (`injury_sim_naming.R`; platelets and creatinine, gated). The "wins every pair" rule is post hoc.
+- **Naming, per replicate** (`injury_sim_naming.R`; platelets and creatinine, gated). Each cell is: the truth named in at least one pair / the truth the only size named.
 
 | Truth | Platelets 1× | Platelets 5× | Creatinine 1× | Creatinine 5× |
 |---|---|---|---|---|
-| PFVC wins every pair | 83% | 79% | 81% | 82% |
-| PFVC at 25 wins every pair | 39% | 83% | 40% | 65% |
-| FRC wins every pair | 5% | 59% | 7% | 13% |
-| TLC / alveolar volume wins every pair | 0% / 0% | 0% / 0% | 0% / 0% | 0% / 0% |
-| A wrong size wins every pair (worst cell) | 0% | 0% | 0% | 2% |
+| PFVC | 98% / 66% | 100% / 99% | 97% / 45% | 99% / 58% |
+| PFVC at 25 | 49% / 47% | 99% / 81% | 49% / 43% | 73% / 64% |
+| FRC | 5% / 5% | 69% / 69% | 8% / 8% | 16% / 16% |
+| TLC | 1% / 0% | 38% / 11% | 4% / 2% | 10% / 6% |
+| Alveolar volume | 5% / 4% | 63% / 10% | 2% / 2% | 14% / 9% |
 | Some wrong size named in some pair (worst cell) | 32% | 61% | 53% | 41% |
 
   - Size makes FRC and PFVC at 25 nameable from platelets.
-  - TLC and alveolar volume still never win, because they cannot beat each other: the pair stays below the identifiability floor.
+  - TLC and alveolar volume are named at 5× but rarely alone, because they cannot be told apart: the pair stays below the identifiability floor.
   - Naming every size that wins any pair names a wrong one often, and more often at 5× (up to 61% under alveolar-volume truth).
+  - A rule naming only a size that wins every pair was considered after these results and dropped (Aartik, 2026-11-30). Different measures of lung volume may be relevant to different questions, so it is not part of the analysis.
 - **Bias against each design's own estimand: size exposes it.** Ratio of mean b2 to its own estimand, truth PFVC; coverage at 5×:
 
 | Outcome (design) | Ratio, 1× | Ratio, 5× | Coverage, 5× |
