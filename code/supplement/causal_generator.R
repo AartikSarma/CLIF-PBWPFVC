@@ -69,6 +69,9 @@ REALISTIC_BASE <- list(curvature = 1, ar_share = 0.5, error_df = 5, u_slope = 0.
 # Diagnostics (INJURY_SYNTHETIC_READING.md, amendment 2): PBWPFVC_SIM_BASE_OVERRIDE sets
 # realistic-base parameters, e.g. "info_measure=0,info_off=0,info_death=0", to switch one
 # piece of realism off at a time. Unset, the realistic base is unchanged.
+# PBWPFVC_SIM_COMPONENTS=1 adds the parts of y to the panel (c_level, c_mean, c_slope, c_curve,
+# c_vent, c_acute, c_ar, c_err; they sum to y), so a design can be fitted to each (amendment 2)
+COMPONENTS <- Sys.getenv("PBWPFVC_SIM_COMPONENTS", "0") == "1"
 BASE_OVERRIDE <- local({
   x <- Sys.getenv("PBWPFVC_SIM_BASE_OVERRIDE", "")
   if (!nzchar(x)) list() else {
@@ -329,7 +332,7 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
   t_death <- rep(NA_real_, n)
   extubated <- rep(FALSE, n)
   grid <- seq(-PRE_DAYS, ON_DAYS + POST_DAYS - GRID_STEP, by = GRID_STEP)
-  out_id <- out_phase <- out_t <- out_y <- out_s <- vector("list", length(grid))
+  out_id <- out_phase <- out_t <- out_y <- out_s <- out_c <- vector("list", length(grid))
   for (j in seq_along(grid)) {
     t <- grid[j]
     phase <- rep(NA_integer_, n)
@@ -358,6 +361,13 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
       # the planted strain effect alone at the same draw: a design fitted to it returns
       # that design's own estimand (causal_denominator_sim.R)
       out_s[[j]] <- (ifelse(vent, beta_i * dose, 0) * accrue(vent_time(tm)))[drawn]
+      if (COMPONENTS) {                           # diagnostic: the parts of y at the same draw
+        t_on <- pmax(tm, 0)
+        out_c[[j]] <- data.frame(c_level = level, c_mean = mean_path(tm), c_slope = s_all * tm,
+                                 c_curve = s_t0 * t_on + bend * t_on^2, c_vent = s_vent * accrue(vent_time(tm)),
+                                 c_acute = acute(tm), c_ar = ifelse(is.na(ar), 0, ar))[drawn, , drop = FALSE]
+        out_c[[j]]$c_err <- out_y[[j]] - rowSums(out_c[[j]])
+      }
     }
     if (t >= 0) {                                 # events take effect at the end of the step
       on <- which(phase == 2L)
@@ -376,6 +386,7 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
   }
   panel <- data.frame(id = patients$id[unlist(out_id)], phase = c("pre", "on", "post")[unlist(out_phase)],
                       t = unlist(out_t), y = unlist(out_y), y_strain = unlist(out_s), stringsAsFactors = FALSE)
+  if (COMPONENTS) panel <- cbind(panel, do.call(rbind, out_c[lengths(out_id) > 0]))
   panel <- panel[patients$id[unlist(out_id)] %in% patients$id[keep], , drop = FALSE]
   panel <- complete_phases(panel)
 
