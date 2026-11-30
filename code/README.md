@@ -280,6 +280,12 @@ uvr run code/supplement/surrogate_analysis.R
 
 `PBWPFVC_SURROGATE_BLOCKS=distribution` runs only the outcome-free block first.
 
+**Cohort building is cached.** The runner skips scripts 01-03 (for every cohort) when
+their outputs exist and nothing they depend on has changed: the script, `utils/`,
+`config.json` and the command-line overrides, the cohort and gate, the CLIF tables
+(names, sizes, modification times) and the step before. Add `--rebuild` (or `--force`)
+to rebuild anyway.
+
 **Organ-injury markers without joint models** (`supplement/injury_quick.R`, preliminary):
 platelet, creatinine, OSI, CO2-clearance and compliance slopes on the ventilator, and
 AKI, on log PBW + log alternative, unadjusted and adjusted for age, sex, race and height

@@ -71,6 +71,14 @@
 #   uvr run code/00_run_pipeline.R -- --stages all
 #   uvr run code/00_run_pipeline.R -- --analysis_only          (the same as --stages cross_sectional)
 #
+# Cached cohort building: a data-preparation step (01, 02 or 03, for any cohort) is
+# skipped when its outputs already exist and are current: a stamp beside them records a
+# hash of the script, the utils/ code, config.json and the command-line overrides, the
+# cohort and gate, the CLIF tables (names, sizes, modification times) and the step
+# before it. Anything changed, or an earlier step rerun, and the step runs again.
+# Outputs built before this check existed (no stamp) are used as they are, and stamped.
+# --rebuild (or --force) reruns every requested step regardless.
+#
 # --analysis_only skips the data-preparation scripts (01 cohort, 02 QC, 03 variables)
 # and runs only the analyses (04, 05) against the script-03 outputs already on disk
 # for the site -- for re-running the analyses after a code change without rebuilding
@@ -119,10 +127,10 @@ setwd(repo_root)
 parse_pipeline_args <- function(args) {
   known <- c(site_name = "PBWPFVC_SITE_NAME", site_path = "PBWPFVC_TABLES_PATH",
              file_type = "PBWPFVC_FILE_TYPE", stages = "stages")
-  flags <- c("analysis_only")
+  flags <- c("analysis_only", "rebuild", "force")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--site_name NAME] [--site_path DIR] ",
                   "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate,injury_quick|all] ",
-                  "[--analysis_only]")
+                  "[--analysis_only] [--rebuild]")
   out <- list(); i <- 1L
   while (i <= length(args)) {
     a <- args[[i]]
@@ -145,6 +153,8 @@ parse_pipeline_args <- function(args) {
 }
 cli_args <- parse_pipeline_args(commandArgs(trailingOnly = TRUE))
 analysis_only <- isTRUE(cli_args$analysis_only); cli_args$analysis_only <- NULL
+# --rebuild (or --force): rerun the cohort-building steps even when their outputs are current
+rebuild <- isTRUE(cli_args$rebuild) || isTRUE(cli_args$force); cli_args$rebuild <- NULL; cli_args$force <- NULL
 ALL_STAGES <- c("prep", "cross_sectional", "injury", "surrogate", "injury_quick")
 stages <- if (!is.null(cli_args$stages)) trimws(strsplit(cli_args$stages, ",")[[1]]) else
   if (analysis_only) "cross_sectional" else c("prep", "cross_sectional")
@@ -256,11 +266,51 @@ if (analysis_only && "cross_sectional" %in% stages) {
 # merged on write and cache the joint-model fits. The control cohorts' folder
 # (final/controls/) is not touched. The ungated cohort's block
 # (final/ungated/cross_sectional/) is cleared whole: 03 writes nothing there.
+# --- Which cohort-building steps are current (skipped) -------------------------
+`%||%` <- function(a, b) if (is.null(a)) b else a
+PREP_OUTPUT <- c("01_cohort_identification.R" = "cohort_hospitalization_ids.rds",
+                 "02_quality_checks.R" = "cohort_labs_clean.parquet",
+                 "03_variable_derivation.R" = "analysis_cross_sectional.parquet")
+env_cohort <- Sys.getenv("PBWPFVC_COHORT", "imv")
+step_dir <- function(cohort) if (cohort == "imv" || cohort == env_cohort) paths$intermediate_site else
+  file.path(paths$intermediate_site, "controls", cohort)
+md5_of <- function(files) unname(tools::md5sum(files[file.exists(files)]))
+code_hash <- md5_of(c(file.path("config", "config.json"), sort(list.files("utils", pattern = "\\.R$", full.names = TRUE))))
+data_files <- sort(list.files(paths$data_directory, pattern = "^clif_", full.names = TRUE))
+data_info <- file.info(data_files)
+data_hash <- paste(basename(data_files), data_info$size, format(data_info$mtime, "%Y-%m-%d %H:%M:%OS3"), collapse = "|")
+override_hash <- paste(names(cli_overrides), unlist(cli_overrides), collapse = "|")
+step_key <- function(script, cohort, gate, previous) {
+  txt <- paste(c(md5_of(file.path("code", script)), code_hash, override_hash, data_hash, cohort, gate, previous), collapse = "\n")
+  f <- tempfile(); writeLines(txt, f); on.exit(unlink(f)); unname(tools::md5sum(f))
+}
+pipeline_steps$skip <- FALSE; pipeline_steps$key <- NA_character_; pipeline_steps$stamp <- NA_character_
+prev_key <- list(); ran <- list()
+for (i in seq_len(nrow(pipeline_steps))) {
+  s <- pipeline_steps$script[i]; if (!s %in% names(PREP_OUTPUT)) next
+  coh <- if (pipeline_steps$cohort[i] == "imv") env_cohort else pipeline_steps$cohort[i]
+  g <- pipeline_steps$gate[i]; chain <- coh
+  key <- step_key(s, coh, g, prev_key[[chain]] %||% "")
+  dir <- step_dir(coh)
+  out <- file.path(dir, if (s == "03_variable_derivation.R" && g == "0") "analysis_cross_sectional_ungated.parquet" else PREP_OUTPUT[[s]])
+  stamp <- file.path(dir, ".pbwpfvc_stamps", paste0(sub("\\.R$", "", s), "_gate", g, ".txt"))
+  current <- file.exists(out) && (!file.exists(stamp) || identical(readLines(stamp, warn = FALSE)[1], key))
+  pipeline_steps$skip[i] <- !rebuild && current && !isTRUE(ran[[chain]])
+  pipeline_steps$key[i] <- key; pipeline_steps$stamp[i] <- stamp
+  if (!pipeline_steps$skip[i]) ran[[chain]] <- TRUE
+  prev_key[[chain]] <- key
+}
+n_skip <- sum(pipeline_steps$skip)
+if (n_skip) message("[00] ", n_skip, " cohort-building step(s) are current and will be skipped (--rebuild to rerun them)")
+gated03_skipped <- any(pipeline_steps$skip & pipeline_steps$script == "03_variable_derivation.R" &
+                         pipeline_steps$gate == "1" & pipeline_steps$cohort == "imv")
+
 if (Sys.getenv("PBWPFVC_COHORT", "imv") == "imv" && any(c("prep", "cross_sectional") %in% stages)) {
   final_root <- paths$final_root
   block_dir <- file.path(final_root, "cross_sectional")
   old_files <- list.files(block_dir, full.names = TRUE)
-  if (!("prep" %in% stages)) old_files <- old_files[!grepl("^(attrition_log_|dist_)", basename(old_files))]
+  # script 03's own tables stay when 03 does not run (only the analyses, or 03 is current)
+  if (!("prep" %in% stages) || gated03_skipped) old_files <- old_files[!grepl("^(attrition_log_|dist_)", basename(old_files))]
   old_files <- c(old_files, list.files(file.path(final_root, "ungated", "cross_sectional"), full.names = TRUE))
   if (length(old_files)) {
     message("[00] Clearing ", length(old_files), " file(s) from ", block_dir, " and its ungated twin before the rerun")
@@ -277,6 +327,14 @@ for (i in seq_len(nrow(pipeline_steps))) {
   gate <- pipeline_steps$gate[i]
   cohort <- pipeline_steps$cohort[i]
   step_label <- paste0(script_name, if (gate == "0") " (ungated cohort)" else "", if (cohort != "imv") paste0(" (", cohort, " cohort)") else "")
+  if (pipeline_steps$skip[i]) {
+    stamp <- pipeline_steps$stamp[i]
+    if (!file.exists(stamp)) {               # built before stamps existed: use, and stamp
+      dir.create(dirname(stamp), recursive = TRUE, showWarnings = FALSE); writeLines(pipeline_steps$key[i], stamp)
+      message("[00] Skipping ", step_label, ": its outputs exist (built before this check; now stamped). --rebuild to rerun.")
+    } else message("[00] Skipping ", step_label, ": outputs current (code, config and data unchanged).")
+    next
+  }
   message("=============================================================")
   message("[00] Running ", step_label, " ...")
   message("=============================================================")
@@ -293,6 +351,10 @@ for (i in seq_len(nrow(pipeline_steps))) {
   if (!identical(status, 0L)) {
     stop("Pipeline halted: ", step_label, " exited with status ", status,
          ". Fix the error above before re-running.")
+  }
+  if (!is.na(pipeline_steps$stamp[i])) {
+    dir.create(dirname(pipeline_steps$stamp[i]), recursive = TRUE, showWarnings = FALSE)
+    writeLines(pipeline_steps$key[i], pipeline_steps$stamp[i])
   }
   message("[00] ", step_label, " completed successfully.\n")
 }
