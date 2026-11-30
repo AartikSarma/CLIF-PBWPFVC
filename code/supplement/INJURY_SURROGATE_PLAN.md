@@ -288,3 +288,15 @@ measurement. Only `simulate_site` under the realistic base has both.
 - Changing the hazard age spline. He keeps the spline and wants longer chains. A 2-df spline is under consideration.
 - A K=1 planting.
 - Prespecifying the naming rule.
+
+**Addendum (2026-11-30, before the run): a single-copy planting for creatinine's intervals.**
+Aartik agreed to plant the synthetic CLIF without patient copies (K = 1). The aim is to
+tell whether the too-narrow creatinine intervals come from the cloning or from the model.
+
+- **Planting.** The same plant (`make_planted_clif.R`, `PBWPFVC_PLANT_K=1`) on five seeds: 20261129 and 20262129–20265129. Each seed gets the null, PFVC and alveolar-volume worlds.
+- **Fits.** Creatinine joint model, PFVC two-term form, adjusted and unadjusted, through the unchanged pipeline (scripts 01–03, 21, 22).
+- **Read.** The SD across the 15 worlds of b2 − own, against the mean posterior SD, beside the 3× value (0.035 against 0.019, a ratio of about 1.8).
+  - Ratio ≤ 1.3: the narrow intervals are a cloning artefact. The real-data intervals are not in question.
+  - Ratio ≥ 1.6: the model is the cause, and the real-data intervals are too narrow too.
+  - In between: unresolved, and reported as such.
+  - Coverage of own (out of 15) is reported beside the ratio.
