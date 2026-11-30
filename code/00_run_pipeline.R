@@ -36,6 +36,10 @@
 #                            PBWPFVC_COHORT=nosupport), then surrogate_extract.R and
 #                            surrogate_analysis.R; masked tables and figures in
 #                            final/surrogate/. Needs the prep stage's ungated table.
+#   injury_quick     PR #54  organ-injury markers without joint models (minutes): marker
+#                            slopes and AKI on log PBW + log alternative, unadjusted and
+#                            adjusted for age, sex, race, height; E-values; masked table and
+#                            figure in final/surrogate/. Needs the prep and surrogate stages.
 #
 # Two cohorts, both reported. The paper's cohort enters a ventilated patient at a
 # hypoxemic timepoint with VT/PBW 6-8 mL/kg. VT/PBW follows both predicted lung size
@@ -63,6 +67,7 @@
 #   uvr run code/00_run_pipeline.R -- --site_name my_site --site_path /data/clif [--file_type parquet]
 #   uvr run code/00_run_pipeline.R -- --stages injury
 #   uvr run code/00_run_pipeline.R -- --stages prep,surrogate
+#   uvr run code/00_run_pipeline.R -- --stages injury_quick
 #   uvr run code/00_run_pipeline.R -- --stages all
 #   uvr run code/00_run_pipeline.R -- --analysis_only          (the same as --stages cross_sectional)
 #
@@ -116,7 +121,7 @@ parse_pipeline_args <- function(args) {
              file_type = "PBWPFVC_FILE_TYPE", stages = "stages")
   flags <- c("analysis_only")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--site_name NAME] [--site_path DIR] ",
-                  "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate|all] ",
+                  "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate,injury_quick|all] ",
                   "[--analysis_only]")
   out <- list(); i <- 1L
   while (i <= length(args)) {
@@ -140,7 +145,7 @@ parse_pipeline_args <- function(args) {
 }
 cli_args <- parse_pipeline_args(commandArgs(trailingOnly = TRUE))
 analysis_only <- isTRUE(cli_args$analysis_only); cli_args$analysis_only <- NULL
-ALL_STAGES <- c("prep", "cross_sectional", "injury", "surrogate")
+ALL_STAGES <- c("prep", "cross_sectional", "injury", "surrogate", "injury_quick")
 stages <- if (!is.null(cli_args$stages)) trimws(strsplit(cli_args$stages, ",")[[1]]) else
   if (analysis_only) "cross_sectional" else c("prep", "cross_sectional")
 if (identical(stages, "all")) stages <- ALL_STAGES
@@ -214,7 +219,8 @@ stage_steps <- list(
                           step(cross_sectional_scripts, "0")),
   injury = step("29_run_figure4.R", "1"),     # sets the gate for each of its own steps
   surrogate = rbind(step(c("01_cohort_identification.R", "02_quality_checks.R", "03_variable_derivation.R"), "1", "nosupport"),
-                    step(c("supplement/surrogate_extract.R", "supplement/surrogate_analysis.R"), "1"))
+                    step(c("supplement/surrogate_extract.R", "supplement/surrogate_analysis.R"), "1")),
+  injury_quick = step("supplement/injury_quick.R", "1")
 )
 pipeline_steps <- do.call(rbind, stage_steps[stages])
 # the site's folders, from the same configuration every script reads (utils/config.R):
@@ -226,6 +232,9 @@ if ("surrogate" %in% stages && !("prep" %in% stages) &&
     !file.exists(file.path(paths$intermediate_site, "analysis_cross_sectional_ungated.parquet")))
   stop("The surrogate stage needs the prep stage's ungated table (analysis_cross_sectional_ungated.parquet); ",
        "run --stages prep,surrogate.")
+if ("injury_quick" %in% stages && !("surrogate" %in% stages) &&
+    !file.exists(file.path(paths$intermediate_site, "controls", "nosupport", "analysis_cross_sectional.parquet")))
+  stop("The injury_quick stage needs the no-support control that the surrogate stage builds; run --stages prep,surrogate,injury_quick.")
 if (analysis_only && "cross_sectional" %in% stages) {
   # the analyses read script 03's outputs; refuse to start if they are not on disk
   stage_dir <- paths$intermediate_site

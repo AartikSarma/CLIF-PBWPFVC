@@ -173,15 +173,24 @@ if ("mechanics" %in% blocks) {
   # binned calibration: log Crs (net of log VT and covariates) against each log size
   res <- stats::resid(stats::lm(stats::as.formula(paste("log_crs ~ log_vt +", base_mech)), data = vm, na.action = na.exclude))
   cal <- purrr::map_dfr(c("pbw", alts), function(s) {
-    tibble(size = s, x = log(vm[[s]]), y = res) %>% filter(!is.na(y)) %>% mutate(x = x - mean(x)) %>%
+    # each size on the patients for whom it is defined (TLC and FRC stop at 80): a missing
+    # size must not reach mean(), which would empty the whole panel
+    tibble(size = s, x = log(vm[[s]]), y = res) %>% filter(is.finite(x), is.finite(y)) %>% mutate(x = x - mean(x)) %>%
       mutate(bin = dplyr::ntile(x, 10)) %>% group_by(size, bin) %>% summarise(x = mean(x), y = mean(y), n = n(), .groups = "drop")
   })
+  # the fitted exponent per size (slope of log Crs on log size, on the bins), printed in each panel
+  slopes <- cal %>% group_by(size) %>% summarise(slope = if (n() >= 3) stats::coef(stats::lm(y ~ x))[[2]] else NA_real_, .groups = "drop") %>%
+    mutate(size = factor(size_label(size), levels = size_label(c("pbw", alts))), lab = sprintf("fitted exponent %.2f", slope))
   p4 <- cal %>% mutate(size = factor(size_label(size), levels = size_label(c("pbw", alts)))) %>%
-    ggplot(aes(x, y)) + geom_abline(slope = 1, intercept = 0, linetype = 2, colour = "grey50") + geom_point() + geom_line() +
-    facet_wrap(~size, nrow = 1) + coord_equal() +
+    ggplot(aes(x, y)) + geom_abline(slope = 1, intercept = 0, linetype = 2, colour = "grey50") +
+    geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "steelblue", linewidth = 0.5) + geom_point() + geom_line() +
+    geom_text(data = slopes, aes(x = -Inf, y = Inf, label = lab), hjust = -0.05, vjust = 1.5, size = 3, inherit.aes = FALSE) +
+    facet_wrap(~size, ncol = 3) +
     labs(x = "log size (centred), decile means", y = "log Crs net of log VT, PEEP, severity, BMI",
-         title = "Compliance against each size; the dashed line is proportionality (exponent 1)") + theme_bw(base_size = 9)
-  save_fig(p4, "fig4_compliance_calibration", 13, 3.6)
+         title = "Compliance against each size",
+         subtitle = "Blue: fitted line. Dashed: proportionality (exponent 1), shown where it falls inside the y range") +
+    theme_bw(base_size = 10)
+  save_fig(p4, "fig4_compliance_calibration", 10, 6.5)
 }
 
 # ---- T5 pressure support ----------------------------------------------------------

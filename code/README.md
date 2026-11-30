@@ -280,6 +280,16 @@ uvr run code/supplement/surrogate_analysis.R
 
 `PBWPFVC_SURROGATE_BLOCKS=distribution` runs only the outcome-free block first.
 
+**Organ-injury markers without joint models** (`supplement/injury_quick.R`, preliminary):
+platelet, creatinine, OSI, CO2-clearance and compliance slopes on the ventilator, and
+AKI, on log PBW + log alternative, unadjusted and adjusted for age, sex, race and height
+alone, with E-values; a masked table and a figure in `final/surrogate/`. Seconds on the
+synthetic set; after the prep and surrogate stages:
+
+```bash
+uvr run code/00_run_pipeline.R -- --stages injury_quick
+```
+
 **Across sites** (aggregates only): `code/pooling/surrogate_pool.R`, then
 `supplement/surrogate_report.R`. Each reads its settings from environment variables;
 see its header.
