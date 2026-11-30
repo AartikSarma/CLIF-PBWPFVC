@@ -249,3 +249,53 @@ This amendment answers Aartik's request to debug the low readings before treatin
   - Detection with these outcomes stands.
   - Their b2 is a conservative magnitude: about 15–20% low in this generator, more when acute rises are common.
   - Whether to adopt a fix (window, thinning) or to estimate the size of the effect only with the joint model, which models informative dropout directly, is Aartik's decision. The realistic base and the own estimand are unchanged.
+
+## Amendment 2, addendum: creatinine on more planted seeds, and longer joint-model chains (2026-11-30, post hoc)
+
+Aartik asked for more planted worlds for creatinine and longer chains for the hazard models. All runs used CLIF 2.1 synthetic data on Linux. CLIF 3.0 and Windows/macOS were reviewed, not run.
+
+- **What was run.**
+  - Two further plantings of the same 3× clone: seeds 20262129 and 20263129, sites `synthetic_clif_x3_s{2,3}_{null,pfvc,va}`. Each went through the unchanged pipeline (scripts 01–03, 21, 22).
+  - The creatinine joint model was fitted in each world, both two-term forms, adjusted and unadjusted. Combined with amendment 1's seed, that gives 9 worlds × 2 forms.
+  - `injury_planted_jm.R` now accepts the `_s<n>` site names.
+  - Adjusted and unadjusted fits use the same data and agree to within 0.02, so the adjusted fits are shown below.
+- **Creatinine b2 against its own estimand (adjusted).**
+
+  | World | Form | Seed 1 | Seed 2 | Seed 3 | Own (seed 1–3) |
+  |---|---|---|---|---|---|
+  | null | PFVC | 0.054 ✗ | −0.015 | 0.003 | 0 |
+  | PFVC | PFVC | 0.107 | 0.185 ✗ | 0.133 | 0.134–0.136 |
+  | alveolar volume | PFVC | 0.068 ✗ | 0.038 | 0.012 | 0.016–0.022 |
+  | null | alveolar volume | 0.129 | −0.161 | −0.067 | 0 |
+  | PFVC | alveolar volume | 0.437 | 0.563 | 0.454 | 0.42–0.45 |
+  | alveolar volume | alveolar volume | 0.252 | 0.165 | 0.047 | 0.09–0.11 |
+
+  ✗ = the 95% interval misses the own estimand. The PFVC form's interval half-width is about 0.037; the alveolar-volume form's is about 0.165.
+
+- **The excess on lambda does not repeat.**
+  - Amendment 1 found the PFVC form reading high in the null and alveolar-volume worlds of seed 1. On seeds 2 and 3, those cells read −0.015 and 0.003 (null) and 0.038 and 0.012 (alveolar volume).
+  - The three-seed means sit close to the own estimand: 0.014 against 0 (null), 0.141 against 0.136 (PFVC), 0.039 against 0.019 (alveolar volume).
+  - Seed 1's excess is best read as chance, which the redraw test had already not excluded. Seed 1's null cell remains a false positive on the matched form.
+- **The alveolar-volume form's null readings change sign** (+0.129, −0.161, −0.067). So there is no same-direction excess there either.
+  - Each time, b1 moves the opposite way: +0.155 against −0.161 on seed 2. Across all 18 fits, b1 + b2 stays within 0.04 of its own value.
+  - The two coefficients trade off along a ridge. The design pins their sum and splits it imprecisely. This is the known collinearity of log PBW and lambda, not bias.
+  - An earlier working note called seed 2's −0.161 "the excess again". That was wrong: it has the opposite sign and sits on the ridge.
+- **The PFVC form's intervals look too narrow.**
+  - It misses its own estimand in 3 of 9 worlds (seed 1 null, seed 2 PFVC, seed 1 alveolar volume). Nominal is about 0.45 of 9.
+  - Across seeds, b2 − own has an SD of about 0.035. The posterior SD is about 0.019. All seeds share one base cohort and its events, so 0.035 is a lower bound on the true spread.
+  - **Cause: open.** In the plant, each clone draws its own slope and measurement error. Clones share covariates, the native baseline, draw times and the duplicated deaths, extubations and RRT. So the cloning is not an obvious source of narrow intervals, but it is not excluded.
+  - The alternative is that the model is mis-specified for this outcome: the planted strain term accrues over days on the ventilator, and follow-up is informative. If so, real-data intervals would be too narrow as well.
+  - A K=1 planting, or a fit that clusters by original patient, would separate the two. That is the proposed next run.
+  - The alveolar-volume form covers in all 9 worlds, but its intervals are about four times wider. In the alveolar-volume world, two of three seeds include 0. Covering here is weak evidence.
+- **Size.** Three seeds cannot confirm or refute amendment 2's attenuation of about 0.8. Per-seed ratios in the PFVC world are 0.79, 1.38 and 0.98.
+- **Longer chains for the hazards** (creatinine, PFVC form, seed-1 PFVC world).
+  - Runs: 14,000 iterations, 3,000 burn-in, thin 10, against the default.
+  - Worst hazard R-hat: 1.71 → 1.27 (adjusted) and 2.05 → 1.10 (unadjusted).
+  - The terms still failing are the age spline, `ns(age10, 4)`, in the death and RRT hazards. The size terms pass.
+  - b2 is unchanged: −0.107 → −0.109 adjusted, −0.111 → −0.109 unadjusted. R-hat of b2 ≤ 1.03. This is in the joint model's injury-direction sign, the opposite of the table above.
+  - Each fit takes about 45 minutes. The hazards were never planted (they are cloned native events), so these R-hats are a convergence check only.
+  - The age spline is the remaining problem. Options: a simpler age term in the hazards (linear, or 2 df), or still longer chains.
+- **What this changes.**
+  - Creatinine's b2 is centred on its target across seeds: the bias concern from amendment 1 is not supported.
+  - Its intervals from the PFVC form look about half as wide as they should be. Until the K=1 check runs, read a creatinine interval as roughly ±2× its stated half-width, and read creatinine alongside platelets.
+  - AKI stays a secondary outcome, as Aartik decided.
