@@ -1168,12 +1168,14 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
 
   # terms with predvars: carries the ns() knots so the report can rebuild the
   # fixed-effects design on a prediction grid without re-deriving the basis
-  # slim bundle: the posterior draws the report uses (fixed effects, association),
+  # slim bundle: the posterior draws the report uses (fixed effects, association), the
+  # hazard coefficients' draws (gammas: small; kept so hazard convergence and effective
+  # sample size can be read from the bundle),
   # the LME (for the coefficient names), the long data and the terms object; not
   # the joint-model object, whose design matrices and quadrature arrays are what
   # made the full bundle gigabytes
   mf_terms <- terms(model.frame(lme_formula, data = ld))
-  saveRDS(list(jm = list(mcmc = jm_fit$mcmc[c("betas1", "alphas")], acc_rates = jm_fit$acc_rates),
+  saveRDS(list(jm = list(mcmc = jm_fit$mcmc[intersect(c("betas1", "alphas", "gammas"), names(jm_fit$mcmc))], acc_rates = jm_fit$acc_rates),
                lme = lme_fit, marker = mk, model = model, binary = isTRUE(mk$binary),
                adjusted = adjusted, counts = counts, long_data = ld,
                lme_formula = lme_formula, mf_terms = mf_terms, assoc_form = ASSOC_FORM,
