@@ -31,6 +31,11 @@
 #                            cohort's severity rather than matched (29_run_figure4.R:
 #                            builds the control cohort, runs the ventilated-vs-control
 #                            mortality contrasts, fits, draws)
+#   surrogate        PR #53  is PBW a biased surrogate for lung size? (supplement/SURROGATE_PLAN.md)
+#                            builds the no-support control cohort (01-03 with
+#                            PBWPFVC_COHORT=nosupport), then surrogate_extract.R and
+#                            surrogate_analysis.R; masked tables and figures in
+#                            final/surrogate/. Needs the prep stage's ungated table.
 #
 # Two cohorts, both reported. The paper's cohort enters a ventilated patient at a
 # hypoxemic timepoint with VT/PBW 6-8 mL/kg. VT/PBW follows both predicted lung size
@@ -43,7 +48,7 @@
 # 03 repeats its derivation (sections 3a-3d) and writes only its cross-sectional table.
 #
 # The default is "prep,cross_sectional". The injury stage takes hours; ask for it by
-# name, or --stages all.
+# name, or --stages all. The surrogate stage takes minutes: --stages prep,surrogate.
 #
 # Cohort switch: PBWPFVC_COHORT=imv (default; the paper's cohort) | nosupport
 # (negative control) | niv (built on request only). Environment variable only; it
@@ -57,6 +62,7 @@
 #   uvr run code/00_run_pipeline.R
 #   uvr run code/00_run_pipeline.R -- --site_name my_site --site_path /data/clif [--file_type parquet]
 #   uvr run code/00_run_pipeline.R -- --stages injury
+#   uvr run code/00_run_pipeline.R -- --stages prep,surrogate
 #   uvr run code/00_run_pipeline.R -- --stages all
 #   uvr run code/00_run_pipeline.R -- --analysis_only          (the same as --stages cross_sectional)
 #
@@ -110,7 +116,7 @@ parse_pipeline_args <- function(args) {
              file_type = "PBWPFVC_FILE_TYPE", stages = "stages")
   flags <- c("analysis_only")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--site_name NAME] [--site_path DIR] ",
-                  "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury|all] ",
+                  "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate|all] ",
                   "[--analysis_only]")
   out <- list(); i <- 1L
   while (i <= length(args)) {
@@ -134,7 +140,7 @@ parse_pipeline_args <- function(args) {
 }
 cli_args <- parse_pipeline_args(commandArgs(trailingOnly = TRUE))
 analysis_only <- isTRUE(cli_args$analysis_only); cli_args$analysis_only <- NULL
-ALL_STAGES <- c("prep", "cross_sectional", "injury")
+ALL_STAGES <- c("prep", "cross_sectional", "injury", "surrogate")
 stages <- if (!is.null(cli_args$stages)) trimws(strsplit(cli_args$stages, ",")[[1]]) else
   if (analysis_only) "cross_sectional" else c("prep", "cross_sectional")
 if (identical(stages, "all")) stages <- ALL_STAGES
@@ -173,6 +179,10 @@ message("=============================================================")
 # path through R_LIBS_USER, which every script started below inherits, so the
 # runner must be launched with `uvr run`, not bare Rscript.
 message("\n[00] Syncing packages from uvr.lock ...")
+if (identical(Sys.getenv("PBWPFVC_SKIP_SYNC"), "1")) {
+  # offline machines whose project library is already installed (uvr sync run earlier)
+  message("[00] PBWPFVC_SKIP_SYNC=1: using the installed packages without syncing.\n")
+} else {
 if (!nzchar(Sys.which("uvr")))
   stop("uvr is not installed; see https://github.com/nbafrank/uvr#installation")
 if (!identical(system2("uvr", "sync"), 0L))
@@ -182,6 +192,7 @@ if (!uvr_library %in% normalizePath(.libPaths()))
   stop("The project library ", uvr_library, " is not on the library path. ",
        "Launch the runner with: uvr run code/00_run_pipeline.R")
 message("[00] Packages synced.\n")
+}
 
 # --- 2. Run the numbered pipeline scripts in order ---------------------------
 # Each step is an R script in code/ and the cohort it runs on: gate "1" is the paper's
@@ -195,13 +206,15 @@ cross_sectional_scripts <- c(
 gate_check_scripts <- c(                       # read both cohorts themselves; gated pass only
   "supplement/xsec_vtpbw_gate_collider.R",     # does the 6-8 gate link predicted size to illness?
   "supplement/xsec_vt_reduction_timing.R")     # what precedes a tidal-volume reduction
-step <- function(scripts, gate) data.frame(script = scripts, gate = gate, stringsAsFactors = FALSE)
+step <- function(scripts, gate, cohort = "imv") data.frame(script = scripts, gate = gate, cohort = cohort, stringsAsFactors = FALSE)
 stage_steps <- list(
   prep = rbind(step(c("01_cohort_identification.R", "02_quality_checks.R", "03_variable_derivation.R"), "1"),
                step("03_variable_derivation.R", "0")),
   cross_sectional = rbind(step(c(cross_sectional_scripts, gate_check_scripts), "1"),
                           step(cross_sectional_scripts, "0")),
-  injury = step("29_run_figure4.R", "1")      # sets the gate for each of its own steps
+  injury = step("29_run_figure4.R", "1"),     # sets the gate for each of its own steps
+  surrogate = rbind(step(c("01_cohort_identification.R", "02_quality_checks.R", "03_variable_derivation.R"), "1", "nosupport"),
+                    step(c("supplement/surrogate_extract.R", "supplement/surrogate_analysis.R"), "1"))
 )
 pipeline_steps <- do.call(rbind, stage_steps[stages])
 # the site's folders, from the same configuration every script reads (utils/config.R):
@@ -209,7 +222,11 @@ pipeline_steps <- do.call(rbind, stage_steps[stages])
 cfg_env <- new.env()
 source(file.path("utils", "config.R"), local = cfg_env)
 paths <- cfg_env$config
-if (analysis_only) {
+if ("surrogate" %in% stages && !("prep" %in% stages) &&
+    !file.exists(file.path(paths$intermediate_site, "analysis_cross_sectional_ungated.parquet")))
+  stop("The surrogate stage needs the prep stage's ungated table (analysis_cross_sectional_ungated.parquet); ",
+       "run --stages prep,surrogate.")
+if (analysis_only && "cross_sectional" %in% stages) {
   # the analyses read script 03's outputs; refuse to start if they are not on disk
   stage_dir <- paths$intermediate_site
   needed <- file.path(stage_dir, c("analysis_cross_sectional.parquet", "analysis_cross_sectional_ungated.parquet",
@@ -249,14 +266,20 @@ rscript_bin <- file.path(R.home("bin"), "Rscript")
 for (i in seq_len(nrow(pipeline_steps))) {
   script_name <- pipeline_steps$script[i]
   gate <- pipeline_steps$gate[i]
-  step_label <- paste0(script_name, if (gate == "0") " (ungated cohort)" else "")
+  cohort <- pipeline_steps$cohort[i]
+  step_label <- paste0(script_name, if (gate == "0") " (ungated cohort)" else "", if (cohort != "imv") paste0(" (", cohort, " cohort)") else "")
   message("=============================================================")
   message("[00] Running ", step_label, " ...")
   message("=============================================================")
 
   if (gate == "0") Sys.setenv(PBWPFVC_VTPBW_GATE = "0") else Sys.unsetenv("PBWPFVC_VTPBW_GATE")
+  # a step's own cohort (the surrogate stage's control) is set for that step only; other
+  # steps keep whatever PBWPFVC_COHORT the runner was started with
+  cohort_before <- Sys.getenv("PBWPFVC_COHORT", unset = NA)
+  if (cohort != "imv") Sys.setenv(PBWPFVC_COHORT = cohort)
   status <- system2(rscript_bin, shQuote(file.path("code", script_name)))
   Sys.unsetenv("PBWPFVC_VTPBW_GATE")
+  if (is.na(cohort_before)) Sys.unsetenv("PBWPFVC_COHORT") else Sys.setenv(PBWPFVC_COHORT = cohort_before)
 
   if (!identical(status, 0L)) {
     stop("Pipeline halted: ", step_label, " exited with status ", status,
@@ -267,7 +290,8 @@ for (i in seq_len(nrow(pipeline_steps))) {
 
 message("=============================================================")
 message("[00] Pipeline complete. All scripts ran successfully.")
-manifest <- cfg_env$write_manifest(paths, counts = list(stages = paste(stages, collapse = ","), steps = nrow(pipeline_steps)))
+# utils/config.R sources clif_paths.R into the global environment, so look it up from cfg_env outward
+manifest <- get("write_manifest", envir = cfg_env, mode = "function")(paths, counts = list(stages = paste(stages, collapse = ","), steps = nrow(pipeline_steps)))
 message("Results (aggregates, for review): ", paths$final_root, ", sorted into cross_sectional/, injury/, supplement/ and controls/, with the ungated cohort's twins in ungated/.")
 message("Run manifest: ", manifest)
 message("Intermediates (row-level, never shared): ", paths$intermediate_site)

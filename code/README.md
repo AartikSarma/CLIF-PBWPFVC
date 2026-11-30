@@ -259,8 +259,17 @@ of alternatives directly. Each analysis uses the ages where its sizes are valid
 federated export when written: counts under `min_cell_size` read "<10", and a check
 refuses an unmasked one.
 
-**At a real site**, after scripts 01-03 have run for the ventilated cohort with
-`PBWPFVC_VTPBW_GATE=0` and for `PBWPFVC_COHORT=nosupport`:
+**At a real site**, one command runs everything it needs (scripts 01-03 for the
+ventilated cohort, gated and ungated; 01-03 for the no-support control; then the two
+steps below). About 3 minutes on the 10,000-hospitalization synthetic CLIF 2.1 set;
+script 03 for the no-support cohort peaked near 12 GB of memory there:
+
+```bash
+uvr run code/00_run_pipeline.R -- --stages prep,surrogate
+```
+
+(the same in PowerShell). The steps by hand, after scripts 01-03 have run for the
+ventilated cohort with `PBWPFVC_VTPBW_GATE=0` and for `PBWPFVC_COHORT=nosupport`:
 
 ```bash
 uvr run code/supplement/surrogate_extract.R
