@@ -40,8 +40,9 @@
 #                            slopes and AKI on log PBW + log alternative, unadjusted and
 #                            adjusted for age, sex, race, height; E-values; masked table and
 #                            figure in final/surrogate/. Needs the prep and surrogate stages.
-#   injury_lag       PR #54  the same markers day by day (minutes): does a day's strain,
-#                            log(VT / size), predict the marker's change 1-3 days later?
+#   injury_lag       PR #54  the same markers day by day on controlled-mode days (minutes):
+#                            does VT/PBW act differently when PBW is large relative to the
+#                            predicted lung size (lambda, VT/PBW x lambda), 1-3 days later?
 #                            Lag-response and trajectory figures in final/surrogate/.
 #
 # Two cohorts, both reported. The paper's cohort enters a ventilated patient at a

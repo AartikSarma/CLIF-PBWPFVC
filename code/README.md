@@ -296,10 +296,14 @@ synthetic set; after the prep and surrogate stages:
 uvr run code/00_run_pipeline.R -- --stages injury_quick
 ```
 
-**Lagged, day-by-day** (`supplement/injury_lag.R`, stage `injury_lag`, preliminary): each
-day's strain log(VT / size) for PBW and every alternative against the marker's change 1-3
-days later (per size, two-term, and within-patient), with lag-response and trajectory
-figures. About a minute on the synthetic set.
+**Lagged, day-by-day, controlled ventilation** (`supplement/injury_lag.R`, stage `injury_lag`,
+preliminary): only exposure days spent entirely on a volume-controlled mode (AC-VC, PRVC;
+version-scoped mode map for CLIF 2.1 and 3.0). The change in each daily marker 1-3 days later
+on log(VT/PBW), lambda = log(PBW / alternative size) and their interaction, adjusted for the
+previous day's marker level, PEEP, FiO2, day, baseline SOFA/SF and log PBW. Collider
+sensitivities: without the VT/PBW term, and on days at 5.5-6.5 mL/kg only; plus a
+within-patient interaction. Figures: lag-response, by adjustment, and trajectories by lambda
+tertile. About two minutes on the synthetic set.
 
 **Across sites** (aggregates only): `code/pooling/surrogate_pool.R`, then
 `supplement/surrogate_report.R`. Each reads its settings from environment variables;

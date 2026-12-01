@@ -1,40 +1,65 @@
 # =============================================================================
-# Injury markers, longitudinal and lagged: does a day's strain predict injury on the
-# following days? (no joint models; fast; preliminary)
+# Injury markers, longitudinal and lagged, on controlled ventilation: does a tidal volume
+# set by PBW act differently when PBW is large relative to the patient's predicted lung
+# size? (no joint models; fast; preliminary)
 # =============================================================================
 # Run after the prep and surrogate stages. The runner's stage: --stages injury_lag.
 #
+# The question only applies where the ventilator delivers the set volume, so the exposure
+# days are CONTROLLED-MODE days: every ventilator record that day on a volume-controlled
+# mode (assist control-volume control or pressure-regulated volume control; SIMV, pressure
+# support/CPAP and pressure control excluded). The mode is carried forward between
+# records; categories come from a version-scoped map (CLIF 2.1 and 3.0) and any category
+# the map does not know is reported, not dropped silently.
+#
 # Ventilated patients, on the ventilator, days 0-6 after intubation.
-#   Daily exposure  the day's median set VT; strain for each size s is log(VT / s), for
-#                   PBW, PFVC, PFVC at 25, alveolar volume, TLC and FRC (each on the ages
-#                   its equation covers). Daily PEEP and FiO2 (medians) are the
-#                   time-varying severity.
-#   Daily marker    the day's worst value of the log marker (platelets min, creatinine,
-#                   OSI and CO2 clearance max, compliance min), as script 21 does; the
-#                   outcome is its change from the day before, dy(d) = y(d) - y(d-1), so
-#                   each patient's own level drops out.
-#   Lag L (1-3)     dy(d) on the strain of day d-L, with that day's PEEP and FiO2, day
-#                   since intubation (factor), baseline SOFA and SF, [+ adjustment].
-#                   One model per lag. Standard errors clustered by patient.
-#     (a) per size  strain_s(d-L): the lag-response curve of each size
-#     (b) two-term  log VT(d-L) + b1 log PBW + b2 log alt: if alt is the size that sets
-#                   the strain, b1 = 0 and b2 = -(the VT coefficient)
-#     (c) within    log VT(d-L) with a level per patient (fixed effects): only the
-#                   patient's own day-to-day VT changes, so sizes drop out
-# Adjustment: none, then age, sex, race and height, each alone (not for (c)).
-# Caveat: compliance (VT / driving pressure) and CO2 clearance (VE x PaCO2) contain VT
-# by construction, and a patient's VT persists from day to day, so their lagged VT
-# associations (above all the within-patient curve) are partly arithmetic, not injury.
+#   Exposure (day d-L)  s = log(VT / PBW), the set VT per kg PBW (median of the day's
+#                       controlled-mode records), centred at 6 mL/kg; and
+#                       lambda = log(PBW / alt) for an alternative size alt (PFVC, PFVC at
+#                       25, alveolar volume, TLC, FRC; each on the ages its equation
+#                       covers), centred at its median here. Larger lambda = PBW large
+#                       relative to the predicted lung size.
+#   Outcome (day d)     dy = change in the day's worst log marker from day d-1
+#                       (platelets min, creatinine, OSI and CO2 clearance max, compliance min).
+#   Covariates          the marker's level on day d-1, PEEP and FiO2 on day d-L, day since
+#                       intubation (factor), baseline SOFA and SF, log PBW [+ adjustment].
+#                       Standard errors clustered by patient. One model per lag L = 1, 2, 3.
+#   Models
+#     main        dy ~ s + lambda + s:lambda + covariates
+#                 lambda: the effect of PBW over-stating the lung size at 6 mL/kg PBW;
+#                 s:lambda: Aartik's question, how the effect of VT/PBW changes with lambda
+#     no VT/PBW   dy ~ lambda + covariates (sensitivity: s may be a collider, below)
+#     6 mL/kg     dy ~ lambda + covariates on days with VT/PBW 5.5-6.5 mL/kg only
+#                 (sensitivity: VT/PBW held nearly fixed by design, not by adjustment)
+#     within      dy ~ s + s:lambda + covariates + a level per patient (no day d-1 level:
+#                 with a level per patient it would be biased): only each patient's own
+#                 day-to-day VT changes; lambda alone drops out, the interaction does not
+# Adjustment: none, then age, sex, race and height, each alone (not for "within").
+#
+# COLLIDER CAVEAT: clinicians lower VT/PBW for stiff lungs, and stiffness follows both the
+# true lung size (which lambda proxies) and the severity of the injury. Adjusting for
+# VT/PBW can then open a path from lambda to the outcome through severity. The "no VT/PBW"
+# and "6 mL/kg" models do not condition on the chosen VT/PBW in the same way; when they
+# disagree with "main", read the disagreement as that bias, not as an effect.
+# Also: compliance (VT / driving pressure) and CO2 clearance (VE x PaCO2) contain VT by
+# construction, so their VT/PBW and interaction terms are partly arithmetic.
 # The trajectories are of patients still ventilated: later days are a selected group.
-# Coefficients are per 0.1 log units of strain, in the direction of injury (falling
-# platelets and compliance count as injury), as % change in the marker per day.
+#
+# Scales: the outcome is the % change in the marker per day, toward injury (falling
+# platelets and compliance count as injury).
+#   lambda, s     per 0.1 log units (0.1 in s is about +10% VT, ~0.6 mL/kg at 6)
+#   s:lambda      the change in the per-0.1 VT/PBW effect between patients 0.1 apart in lambda
 #
 # Outputs (final/surrogate/, masked when written: counts under min_cell_size read "<10"):
-#   injury_lag_<site>.csv                 (a) and (c), every lag, size and adjustment
-#   injury_lag_twoterm_<site>.csv         (b)
-#   injury_lag_trajectory_<site>.csv      mean change from day 0 by day and early-strain tertile
-#   injury_lag_fig1_lag_response_<site>.png
+#   injury_lag_<site>.csv              every model, term, lag, alternative and adjustment
+#   injury_lag_days_<site>.csv         ventilator days: all, controlled, 5.5-6.5 mL/kg
+#   injury_lag_modes_<site>.csv        records by mode category and how each was classed
+#   injury_lag_trajectory_<site>.csv   mean change from day 0 by day and lambda tertile
+#   injury_lag_fig1_lag_response_<site>.png          unadjusted, every model
+#   injury_lag_fig1b_adjustment_<site>.png           main model by adjustment
 #   injury_lag_fig2_trajectories_<site>.png
+# Settings: PBWPFVC_INJURY_LAG_CONTROLLED_SHARE (default 1: every record that day on a
+#   controlled mode; 0.9 would allow a brief switch)
 # Usage: uvr run code/supplement/injury_lag.R
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(purrr); library(ggplot2); library(arrow) })
@@ -55,45 +80,85 @@ write_out <- function(x, name) {
 MARKERS <- c("platelets", "creatinine", "osi", "co2", "compliance")
 LABELS <- c(platelets = "Platelets (fall)", creatinine = "Creatinine (rise)", osi = "OSI (rise)",
             co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)")
-SIZES <- c(pbw = "PBW", pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25", pva = "Alveolar volume (GLI 2017)",
-           ptlc = "TLC (GLI 2021)", pfrc = "FRC (GLI 2021)")
+ALTS <- c(pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25", pva = "Alveolar volume (GLI 2017)",
+          ptlc = "TLC (GLI 2021)", pfrc = "FRC (GLI 2021)")
 ADJ <- c(none = "", age = " + splines::ns(age10, 4)", sex = " + sex_category", race = " + race_category",
          height = " + splines::ns(height_cm, 3)")
 LAGS <- 1:3; DAYS <- 0:(ON_DAYS - 1)
+BAND <- c(5.5, 6.5)
+SHARE <- suppressWarnings(as.numeric(Sys.getenv("PBWPFVC_INJURY_LAG_CONTROLLED_SHARE", "1")))
+if (!is.finite(SHARE) || SHARE <= 0 || SHARE > 1) stop("PBWPFVC_INJURY_LAG_CONTROLLED_SHARE must be in (0, 1].")
+
+# Explicit, version-scoped mode vocabularies (CLIF mCIDE); compared on a normalised key.
+MODE_MAP <- list(
+  "2.1" = list(device_imv = "IMV",
+               controlled = c("Assist Control-Volume Control", "Pressure-Regulated Volume Control"),
+               other = c("SIMV", "Pressure Support/CPAP", "Pressure Control", "Volume Support", "Other")),
+  "3.0" = list(device_imv = "imv",
+               controlled = c("acvc", "prvc"),
+               other = c("simv", "ps_or_cpap", "pressure_control", "volume_support", "other"))
+)
+version <- as.character(config$clif_version %||% "2.1")
+if (!version %in% names(MODE_MAP))
+  stop("injury_lag.R: clif_version '", version, "' has no mode map; supported: ", paste(names(MODE_MAP), collapse = ", "))
+vocab <- MODE_MAP[[version]]
+norm_key <- function(x) tolower(trimws(x))
 
 patients <- as.data.frame(load_causal_patients(config))
 vp <- patients %>% filter(vent == 1)
-# the alternative sizes are NA outside the ages their equations cover
-for (s in names(SIZES)) vp[[s]][!is.finite(vp[[s]]) | vp[[s]] <= 0] <- NA
-message("injury_lag [", site, "]: ", nrow(vp), " ventilated patients")
+for (s in c("pbw", names(ALTS))) vp[[s]][!is.finite(vp[[s]]) | vp[[s]] <= 0] <- NA
+message("injury_lag [", site, "]: ", nrow(vp), " ventilated patients; CLIF ", version)
 
-# ---- daily ventilator settings ------------------------------------------------------
-vent_daily <- read_parquet(file.path(config$output_dir, "resp_support_waterfall_clean.parquet"),
-                           col_select = c("hospitalization_id", "recorded_dttm", "tidal_volume_set", "peep_set", "fio2_set")) %>%
+# ---- daily ventilator settings, controlled-mode days ---------------------------------
+wf <- read_parquet(file.path(config$output_dir, "resp_support_waterfall_clean.parquet"),
+                   col_select = c("hospitalization_id", "recorded_dttm", "device_category", "mode_category",
+                                  "tidal_volume_set", "peep_set", "fio2_set")) %>%
   rename(id = hospitalization_id) %>% filter(id %in% vp$id) %>%
+  arrange(id, recorded_dttm) %>% group_by(id) %>% tidyr::fill(mode_category, .direction = "down") %>% ungroup() %>%
+  filter(norm_key(device_category) == norm_key(vocab$device_imv)) %>%
   inner_join(vp %>% select(id, t0, t_off_d), by = "id") %>%
-  mutate(t = as.numeric(difftime(recorded_dttm, t0, units = "days")), day = floor(t)) %>%
-  filter(day %in% DAYS, is.na(t_off_d) | t < t_off_d) %>%
-  group_by(id, day) %>%
-  summarise(vt = stats::median(tidal_volume_set[tidal_volume_set >= 200 & tidal_volume_set <= 1000], na.rm = TRUE),
+  mutate(t = as.numeric(difftime(recorded_dttm, t0, units = "days")), day = floor(t),
+         mode_key = norm_key(mode_category),
+         mode_class = case_when(mode_key %in% norm_key(vocab$controlled) ~ "controlled",
+                                mode_key %in% norm_key(vocab$other) ~ "not controlled",
+                                is.na(mode_key) ~ "missing", TRUE ~ "unknown category")) %>%
+  filter(day %in% DAYS, is.na(t_off_d) | t < t_off_d)
+modes <- wf %>% count(mode_category, mode_class, name = "records")
+unk <- modes %>% filter(mode_class == "unknown category")
+if (nrow(unk)) warning("injury_lag.R: mode categories not in the CLIF ", version, " map (counted as not controlled): ",
+                       paste(unk$mode_category, collapse = ", "))
+vent_daily <- wf %>% group_by(id, day) %>%
+  summarise(share_controlled = mean(mode_class == "controlled"),
+            vt = { v <- tidal_volume_set[mode_class == "controlled"]; stats::median(v[v >= 200 & v <= 1000], na.rm = TRUE) },
             peep = stats::median(peep_set, na.rm = TRUE), fio2 = stats::median(fio2_set, na.rm = TRUE), .groups = "drop") %>%
-  filter(is.finite(vt)) %>%
-  mutate(fio2 = ifelse(fio2 > 1, fio2 / 100, fio2), log_vt = log(vt))
-message("  daily VT: ", nrow(vent_daily), " patient-days")
+  mutate(fio2 = ifelse(fio2 > 1, fio2 / 100, fio2)) %>%
+  left_join(vp %>% select(id, pbw), by = "id") %>%
+  mutate(vt_pbw = vt / pbw, controlled = share_controlled >= SHARE - 1e-9 & is.finite(vt_pbw),
+         s = log(vt_pbw) - log(6), in_band = controlled & vt_pbw >= BAND[1] & vt_pbw <= BAND[2])
+days_tab <- tibble(
+  set = c("ventilator days (on the ventilator, days 0-6)", "controlled-mode days with a set VT",
+          paste0("controlled-mode days with VT/PBW ", BAND[1], "-", BAND[2], " mL/kg")),
+  patient_days = c(nrow(vent_daily), sum(vent_daily$controlled), sum(vent_daily$in_band)),
+  patients = c(n_distinct(vent_daily$id), n_distinct(vent_daily$id[vent_daily$controlled]), n_distinct(vent_daily$id[vent_daily$in_band])))
+message("  days: ", paste(sprintf("%s %d", days_tab$set, days_tab$patient_days), collapse = "; "))
+ctl <- vent_daily %>% filter(controlled) %>% select(id, day, s, vt_pbw, in_band, peep, fio2)
 
-# cluster-robust (by patient) coefficient and SE for one term of an lm
-cl_fit <- function(f, d, term) {
+# cluster-robust (by patient) coefficients and SEs for several terms of one lm
+cl_terms <- function(f, d, terms) {
+  na <- tibble(term = terms, est = NA_real_, se = NA_real_, n = NA_integer_, n_patients = NA_integer_)
   fit <- tryCatch(stats::lm(f, data = d), error = function(e) NULL)
-  if (is.null(fit)) return(c(est = NA, se = NA, n = NA, n_pat = NA))
+  if (is.null(fit)) return(na)
   X <- stats::model.matrix(fit); keep <- !is.na(stats::coef(fit)); X <- X[, keep, drop = FALSE]
-  if (!term %in% colnames(X)) return(c(est = NA, se = NA, n = NA, n_pat = NA))
   cl <- d$id[as.integer(rownames(X))]
-  bread <- solve(crossprod(X)); u <- rowsum(X * stats::resid(fit), cl)
-  G <- nrow(u); V <- bread %*% crossprod(u) %*% bread * G / max(G - 1, 1)
-  c(est = unname(stats::coef(fit)[[term]]), se = sqrt(V[term, term]), n = nrow(X), n_pat = G)
+  bread <- tryCatch(solve(crossprod(X)), error = function(e) NULL); if (is.null(bread)) return(na)
+  u <- rowsum(X * stats::resid(fit), cl); G <- nrow(u)
+  V <- bread %*% crossprod(u) %*% bread * G / max(G - 1, 1)
+  purrr::map_dfr(terms, function(tm) if (!tm %in% colnames(X)) tibble(term = tm, est = NA_real_, se = NA_real_, n = nrow(X), n_patients = G) else
+    tibble(term = tm, est = unname(stats::coef(fit)[[tm]]), se = sqrt(V[tm, tm]), n = nrow(X), n_patients = G))
 }
+SCALE <- c(s = 0.1, lambda = 0.1, `s:lambda` = 0.01)
 
-res <- list(); two <- list(); traj <- list()
+res <- list(); traj <- list()
 for (m in MARKERS) {
   t0 <- Sys.time()
   sign <- INJURY_OUTCOMES$sign[INJURY_OUTCOMES$marker == m]
@@ -102,94 +167,94 @@ for (m in MARKERS) {
   daily <- panel %>% filter(phase == "on", id %in% vp$id, is.finite(y)) %>% mutate(day = floor(t)) %>% filter(day %in% DAYS) %>%
     group_by(id, day) %>% summarise(y = if (sign > 0) max(y) else min(y), .groups = "drop") %>%
     arrange(id, day) %>% group_by(id) %>%
-    mutate(dy = ifelse(lag(day) == day - 1, y - lag(y), NA_real_)) %>% ungroup()
-  # lagged exposures and severity: the day d-L values joined to day d
+    mutate(ok = lag(day) == day - 1, dy = ifelse(ok, y - lag(y), NA_real_), y_prev = ifelse(ok, lag(y), NA_real_)) %>% ungroup()
   base <- daily %>% filter(is.finite(dy)) %>%
-    left_join(vp %>% select(id, pbw, all_of(setdiff(names(SIZES), "pbw")), sofa_z, sf_z, age10, sex_category, race_category, height_cm), by = "id")
+    left_join(vp %>% select(id, pbw, all_of(names(ALTS)), sofa_z, sf_z, age10, sex_category, race_category, height_cm), by = "id") %>%
+    mutate(log_pbw = log(pbw))
   for (L in LAGS) {
-    d <- base %>% left_join(vent_daily %>% mutate(day = day + L) %>% select(id, day, log_vt, peep, fio2), by = c("id", "day")) %>%
-      filter(is.finite(log_vt), is.finite(peep), is.finite(fio2)) %>% mutate(dayf = factor(day), dy_inj = 100 * sign * dy)
-    if (nrow(d) < 50) next
-    cov <- "peep + fio2 + dayf + sofa_z + sf_z"
-    for (a in names(ADJ)) {
-      # (a) each size's strain
-      for (s in names(SIZES)) {
-        ds <- d %>% filter(is.finite(.data[[s]])) %>% mutate(strain = log_vt - log(.data[[s]]))
-        r <- cl_fit(stats::as.formula(paste("dy_inj ~ strain +", cov, ADJ[[a]])), ds, "strain")
-        res[[length(res) + 1]] <- tibble(marker = m, model = "per size", size = s, lag = L, adjustment = a,
-                                         est = 0.1 * r[["est"]], se = 0.1 * r[["se"]], n = r[["n"]], n_patients = r[["n_pat"]])
+    d0 <- base %>% inner_join(ctl %>% mutate(day = day + L), by = c("id", "day")) %>%
+      filter(is.finite(s), is.finite(peep), is.finite(fio2)) %>% mutate(dayf = factor(day), dy_inj = 100 * sign * dy)
+    if (nrow(d0) < 50) next
+    cov <- "y_prev + peep + fio2 + dayf + sofa_z + sf_z + log_pbw"
+    for (a in names(ALTS)) {
+      d <- d0 %>% filter(is.finite(.data[[a]])) %>% mutate(lambda_raw = log(pbw / .data[[a]]))
+      d$lambda <- d$lambda_raw - stats::median(d$lambda_raw)
+      add <- function(r, model, adj) res[[length(res) + 1]] <<- r %>%
+        mutate(marker = m, alt = a, lag = L, model = model, adjustment = adj, .before = 1)
+      for (adj in names(ADJ)) {
+        add(cl_terms(stats::as.formula(paste("dy_inj ~ s * lambda +", cov, ADJ[[adj]])), d, c("s", "lambda", "s:lambda")), "main", adj)
+        add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", cov, ADJ[[adj]])), d, "lambda"), "no VT/PBW", adj)
+        add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", cov, ADJ[[adj]])), d[d$in_band, , drop = FALSE], "lambda"), "6 mL/kg band", adj)
       }
-      # (b) two-term: log VT + log PBW + log alt
-      for (s in setdiff(names(SIZES), "pbw")) {
-        ds <- d %>% filter(is.finite(.data[[s]])) %>% mutate(log_pbw = log(pbw), log_alt = log(.data[[s]]))
-        f <- stats::as.formula(paste("dy_inj ~ log_vt + log_pbw + log_alt +", cov, ADJ[[a]]))
-        rv <- cl_fit(f, ds, "log_vt"); r1 <- cl_fit(f, ds, "log_pbw"); r2 <- cl_fit(f, ds, "log_alt")
-        two[[length(two) + 1]] <- tibble(marker = m, alt = s, lag = L, adjustment = a, n = rv[["n"]], n_patients = rv[["n_pat"]],
-                                         g_log_vt = 0.1 * rv[["est"]], se_g = 0.1 * rv[["se"]], b1 = 0.1 * r1[["est"]], se_b1 = 0.1 * r1[["se"]],
-                                         b2 = 0.1 * r2[["est"]], se_b2 = 0.1 * r2[["se"]])
-      }
+      add(cl_terms(stats::as.formula("dy_inj ~ s + s:lambda + peep + fio2 + dayf + factor(id)"), d, c("s", "s:lambda")), "within patient", "none")
     }
-    # (c) within-patient: a level per patient, so only the patient's own VT changes count
-    r <- cl_fit(stats::as.formula(paste("dy_inj ~ log_vt + factor(id) +", cov)), d, "log_vt")
-    res[[length(res) + 1]] <- tibble(marker = m, model = "within patient (VT changes)", size = "any", lag = L, adjustment = "none",
-                                     est = 0.1 * r[["est"]], se = 0.1 * r[["se"]], n = r[["n"]], n_patients = r[["n_pat"]])
   }
-  # trajectories: change from day 0 by day, by tertile of early strain (days 0-1 mean)
-  early <- vent_daily %>% filter(day <= 1) %>% group_by(id) %>% summarise(log_vt0 = mean(log_vt), .groups = "drop")
+  # trajectories: change from day 0 by lambda tertile, in patients on a controlled mode on day 0
   y0 <- daily %>% filter(day == 0) %>% select(id, y0 = y)
-  dd <- daily %>% inner_join(y0, by = "id") %>% inner_join(early, by = "id") %>% left_join(vp %>% select(id, all_of(names(SIZES))), by = "id")
-  for (s in names(SIZES)) {
-    x <- dd %>% filter(is.finite(.data[[s]])) %>% mutate(strain0 = log_vt0 - log(.data[[s]]))
-    tert <- x %>% distinct(id, strain0) %>% mutate(tertile = dplyr::ntile(strain0, 3)) %>% select(id, tertile)
+  dd <- daily %>% inner_join(y0, by = "id") %>% filter(id %in% ctl$id[ctl$day == 0]) %>%
+    left_join(vp %>% select(id, pbw, all_of(names(ALTS))), by = "id")
+  for (a in names(ALTS)) {
+    x <- dd %>% filter(is.finite(.data[[a]])) %>% mutate(lambda = log(pbw / .data[[a]]))
+    tert <- x %>% distinct(id, lambda) %>% mutate(tertile = dplyr::ntile(lambda, 3)) %>% select(id, tertile)
     traj[[length(traj) + 1]] <- x %>% inner_join(tert, by = "id") %>% group_by(day, tertile) %>%
-      summarise(n = n_distinct(id), mean_change = 100 * mean(y - y0), se = 100 * stats::sd(y - y0) / sqrt(n()), .groups = "drop") %>%
-      mutate(marker = m, size = s, .before = 1)
+      summarise(n = n_distinct(id), mean_change = 100 * sign * mean(y - y0), se = 100 * stats::sd(y - y0) / sqrt(n()), .groups = "drop") %>%
+      mutate(marker = m, alt = a, .before = 1)
   }
   message("  ", m, ": ", sum(is.finite(daily$dy)), " daily changes, ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
 }
 
-res <- bind_rows(res) %>% mutate(lo = est - 1.96 * se, hi = est + 1.96 * se, p = 2 * stats::pnorm(-abs(est / se)))
-two <- bind_rows(two) %>% mutate(p_b1 = 2 * stats::pnorm(-abs(b1 / se_b1)), p_b2 = 2 * stats::pnorm(-abs(b2 / se_b2)))
-traj <- bind_rows(traj)
-write_out(res, ""); write_out(two, "_twoterm")
-traj_out <- write_out(traj, "_trajectory")
+res <- bind_rows(res) %>% mutate(scale = SCALE[term], est = scale * est, se = scale * se,
+                                 lo = est - 1.96 * se, hi = est + 1.96 * se, p = 2 * stats::pnorm(-abs(est / se))) %>% select(-scale)
+write_out(res, ""); write_out(days_tab, "_days"); write_out(modes, "_modes")
+traj_out <- write_out(bind_rows(traj), "_trajectory")
 
 # ---- figures -------------------------------------------------------------------------
-cols <- c(PBW = "black", `PFVC (GLI 2012)` = "#D55E00", `PFVC at age 25` = "#E69F00", `Alveolar volume (GLI 2017)` = "#009E73",
-          `TLC (GLI 2021)` = "#0072B2", `FRC (GLI 2021)` = "#CC79A7", `within patient (VT changes)` = "grey55")
-pd <- res %>% filter(is.finite(est)) %>%
-  mutate(series = ifelse(model == "per size", SIZES[size], model), marker = factor(LABELS[marker], levels = LABELS),
-         adjustment = factor(adjustment, levels = names(ADJ)))
-pd <- bind_rows(pd %>% filter(model == "per size"),
-                # the within-patient curve has no adjustment variants: draw it in every column
-                purrr::map_dfr(names(ADJ), function(a) pd %>% filter(model != "per size") %>% mutate(adjustment = factor(a, levels = names(ADJ)))))
-p1 <- ggplot(pd, aes(x = lag + (as.integer(factor(series, levels = names(cols))) - 4) * 0.07, y = est, ymin = lo, ymax = hi, colour = series)) +
+cols <- c(`PFVC (GLI 2012)` = "#D55E00", `PFVC at age 25` = "#E69F00", `Alveolar volume (GLI 2017)` = "#009E73",
+          `TLC (GLI 2021)` = "#0072B2", `FRC (GLI 2021)` = "#CC79A7")
+PANELS <- c("main|lambda" = "lambda at 6 mL/kg\n(main)", "no VT/PBW|lambda" = "lambda, no VT/PBW term\n(sensitivity)",
+            "6 mL/kg band|lambda" = "lambda, days at 5.5-6.5 mL/kg\n(sensitivity)", "main|s" = "VT/PBW at median lambda\n(main)",
+            "main|s:lambda" = "VT/PBW x lambda\n(main)", "within patient|s:lambda" = "VT/PBW x lambda\n(within patient)")
+dodge <- function(alt) (as.integer(factor(ALTS[alt], levels = ALTS)) - 3) * 0.08
+pd <- res %>% filter(adjustment == "none", is.finite(est), paste(model, term, sep = "|") %in% names(PANELS)) %>%
+  mutate(panel = factor(PANELS[paste(model, term, sep = "|")], levels = PANELS), alt_l = factor(ALTS[alt], levels = ALTS),
+         marker = factor(LABELS[marker], levels = LABELS))
+p1 <- ggplot(pd, aes(x = lag + dodge(alt), y = est, ymin = lo, ymax = hi, colour = alt_l)) +
   geom_hline(yintercept = 0, colour = "grey50") + geom_line(linewidth = 0.4) + geom_pointrange(size = 0.15) +
-  facet_grid(marker ~ adjustment, scales = "free_y") + scale_colour_manual(values = cols, breaks = names(cols)) +
-  scale_x_continuous(breaks = LAGS) +
-  labs(x = "lag (days from the strain to the change in the marker)", y = "% change in the marker per day, toward injury, per 0.1 log units of strain (95% CI)",
-       colour = NULL, title = "Lag-response: does a day's strain predict injury 1-3 days later? (no joint model; preliminary)",
-       subtitle = "Each size's strain log(VT/size) on the change in the daily marker; columns: adjustment. Grey: within-patient VT changes only (sizes drop out).") +
+  facet_grid(marker ~ panel, scales = "free_y") + scale_colour_manual(values = cols) + scale_x_continuous(breaks = LAGS) +
+  labs(x = "lag (days from the exposure day to the change in the marker)",
+       y = "% change in the marker per day, toward injury (95% CI)", colour = "lambda = log(PBW / ...)",
+       title = "Controlled ventilation: does VT set by PBW act differently when PBW is large relative to predicted lung size? (no joint model; preliminary)",
+       subtitle = paste0("Unadjusted (adjustments: fig1b and the table). lambda and VT/PBW per 0.1 log units; VT/PBW x lambda: change in the VT/PBW effect per 0.1 lambda.\n",
+                         "Controlled-mode exposure days only; prior-day marker level, PEEP, FiO2, day, baseline SOFA/SF, log PBW adjusted. ",
+                         "Collider caveat: VT/PBW is chosen by clinicians partly for lung stiffness; compare the main lambda with the two sensitivities.")) +
   theme_bw(base_size = 9) + theme(legend.position = "bottom")
-ggsave(file.path(out_dir, paste0("injury_lag_fig1_lag_response_", site, ".png")), p1, width = 14, height = 11, dpi = 150)
+ggsave(file.path(out_dir, paste0("injury_lag_fig1_lag_response_", site, ".png")), p1, width = 16, height = 11, dpi = 150)
 
-# trajectories for PBW and the two best-supported alternatives (largest mean lag-1..3
-# unadjusted effect toward injury, averaged over markers)
-best <- res %>% filter(model == "per size", adjustment == "none", size != "pbw") %>% group_by(size) %>%
-  summarise(z = mean(est / se, na.rm = TRUE), .groups = "drop") %>% arrange(desc(z)) %>% slice_head(n = 2) %>% pull(size)
-tp <- traj_out %>% mutate(n_num = suppressWarnings(as.numeric(n))) %>% filter(size %in% c("pbw", best), is.finite(n_num), is.finite(mean_change)) %>%
-  mutate(size = factor(SIZES[size], levels = SIZES), marker = factor(LABELS[marker], levels = LABELS),
+pb <- res %>% filter(model == "main", term %in% c("lambda", "s:lambda"), is.finite(est)) %>%
+  mutate(alt_l = factor(ALTS[alt], levels = ALTS), marker = factor(LABELS[marker], levels = LABELS),
+         adjustment = factor(adjustment, levels = names(ADJ)),
+         term = factor(ifelse(term == "lambda", "lambda at 6 mL/kg", "VT/PBW x lambda"), levels = c("lambda at 6 mL/kg", "VT/PBW x lambda")))
+p1b <- ggplot(pb, aes(x = lag + dodge(alt), y = est, ymin = lo, ymax = hi, colour = alt_l)) +
+  geom_hline(yintercept = 0, colour = "grey50") + geom_line(linewidth = 0.4) + geom_pointrange(size = 0.15) +
+  facet_grid(marker + term ~ adjustment, scales = "free_y") + scale_colour_manual(values = cols) + scale_x_continuous(breaks = LAGS) +
+  labs(x = "lag (days)", y = "% change in the marker per day, toward injury (95% CI)", colour = NULL,
+       title = "Main model by adjustment (columns): lambda at 6 mL/kg and the VT/PBW x lambda interaction (preliminary)") +
+  theme_bw(base_size = 8) + theme(legend.position = "bottom")
+ggsave(file.path(out_dir, paste0("injury_lag_fig1b_adjustment_", site, ".png")), p1b, width = 14, height = 16, dpi = 150)
+
+tp <- traj_out %>% mutate(n_num = suppressWarnings(as.numeric(n))) %>% filter(is.finite(n_num), is.finite(mean_change)) %>%
+  mutate(alt = factor(ALTS[alt], levels = ALTS), marker = factor(LABELS[marker], levels = LABELS),
          tertile = factor(tertile, levels = 1:3, labels = c("low", "middle", "high")))
 p2 <- ggplot(tp, aes(day, mean_change, colour = tertile, fill = tertile)) +
   geom_hline(yintercept = 0, colour = "grey60") +
   geom_ribbon(aes(ymin = mean_change - 1.96 * se, ymax = mean_change + 1.96 * se), alpha = 0.12, colour = NA) +
-  geom_line() + geom_point(size = 0.8) + facet_grid(marker ~ size, scales = "free_y") +
+  geom_line() + geom_point(size = 0.8) + facet_grid(marker ~ alt, scales = "free_y") +
   scale_colour_manual(values = c(low = "#0072B2", middle = "grey45", high = "#D55E00"), aesthetics = c("colour", "fill")) +
   scale_x_continuous(breaks = DAYS) +
-  labs(x = "day since intubation", y = "change in the log marker from day 0 (%), mean (95% CI)", colour = "early strain\n(days 0-1)", fill = "early strain\n(days 0-1)",
-       title = "Marker trajectories by tertile of early strain (no adjustment; preliminary)",
-       subtitle = paste0("PBW and the two alternatives with the strongest lagged association here: ", paste(SIZES[best], collapse = ", "),
-                         ". Survivors on the ventilator only: later days are a selected group.")) +
+  labs(x = "day since intubation", y = "change in the log marker from day 0, toward injury (%), mean (95% CI)",
+       colour = "lambda tertile\n(PBW / size)", fill = "lambda tertile\n(PBW / size)",
+       title = "Marker trajectories by tertile of lambda = log(PBW / size), patients on a controlled mode on day 0 (no adjustment; preliminary)",
+       subtitle = "High tertile = PBW largest relative to the predicted lung size. Survivors on the ventilator only: later days are a selected group.") +
   theme_bw(base_size = 9)
-ggsave(file.path(out_dir, paste0("injury_lag_fig2_trajectories_", site, ".png")), p2, width = 11, height = 11, dpi = 150)
+ggsave(file.path(out_dir, paste0("injury_lag_fig2_trajectories_", site, ".png")), p2, width = 14, height = 11, dpi = 150)
 message("injury_lag [", site, "]: done in ", round(as.numeric(difftime(Sys.time(), t_start, units = "mins")), 1), " min -> ", out_dir)
