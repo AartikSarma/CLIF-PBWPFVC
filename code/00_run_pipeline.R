@@ -82,10 +82,16 @@
 #
 # Cached cohort building: a data-preparation step (01, 02 or 03, for any cohort) is
 # skipped when its outputs already exist and are current: a stamp beside them records a
-# hash of the script, the utils/ code, config.json and the command-line overrides, the
+# hash of the script, the utils/ code, this site's effective settings (site name, CLIF
+# version, tables path, file type, timezone, min cell size, after any overrides; not
+# config.json as a whole, so editing it for another site leaves this one current), the
 # cohort and gate, the CLIF tables (names, sizes, modification times) and the step
-# before it. Anything changed, or an earlier step rerun, and the step runs again.
-# Outputs built before this check existed (no stamp) are used as they are, and stamped.
+# before it. Anything changed, or an earlier step rerun, and the step runs again; the log
+# says which part changed. Outputs with no stamp, or a stamp from an earlier runner, are
+# used as they are and restamped.
+# To skip cohort building outright, leave prep out:
+#   uvr run code/00_run_pipeline.R -- --stages surrogate,injury_quick,injury_lag
+# (the surrogate stage still checks the no-support control's 01-03 against its stamps).
 # --rebuild (or --force) reruns every requested step regardless.
 #
 # --analysis_only skips the data-preparation scripts (01 cohort, 02 QC, 03 variables)
@@ -137,10 +143,10 @@ parse_pipeline_args <- function(args) {
   known <- c(site_name = "PBWPFVC_SITE_NAME", site_path = "PBWPFVC_TABLES_PATH",
              file_type = "PBWPFVC_FILE_TYPE", stages = "stages",
              workers = "PBWPFVC_WORKERS", markers = "PBWPFVC_INJURY_MARKERS")
-  flags <- c("analysis_only", "rebuild", "force")
+  flags <- c("analysis_only", "rebuild", "force", "plan")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--site_name NAME] [--site_path DIR] ",
                   "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate,injury_quick,injury_lag|all] ",
-                  "[--analysis_only] [--rebuild] [--workers N] [--markers platelets,creatinine,osi,co2,compliance]")
+                  "[--analysis_only] [--rebuild] [--plan] [--workers N] [--markers platelets,creatinine,osi,co2,compliance]")
   out <- list(); i <- 1L
   while (i <= length(args)) {
     a <- args[[i]]
@@ -165,6 +171,8 @@ cli_args <- parse_pipeline_args(commandArgs(trailingOnly = TRUE))
 analysis_only <- isTRUE(cli_args$analysis_only); cli_args$analysis_only <- NULL
 # --rebuild (or --force): rerun the cohort-building steps even when their outputs are current
 rebuild <- isTRUE(cli_args$rebuild) || isTRUE(cli_args$force); cli_args$rebuild <- NULL; cli_args$force <- NULL
+# --plan: say which steps would run or be skipped, and why, then stop (nothing is run)
+plan_only <- isTRUE(cli_args$plan); cli_args$plan <- NULL
 ALL_STAGES <- c("prep", "cross_sectional", "injury", "surrogate", "injury_quick", "injury_lag")
 stages <- if (!is.null(cli_args$stages)) trimws(strsplit(cli_args$stages, ",")[[1]]) else
   if (analysis_only) "cross_sectional" else c("prep", "cross_sectional")
@@ -291,33 +299,78 @@ env_cohort <- Sys.getenv("PBWPFVC_COHORT", "imv")
 step_dir <- function(cohort) if (cohort == "imv" || cohort == env_cohort) paths$intermediate_site else
   file.path(paths$intermediate_site, "controls", cohort)
 md5_of <- function(files) unname(tools::md5sum(files[file.exists(files)]))
-code_hash <- md5_of(c(file.path("config", "config.json"), sort(list.files("utils", pattern = "\\.R$", full.names = TRUE))))
+md5_text <- function(txt) { f <- tempfile(); on.exit(unlink(f)); writeLines(txt, f, useBytes = TRUE); unname(tools::md5sum(f)) }
+# The cache key's parts. The settings are this site's effective values (config.json after
+# the command-line and environment overrides, as utils/config.R resolves them), not the
+# file itself, so editing config.json for another site does not make this site's cohort
+# look stale. Folder locations are not in the key: the stamp lives with the outputs.
+SETTING_KEYS <- c("site_name", "clif_version", "tables_path", "file_type", "timezone", "min_cell_size")
+settings_txt <- vapply(SETTING_KEYS, function(k) {
+  v <- paths[[k]] %||% ""
+  if (k == "tables_path" && nzchar(v) && dir.exists(v)) v <- normalizePath(v)
+  paste0(k, "=", paste(v, collapse = ","))
+}, "")
 data_files <- sort(list.files(paths$data_directory, pattern = "^clif_", full.names = TRUE))
 data_info <- file.info(data_files)
-data_hash <- paste(basename(data_files), data_info$size, format(data_info$mtime, "%Y-%m-%d %H:%M:%OS3"), collapse = "|")
-data_overrides <- cli_overrides[setdiff(names(cli_overrides), RUN_ONLY_OVERRIDES)]
-override_hash <- paste(names(data_overrides), unlist(data_overrides), collapse = "|")
-step_key <- function(script, cohort, gate, previous) {
-  txt <- paste(c(md5_of(file.path("code", script)), code_hash, override_hash, data_hash, cohort, gate, previous), collapse = "\n")
-  f <- tempfile(); writeLines(txt, f); on.exit(unlink(f)); unname(tools::md5sum(f))
+KEY_PARTS <- list(
+  utils = md5_text(md5_of(sort(list.files("utils", pattern = "\\.R$", full.names = TRUE)))),
+  settings = md5_text(settings_txt),
+  data = md5_text(paste(basename(data_files), data_info$size, format(data_info$mtime, "%Y-%m-%d %H:%M:%OS3"))))
+PART_LABEL <- c(script = "the step's own script", utils = "utils/*.R", settings = "the site settings",
+                data = "the CLIF tables (names, sizes, modification times)", cohort_gate = "cohort or gate",
+                previous = "an earlier step in its chain")
+step_parts <- function(script, cohort, gate, previous)
+  c(script = md5_of(file.path("code", script)), unlist(KEY_PARTS), cohort_gate = paste(cohort, gate), previous = previous)
+read_stamp <- function(stamp) {
+  if (!file.exists(stamp)) return(NULL)
+  l <- readLines(stamp, warn = FALSE)
+  parts <- strsplit(l[-1], "\t"); parts <- parts[lengths(parts) == 2]
+  list(key = l[1], parts = stats::setNames(vapply(parts, `[`, "", 2), vapply(parts, `[`, "", 1)))
+}
+write_stamp <- function(stamp, key, parts) {
+  dir.create(dirname(stamp), recursive = TRUE, showWarnings = FALSE)
+  writeLines(c(key, paste(names(parts), parts, sep = "\t")), stamp)
 }
 pipeline_steps$skip <- FALSE; pipeline_steps$key <- NA_character_; pipeline_steps$stamp <- NA_character_
+pipeline_steps$why <- NA_character_; pipeline_steps$legacy <- FALSE
+step_parts_list <- list()
 prev_key <- list(); ran <- list()
 for (i in seq_len(nrow(pipeline_steps))) {
   s <- pipeline_steps$script[i]; if (!s %in% names(PREP_OUTPUT)) next
   coh <- if (pipeline_steps$cohort[i] == "imv") env_cohort else pipeline_steps$cohort[i]
   g <- pipeline_steps$gate[i]; chain <- coh
-  key <- step_key(s, coh, g, prev_key[[chain]] %||% "")
+  parts <- step_parts(s, coh, g, prev_key[[chain]] %||% "")
+  key <- md5_text(paste(names(parts), parts, sep = "=", collapse = "\n"))
   dir <- step_dir(coh)
   out <- file.path(dir, if (s == "03_variable_derivation.R" && g == "0") "analysis_cross_sectional_ungated.parquet" else PREP_OUTPUT[[s]])
   stamp <- file.path(dir, ".pbwpfvc_stamps", paste0(sub("\\.R$", "", s), "_gate", g, ".txt"))
-  current <- file.exists(out) && (!file.exists(stamp) || identical(readLines(stamp, warn = FALSE)[1], key))
+  st <- read_stamp(stamp)
+  # a stamp without its parts was written by an earlier runner: its outputs are adopted
+  # and restamped, as unstamped ones are (the reason cannot be checked)
+  legacy <- !is.null(st) && !length(st$parts)
+  current <- file.exists(out) && (is.null(st) || legacy || identical(st$key, key))
+  why <- if (!file.exists(out)) "its output is missing" else if (rebuild) "--rebuild" else
+    if (isTRUE(ran[[chain]])) "an earlier step in its chain runs" else if (!current) {
+      changed <- names(parts)[!names(parts) %in% names(st$parts) | parts != st$parts[names(parts)]]
+      changed <- setdiff(changed, "previous")      # an earlier step's change is reported at that step
+      paste("changed:", if (length(changed)) paste(PART_LABEL[changed], collapse = ", ") else PART_LABEL[["previous"]])
+    } else NA_character_
   pipeline_steps$skip[i] <- !rebuild && current && !isTRUE(ran[[chain]])
-  pipeline_steps$key[i] <- key; pipeline_steps$stamp[i] <- stamp
+  pipeline_steps$key[i] <- key; pipeline_steps$stamp[i] <- stamp; pipeline_steps$why[i] <- why
+  pipeline_steps$legacy[i] <- legacy
+  step_parts_list[[i]] <- parts
   if (!pipeline_steps$skip[i]) ran[[chain]] <- TRUE
   prev_key[[chain]] <- key
 }
 n_skip <- sum(pipeline_steps$skip)
+if (plan_only) {
+  for (i in seq_len(nrow(pipeline_steps))) message(sprintf("[plan] %-6s %s%s%s%s", if (pipeline_steps$skip[i]) "skip" else "run",
+    pipeline_steps$script[i], if (pipeline_steps$gate[i] == "0") " (ungated)" else "",
+    if (pipeline_steps$cohort[i] != "imv") paste0(" (", pipeline_steps$cohort[i], ")") else "",
+    if (!pipeline_steps$skip[i] && !is.na(pipeline_steps$why[i])) paste0(": ", pipeline_steps$why[i]) else ""))
+  message("[plan] nothing was run (--plan)")
+  quit(save = "no", status = 0)
+}
 if (n_skip) message("[00] ", n_skip, " cohort-building step(s) are current and will be skipped (--rebuild to rerun them)")
 gated03_skipped <- any(pipeline_steps$skip & pipeline_steps$script == "03_variable_derivation.R" &
                          pipeline_steps$gate == "1" & pipeline_steps$cohort == "imv")
@@ -353,14 +406,14 @@ for (i in seq_len(nrow(pipeline_steps))) {
   step_label <- paste0(script_name, if (gate == "0") " (ungated cohort)" else "", if (cohort != "imv") paste0(" (", cohort, " cohort)") else "")
   if (pipeline_steps$skip[i]) {
     stamp <- pipeline_steps$stamp[i]
-    if (!file.exists(stamp)) {               # built before stamps existed: use, and stamp
-      dir.create(dirname(stamp), recursive = TRUE, showWarnings = FALSE); writeLines(pipeline_steps$key[i], stamp)
-      message("[00] Skipping ", step_label, ": its outputs exist (built before this check; now stamped). --rebuild to rerun.")
-    } else message("[00] Skipping ", step_label, ": outputs current (code, config and data unchanged).")
+    if (!file.exists(stamp) || pipeline_steps$legacy[i]) {   # built before these stamps: use, and stamp
+      write_stamp(stamp, pipeline_steps$key[i], step_parts_list[[i]])
+      message("[00] Skipping ", step_label, ": its outputs exist (stamped by an earlier runner or none; now restamped). --rebuild to rerun.")
+    } else message("[00] Skipping ", step_label, ": outputs current (code, site settings and data unchanged).")
     next
   }
   message("=============================================================")
-  message("[00] Running ", step_label, " ...")
+  message("[00] Running ", step_label, " ...", if (!is.na(pipeline_steps$why[i])) paste0(" (", pipeline_steps$why[i], ")") else "")
   message("=============================================================")
 
   if (gate == "0") Sys.setenv(PBWPFVC_VTPBW_GATE = "0") else Sys.unsetenv("PBWPFVC_VTPBW_GATE")
@@ -381,8 +434,7 @@ for (i in seq_len(nrow(pipeline_steps))) {
          ". Fix the error above before re-running.")
   }
   if (!is.na(pipeline_steps$stamp[i])) {
-    dir.create(dirname(pipeline_steps$stamp[i]), recursive = TRUE, showWarnings = FALSE)
-    writeLines(pipeline_steps$key[i], pipeline_steps$stamp[i])
+    write_stamp(pipeline_steps$stamp[i], pipeline_steps$key[i], step_parts_list[[i]])
   }
   message("[00] ", step_label, " completed successfully.\n")
 }

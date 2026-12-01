@@ -281,10 +281,17 @@ uvr run code/supplement/surrogate_analysis.R
 `PBWPFVC_SURROGATE_BLOCKS=distribution` runs only the outcome-free block first.
 
 **Cohort building is cached.** The runner skips scripts 01-03 (for every cohort) when
-their outputs exist and nothing they depend on has changed: the script, `utils/`,
-`config.json` and the command-line overrides, the cohort and gate, the CLIF tables
-(names, sizes, modification times) and the step before. Add `--rebuild` (or `--force`)
-to rebuild anyway.
+their outputs exist and nothing they depend on has changed: the script, `utils/`, this
+site's effective settings (site name, CLIF version, tables path, file type, timezone,
+min cell size, after command-line overrides), the cohort and gate, the CLIF tables
+(names, sizes, modification times) and the step before. Editing `config.json` for
+another site does not invalidate this site's cohort. When a step does run, the log says
+why (for example `changed: the site settings`). Add `--rebuild` (or `--force`) to rebuild
+anyway. To leave cohort building out entirely, drop `prep` from the stages:
+
+```bash
+uvr run code/00_run_pipeline.R -- --stages surrogate,injury_quick,injury_lag
+```
 
 **Organ-injury markers without joint models** (`supplement/injury_quick.R`, preliminary):
 platelet, creatinine, OSI, CO2-clearance and compliance slopes on the ventilator, and
