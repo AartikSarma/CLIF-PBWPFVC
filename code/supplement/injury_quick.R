@@ -28,7 +28,10 @@
 #   injury_quick_<site>.csv          every coefficient, E-values, n
 #   injury_quick_panels_<site>.csv   patients and measurements per marker
 #   injury_quick_fig_<site>.png      the forest plot, in the style of the mortality figure
-# Settings: PBWPFVC_INJURY_QUICK_MARKERS (default platelets,creatinine,osi,co2,compliance,aki)
+# Settings: PBWPFVC_INJURY_MARKERS (the runner's --markers) or PBWPFVC_INJURY_QUICK_MARKERS
+#   (default platelets,creatinine,osi,co2,compliance,aki; the first set wins)
+#   PBWPFVC_WORKERS (the runner's --workers): fits in that many separate R processes
+#   (parallel_common.R); default min(4, physical cores - 1)
 # Usage: uvr run code/supplement/injury_quick.R
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(purrr); library(ggplot2); library(arrow) })
@@ -37,6 +40,7 @@ source(here::here("code", "20_biotrauma_grid.R"))
 source(here::here("code", "supplement", "causal_common.R"))
 source(here::here("code", "supplement", "surrogate_common.R"))   # masking, E-values
 source(here::here("code", "supplement", "injury_common.R"))
+source(here::here("code", "supplement", "parallel_common.R"))
 
 t_start <- Sys.time()
 site <- config$site_name
@@ -46,7 +50,7 @@ write_out <- function(x, name) {
   x <- assert_export_safe(mask_export(x %>% mutate(site = site, .before = 1), min_cell), min_cell, name)
   readr::write_csv(x, file.path(out_dir, paste0("injury_quick", name, "_", site, ".csv"))); invisible(x)
 }
-markers <- strsplit(Sys.getenv("PBWPFVC_INJURY_QUICK_MARKERS", "platelets,creatinine,osi,co2,compliance,aki"), ",")[[1]]
+markers <- trimws(strsplit(Sys.getenv("PBWPFVC_INJURY_MARKERS", Sys.getenv("PBWPFVC_INJURY_QUICK_MARKERS", "platelets,creatinine,osi,co2,compliance,aki")), ",")[[1]])
 LABELS <- c(platelets = "Platelets (fall)", creatinine = "Creatinine (rise)", osi = "OSI (rise)",
             co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)", aki = "AKI (KDIGO 2 / RRT)")
 ADJ <- c(unadjusted = "none", free_age = "age", free_sex = "sex", free_race = "race", free_height = "height")
@@ -64,44 +68,57 @@ slope_sd <- function(panel) {
   stats::sd(s$b)
 }
 
-rows <- list(); panels <- list()
+# one job per marker and alternative size: every adjustment design for that pair
+fit_slopes <- function(job) {
+  pa <- with_alt(job$patients, job$a)
+  dplyr::bind_rows(lapply(seq_len(nrow(job$designs)), function(i) {
+    f <- fit_twoterm(job$designs[i, ], pa, job$panel, "gaussian")
+    dplyr::transmute(f, marker = job$m, alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
+      b1, se_b1, b2, se_b2, gamma = -job$sign * b2, se_gamma = se_b2, scale = "slope of log marker per day", sigma = job$sigma)
+  }))
+}
+fit_aki <- function(job) {
+  st <- with_alt(job$states, job$a)
+  dplyr::bind_rows(lapply(seq_len(nrow(job$designs)), function(i) {
+    f <- fit_aki_twoterm(job$designs[i, ], st, "injury")
+    dplyr::transmute(f, marker = "aki", alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
+      n_events, b1, se_b1, b2, se_b2, gamma = -b2, se_gamma = se_b2, scale = "log hazard of AKI", sigma = NA_real_)
+  }))
+}
+
+jobs <- list(); panels <- list()
 for (m in intersect(markers, c("platelets", "creatinine", "osi", "co2", "compliance"))) {
-  t0 <- Sys.time()
   panel <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m)), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
   if (is.null(panel) || !nrow(panel)) next
   sign <- INJURY_OUTCOMES$sign[INJURY_OUTCOMES$marker == m]
   vent_on <- panel$phase == "on" & panel$id %in% patients$id[patients$vent == 1]
   panels[[m]] <- tibble(marker = m, n_patients = n_distinct(panel$id[vent_on]), n_measurements = sum(vent_on))
   sig <- slope_sd(panel[vent_on, , drop = FALSE])
-  for (a in alts) {
-    pa <- with_alt(patients, a)
-    for (i in seq_len(nrow(designs))) {
-      f <- fit_twoterm(designs[i, ], pa, panel, "gaussian")
-      rows[[length(rows) + 1]] <- f %>% transmute(marker = m, alt = a, adjustment = ADJ[[designs$design[i]]], n = n_patients,
-        b1, se_b1, b2, se_b2, gamma = -sign * b2, se_gamma = se_b2, scale = "slope of log marker per day", sigma = sig)
-    }
-  }
-  message("  ", m, ": ", sum(vent_on), " measurements on the ventilator, ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
+  for (a in alts) jobs[[length(jobs) + 1]] <- list(kind = "slope", m = m, a = a, sign = sign, sigma = sig, panel = panel,
+                                                   patients = patients, designs = designs, adj = ADJ)
+  message("  ", m, ": ", sum(vent_on), " measurements on the ventilator")
 }
-
 if ("aki" %in% markers) {
-  t0 <- Sys.time()
   states <- tryCatch(illness_death_states(patients, load_injury_times(config, patients, "creatinine")),
                      error = function(e) { message("  aki: ", conditionMessage(e)); NULL })
   if (!is.null(states)) {
     panels[["aki"]] <- tibble(marker = "aki", n_patients = sum(states$eligible & states$arm == "ventilated", na.rm = TRUE),
                               n_measurements = NA_integer_)
-    for (a in alts) {
-      st <- with_alt(states, a)
-      for (i in seq_len(nrow(designs))) {
-        f <- fit_aki_twoterm(designs[i, ], st, "injury")
-        rows[[length(rows) + 1]] <- f %>% transmute(marker = "aki", alt = a, adjustment = ADJ[[designs$design[i]]], n = n_patients,
-          n_events, b1, se_b1, b2, se_b2, gamma = -b2, se_gamma = se_b2, scale = "log hazard of AKI", sigma = NA_real_)
-      }
-    }
-    message("  aki: ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
+    for (a in alts) jobs[[length(jobs) + 1]] <- list(kind = "aki", a = a, states = states, designs = designs, adj = ADJ)
   }
 }
+
+# the fits, in separate R processes; each worker loads the same helpers
+workers <- min(pbwpfvc_workers(), length(jobs))
+t0 <- Sys.time()
+cl <- start_pbwpfvc_cluster(workers, c("dplyr", "tidyr", "purrr", "arrow"), c("fit_slopes", "fit_aki"))
+if (!is.null(cl)) parallel::clusterEvalQ(cl, {
+  suppressMessages({ source("utils/config.R"); source(here::here("code", "20_biotrauma_grid.R"))
+    source(here::here("code", "supplement", "causal_common.R")); source(here::here("code", "supplement", "surrogate_common.R"))
+    source(here::here("code", "supplement", "injury_common.R")) }); NULL })
+rows <- tryCatch(pbwpfvc_map(cl, jobs, function(job) if (job$kind == "aki") fit_aki(job) else fit_slopes(job)),
+                 finally = if (!is.null(cl)) parallel::stopCluster(cl))
+message("  ", length(jobs), " fit sets on ", workers, " worker(s) in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
 
 res <- bind_rows(rows)
 ev <- purrr::pmap_dfr(res, function(gamma, se_gamma, sigma, marker, ...) {

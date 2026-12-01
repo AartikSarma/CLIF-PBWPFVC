@@ -58,7 +58,11 @@
 #   injury_lag_fig1_lag_response_<site>.png          unadjusted, every model
 #   injury_lag_fig1b_adjustment_<site>.png           main model by adjustment
 #   injury_lag_fig2_trajectories_<site>.png
-# Settings: PBWPFVC_INJURY_LAG_CONTROLLED_SHARE (default 1: every record that day on a
+# Settings: PBWPFVC_INJURY_MARKERS (the runner's --markers; default platelets for now,
+#   or any of platelets,creatinine,osi,co2,compliance)
+#   PBWPFVC_WORKERS (the runner's --workers): model fits in that many separate R
+#   processes (parallel_common.R); default min(4, physical cores - 1)
+#   PBWPFVC_INJURY_LAG_CONTROLLED_SHARE (default 1: every record that day on a
 #   controlled mode; 0.9 would allow a brief switch)
 # Usage: uvr run code/supplement/injury_lag.R
 # =============================================================================
@@ -68,6 +72,7 @@ source(here::here("code", "20_biotrauma_grid.R"))
 source(here::here("code", "supplement", "causal_common.R"))
 source(here::here("code", "supplement", "surrogate_common.R"))   # masking
 source(here::here("code", "supplement", "injury_common.R"))
+source(here::here("code", "supplement", "parallel_common.R"))
 
 t_start <- Sys.time()
 site <- config$site_name
@@ -77,7 +82,10 @@ write_out <- function(x, name) {
   x <- assert_export_safe(mask_export(x %>% mutate(site = site, .before = 1), min_cell), min_cell, name)
   readr::write_csv(x, file.path(out_dir, paste0("injury_lag", name, "_", site, ".csv"))); invisible(x)
 }
-MARKERS <- c("platelets", "creatinine", "osi", "co2", "compliance")
+ALL_MARKERS <- c("platelets", "creatinine", "osi", "co2", "compliance")
+MARKERS <- trimws(strsplit(Sys.getenv("PBWPFVC_INJURY_MARKERS", "platelets"), ",")[[1]])
+if (!all(MARKERS %in% ALL_MARKERS)) stop("injury_lag.R: unknown marker(s) ", paste(setdiff(MARKERS, ALL_MARKERS), collapse = ", "),
+                                         "; choose from ", paste(ALL_MARKERS, collapse = ", "))
 LABELS <- c(platelets = "Platelets (fall)", creatinine = "Creatinine (rise)", osi = "OSI (rise)",
             co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)")
 ALTS <- c(pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25", pva = "Alveolar volume (GLI 2017)",
@@ -157,8 +165,23 @@ cl_terms <- function(f, d, terms) {
     tibble(term = tm, est = unname(stats::coef(fit)[[tm]]), se = sqrt(V[tm, tm]), n = nrow(X), n_patients = G))
 }
 SCALE <- c(s = 0.1, lambda = 0.1, `s:lambda` = 0.01)
+COV <- "y_prev + peep + fio2 + dayf + sofa_z + sf_z + log_pbw"
 
-res <- list(); traj <- list()
+# every model for one marker, lag and alternative size
+fit_job <- function(job) {
+  d <- job$d; out <- list()
+  add <- function(r, model, adj) out[[length(out) + 1]] <<- dplyr::mutate(r, marker = job$m, alt = job$a, lag = job$L,
+                                                                           model = model, adjustment = adj, .before = 1)
+  for (adj in names(ADJ)) {
+    add(cl_terms(stats::as.formula(paste("dy_inj ~ s * lambda +", COV, ADJ[[adj]])), d, c("s", "lambda", "s:lambda")), "main", adj)
+    add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", COV, ADJ[[adj]])), d, "lambda"), "no VT/PBW", adj)
+    add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", COV, ADJ[[adj]])), d[d$in_band, , drop = FALSE], "lambda"), "6 mL/kg band", adj)
+  }
+  add(cl_terms(stats::as.formula("dy_inj ~ s + s:lambda + peep + fio2 + dayf + factor(id)"), d, c("s", "s:lambda")), "within patient", "none")
+  dplyr::bind_rows(out)
+}
+
+jobs <- list(); traj <- list()
 for (m in MARKERS) {
   t0 <- Sys.time()
   sign <- INJURY_OUTCOMES$sign[INJURY_OUTCOMES$marker == m]
@@ -175,18 +198,12 @@ for (m in MARKERS) {
     d0 <- base %>% inner_join(ctl %>% mutate(day = day + L), by = c("id", "day")) %>%
       filter(is.finite(s), is.finite(peep), is.finite(fio2)) %>% mutate(dayf = factor(day), dy_inj = 100 * sign * dy)
     if (nrow(d0) < 50) next
-    cov <- "y_prev + peep + fio2 + dayf + sofa_z + sf_z + log_pbw"
     for (a in names(ALTS)) {
       d <- d0 %>% filter(is.finite(.data[[a]])) %>% mutate(lambda_raw = log(pbw / .data[[a]]))
       d$lambda <- d$lambda_raw - stats::median(d$lambda_raw)
-      add <- function(r, model, adj) res[[length(res) + 1]] <<- r %>%
-        mutate(marker = m, alt = a, lag = L, model = model, adjustment = adj, .before = 1)
-      for (adj in names(ADJ)) {
-        add(cl_terms(stats::as.formula(paste("dy_inj ~ s * lambda +", cov, ADJ[[adj]])), d, c("s", "lambda", "s:lambda")), "main", adj)
-        add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", cov, ADJ[[adj]])), d, "lambda"), "no VT/PBW", adj)
-        add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", cov, ADJ[[adj]])), d[d$in_band, , drop = FALSE], "lambda"), "6 mL/kg band", adj)
-      }
-      add(cl_terms(stats::as.formula("dy_inj ~ s + s:lambda + peep + fio2 + dayf + factor(id)"), d, c("s", "s:lambda")), "within patient", "none")
+      jobs[[length(jobs) + 1]] <- list(m = m, L = L, a = a,
+        d = as.data.frame(d %>% select(id, dy_inj, s, lambda, in_band, y_prev, peep, fio2, dayf, sofa_z, sf_z, log_pbw,
+                                       age10, sex_category, race_category, height_cm)))
     }
   }
   # trajectories: change from day 0 by lambda tertile, in patients on a controlled mode on day 0
@@ -200,8 +217,15 @@ for (m in MARKERS) {
       summarise(n = n_distinct(id), mean_change = 100 * sign * mean(y - y0), se = 100 * stats::sd(y - y0) / sqrt(n()), .groups = "drop") %>%
       mutate(marker = m, alt = a, .before = 1)
   }
-  message("  ", m, ": ", sum(is.finite(daily$dy)), " daily changes, ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
+  message("  ", m, ": ", sum(is.finite(daily$dy)), " daily changes, prepared in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
 }
+
+# the model fits: one job per marker, lag and alternative, in separate R processes
+workers <- min(pbwpfvc_workers(), length(jobs))
+t0 <- Sys.time()
+cl <- start_pbwpfvc_cluster(workers, c("dplyr", "purrr", "tibble"), c("cl_terms", "ADJ", "COV"))
+res <- tryCatch(pbwpfvc_map(cl, jobs, fit_job), finally = if (!is.null(cl)) parallel::stopCluster(cl))
+message("  ", length(jobs), " model sets fitted on ", workers, " worker(s) in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
 
 res <- bind_rows(res) %>% mutate(scale = SCALE[term], est = scale * est, se = scale * se,
                                  lo = est - 1.96 * se, hi = est + 1.96 * se, p = 2 * stats::pnorm(-abs(est / se))) %>% select(-scale)

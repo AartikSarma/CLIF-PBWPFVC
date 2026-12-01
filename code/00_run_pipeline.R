@@ -44,6 +44,11 @@
 #                            does VT/PBW act differently when PBW is large relative to the
 #                            predicted lung size (lambda, VT/PBW x lambda), 1-3 days later?
 #                            Lag-response and trajectory figures in final/surrogate/.
+#   --markers m1,m2  the injury markers for injury_quick and injury_lag (injury_lag
+#                    defaults to platelets for now; any of platelets, creatinine, osi,
+#                    co2, compliance; injury_quick also takes aki)
+#   --workers N      model fits of injury_quick and injury_lag in N separate R processes
+#                    (default min(4, physical cores - 1)); 01 and 03 always run on one thread
 #
 # Two cohorts, both reported. The paper's cohort enters a ventilated patient at a
 # hypoxemic timepoint with VT/PBW 6-8 mL/kg. VT/PBW follows both predicted lung size
@@ -130,11 +135,12 @@ setwd(repo_root)
 # --- Command-line overrides of config.json -----------------------------------
 parse_pipeline_args <- function(args) {
   known <- c(site_name = "PBWPFVC_SITE_NAME", site_path = "PBWPFVC_TABLES_PATH",
-             file_type = "PBWPFVC_FILE_TYPE", stages = "stages")
+             file_type = "PBWPFVC_FILE_TYPE", stages = "stages",
+             workers = "PBWPFVC_WORKERS", markers = "PBWPFVC_INJURY_MARKERS")
   flags <- c("analysis_only", "rebuild", "force")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--site_name NAME] [--site_path DIR] ",
                   "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate,injury_quick,injury_lag|all] ",
-                  "[--analysis_only] [--rebuild]")
+                  "[--analysis_only] [--rebuild] [--workers N] [--markers platelets,creatinine,osi,co2,compliance]")
   out <- list(); i <- 1L
   while (i <= length(args)) {
     a <- args[[i]]
@@ -178,9 +184,14 @@ if (length(cli_overrides)) {
   if (!is.null(cli_overrides$PBWPFVC_FILE_TYPE) &&
       !cli_overrides$PBWPFVC_FILE_TYPE %in% c("parquet", "csv", "fst"))
     stop("--file_type must be parquet, csv or fst")
+  if (!is.null(cli_overrides$PBWPFVC_WORKERS) && !grepl("^[1-9][0-9]*$", cli_overrides$PBWPFVC_WORKERS))
+    stop("--workers must be a whole number of 1 or more")
   # Child Rscript processes inherit the environment, and utils/config.R applies these.
   do.call(Sys.setenv, cli_overrides)
 }
+# --workers and --markers change how the analysis stages run, not the cohort: they are
+# kept out of the cohort-building cache key below
+RUN_ONLY_OVERRIDES <- c("PBWPFVC_WORKERS", "PBWPFVC_INJURY_MARKERS")
 
 message("=============================================================")
 message("PBW vs PFVC pipeline runner")
@@ -284,7 +295,8 @@ code_hash <- md5_of(c(file.path("config", "config.json"), sort(list.files("utils
 data_files <- sort(list.files(paths$data_directory, pattern = "^clif_", full.names = TRUE))
 data_info <- file.info(data_files)
 data_hash <- paste(basename(data_files), data_info$size, format(data_info$mtime, "%Y-%m-%d %H:%M:%OS3"), collapse = "|")
-override_hash <- paste(names(cli_overrides), unlist(cli_overrides), collapse = "|")
+data_overrides <- cli_overrides[setdiff(names(cli_overrides), RUN_ONLY_OVERRIDES)]
+override_hash <- paste(names(data_overrides), unlist(data_overrides), collapse = "|")
 step_key <- function(script, cohort, gate, previous) {
   txt <- paste(c(md5_of(file.path("code", script)), code_hash, override_hash, data_hash, cohort, gate, previous), collapse = "\n")
   f <- tempfile(); writeLines(txt, f); on.exit(unlink(f)); unname(tools::md5sum(f))
@@ -324,6 +336,13 @@ if (Sys.getenv("PBWPFVC_COHORT", "imv") == "imv" && any(c("prep", "cross_section
 }
 
 rscript_bin <- file.path(R.home("bin"), "Rscript")
+# The steps whose in-process multithreading crashed on Apple silicon (script 01 phase 2,
+# script 03) always run with one thread, whatever the caller exported; the other steps
+# keep the caller's settings, and the analysis stages get their speed from separate R
+# worker processes (--workers; supplement/parallel_common.R), not threads.
+SINGLE_THREAD_STEPS <- c("01_cohort_identification.R", "03_variable_derivation.R")
+THREAD_ENV <- c("OMP_NUM_THREADS", "OMP_THREAD_LIMIT", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS", "R_DATATABLE_NUM_THREADS")
 
 # PBWPFVC_VTPBW_GATE is set for each child and removed afterwards, so it never leaks
 # into a later step (utils/config.R stops if it meets a control cohort)
@@ -349,7 +368,11 @@ for (i in seq_len(nrow(pipeline_steps))) {
   # steps keep whatever PBWPFVC_COHORT the runner was started with
   cohort_before <- Sys.getenv("PBWPFVC_COHORT", unset = NA)
   if (cohort != "imv") Sys.setenv(PBWPFVC_COHORT = cohort)
+  threads_before <- Sys.getenv(THREAD_ENV, unset = NA)
+  if (script_name %in% SINGLE_THREAD_STEPS)
+    do.call(Sys.setenv, as.list(setNames(rep("1", length(THREAD_ENV)), THREAD_ENV)))
   status <- system2(rscript_bin, shQuote(file.path("code", script_name)))
+  for (v in THREAD_ENV) if (is.na(threads_before[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(threads_before[[v]]), v))
   Sys.unsetenv("PBWPFVC_VTPBW_GATE")
   if (is.na(cohort_before)) Sys.unsetenv("PBWPFVC_COHORT") else Sys.setenv(PBWPFVC_COHORT = cohort_before)
 

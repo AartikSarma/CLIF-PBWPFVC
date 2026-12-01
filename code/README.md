@@ -303,7 +303,10 @@ on log(VT/PBW), lambda = log(PBW / alternative size) and their interaction, adju
 previous day's marker level, PEEP, FiO2, day, baseline SOFA/SF and log PBW. Collider
 sensitivities: without the VT/PBW term, and on days at 5.5-6.5 mL/kg only; plus a
 within-patient interaction. Figures: lag-response, by adjustment, and trajectories by lambda
-tertile. About two minutes on the synthetic set.
+tertile. Platelets only by default for now (`--markers platelets,creatinine,osi,co2,compliance`
+for all). The model fits of `injury_quick` and `injury_lag` run in separate R processes
+(`--workers N`, default min(4, physical cores - 1); `supplement/parallel_common.R`); scripts
+01 and 03 always run on one thread, since their in-process threading crashed on Apple silicon.
 
 **Across sites** (aggregates only): `code/pooling/surrogate_pool.R`, then
 `supplement/surrogate_report.R`. Each reads its settings from environment variables;
