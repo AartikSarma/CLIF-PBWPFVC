@@ -34,8 +34,10 @@
 #                      and the unmeasured severity; gate: only VT/PBW 6-8 enters
 #   Exposure error     sd_lung: true lung size varies about GLI's prediction.
 #                      height_error_cm: charted height is the true height with error.
-#                      denominator: strain follows GLI (gli), GLI at age 25 (age25) or
-#                      GLI without the race term (norace), while the analysis uses GLI
+#                      denominator: strain follows GLI (gli), GLI at age 25 (age25),
+#                      GLI without the race term (norace), GLI 2021 TLC (tlc), GLI 2017
+#                      alveolar volume (va) or GLI 2021 FRC (frc), while
+#                      the analysis uses GLI (causal_denominator_sim.R crosses them)
 #
 # The truth a design is scored against is the same in every scenario: the
 # least-squares gradient, on the analysis lambda at a fixed VT/PBW, of each
@@ -64,10 +66,29 @@ SCENARIO_DEFAULTS <- list(
 # stress scenarios move a single parameter from here.
 REALISTIC_BASE <- list(curvature = 1, ar_share = 0.5, error_df = 5, u_slope = 0.5,
                        info_measure = 0.3, info_off = 0.3, info_death = 0.5, sd_lung = 0.13)
+# Diagnostics (INJURY_SYNTHETIC_READING.md, amendment 2): PBWPFVC_SIM_BASE_OVERRIDE sets
+# realistic-base parameters, e.g. "info_measure=0,info_off=0,info_death=0", to switch one
+# piece of realism off at a time. Unset, the realistic base is unchanged.
+# PBWPFVC_SIM_COMPONENTS=1 adds the parts of y to the panel (c_level, c_mean, c_slope, c_curve,
+# c_vent, c_acute, c_ar, c_err; they sum to y), so a design can be fitted to each (amendment 2)
+COMPONENTS <- Sys.getenv("PBWPFVC_SIM_COMPONENTS", "0") == "1"
+BASE_OVERRIDE <- local({
+  x <- Sys.getenv("PBWPFVC_SIM_BASE_OVERRIDE", "")
+  if (!nzchar(x)) list() else {
+    kv <- strsplit(strsplit(x, ",")[[1]], "=")
+    out <- setNames(lapply(kv, function(p) as.numeric(p[2])), vapply(kv, `[`, "", 1))
+    bad <- setdiff(names(out), names(REALISTIC_BASE))
+    if (length(bad) || any(is.na(unlist(out)))) stop("PBWPFVC_SIM_BASE_OVERRIDE: unknown or non-numeric ", paste(bad, collapse = ", "))
+    out
+  }
+})
 scenario <- function(..., base = c("realistic", "matched")) {
   base <- match.arg(base)
   sc <- SCENARIO_DEFAULTS
-  if (base == "realistic") sc[names(REALISTIC_BASE)] <- REALISTIC_BASE
+  if (base == "realistic") {
+    sc[names(REALISTIC_BASE)] <- REALISTIC_BASE
+    sc[names(BASE_OVERRIDE)] <- BASE_OVERRIDE       # diagnostic runs only (empty by default)
+  }
   over <- list(...)
   unknown <- setdiff(names(over), names(sc))
   if (length(unknown)) stop("unknown scenario parameter: ", paste(unknown, collapse = ", "))
@@ -89,6 +110,14 @@ confounding_index <- function(patients, index) {
          composite = z(0.6 * z(patients$age10) + 0.8 * female - 0.6 * black + 0.5 * z(patients$height_cm)),
          # the same demographics in exactly GLI's proportions: lambda itself
          gli       = z(patients$ldisc),
+         # the same for the other candidate denominators (causal_denominator_sim.R)
+         gli_age25 = z(patients$ldisc25),
+         tlc       = z(patients$ldisc_tlc),
+         va        = z(patients$ldisc_va),       # alveolar volume and FRC (injury_sim.R)
+         frc       = z(patients$ldisc_frc),
+         # one input at a time, beyond age and sex
+         black     = black - mean(black[v]),
+         height    = z(patients$height_cm),
          stop("unknown confounding index ", index))
 }
 # The slope per unit of the index that gives the unadjusted model the same lambda
@@ -208,7 +237,9 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
 
   # --- exposure: the lambda strain follows, and the lambda the analysis sees ---
   ld_strain <- switch(sc$denominator, gli = patients$ldisc, age25 = patients$ldisc25, norace = patients$ldisc_norace,
+                      tlc = patients$ldisc_tlc, va = patients$ldisc_va, frc = patients$ldisc_frc,
                       stop("unknown denominator ", sc$denominator))
+  if (anyNA(ld_strain[patients$vent == 1])) stop("denominator ", sc$denominator, " is not defined for every patient: subset first")
   if (sc$height_error_cm > 0) {
     if (sc$denominator != "gli") stop("height error is implemented for the GLI denominator only")
     # classical error: charted = true + error. Given the charted height, the true one
@@ -265,6 +296,15 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
   t_off <- rep(Inf, n)                            # ventilator time stops here
   vent_time <- function(t) pmax(pmin(t, t_off) + lead, 0) * (t > -lead)
   arm_i <- ifelse(vent, 1L, 2L)                   # the cohort's row of the calibration tables
+  # acute rises (INJURY_SURROGATE_PLAN.md amendment 1): with the site's calibrated chance per
+  # cohort, one rise of at least a doubling over a day at a random time in the window,
+  # in the direction of injury and independent of strain (so y_strain is unchanged).
+  # Only when the calibration carries acute_p (calibrate_acute); never in the matched base.
+  # The rise starts in the first 1.6 days, so it crosses a doubling at about 0.8-2.4 days:
+  # native synthetic CLIF's KDIGO-2 events fall at 0.8-2.4 days (10th-90th centile).
+  acute_hit <- if (!is.null(calib$acute_p)) runif(n) < calib$acute_p[arm_i] else rep(FALSE, n)
+  acute_tau <- runif(n, 0, 1.6); acute_size <- log(2) + abs(rnorm(n, 0, 0.3))
+  acute <- function(t) ifelse(acute_hit, sign * acute_size * pmin(pmax(t - acute_tau, 0), 1), 0)
   # the cohort's mean path: its observed mean slope in each phase, joined at t0 and t_off
   mean_path <- function(t) drift[arm_i, "pre"] * pmin(t, 0) + drift[arm_i, "on"] * pmin(pmax(t, 0), t_off) +
     drift[arm_i, "post"] * pmax(t - t_off, 0)
@@ -292,7 +332,7 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
   t_death <- rep(NA_real_, n)
   extubated <- rep(FALSE, n)
   grid <- seq(-PRE_DAYS, ON_DAYS + POST_DAYS - GRID_STEP, by = GRID_STEP)
-  out_id <- out_phase <- out_t <- out_y <- vector("list", length(grid))
+  out_id <- out_phase <- out_t <- out_y <- out_s <- out_c <- vector("list", length(grid))
   for (j in seq_along(grid)) {
     t <- grid[j]
     phase <- rep(NA_integer_, n)
@@ -316,8 +356,18 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
       tm <- rep(t, n); tm[drawn] <- pmax(next_draw[drawn], t)
       next_draw[drawn] <- tm[drawn] + gap[drawn] * runif(length(drawn), 0.6, 1.4)
       out_id[[j]] <- drawn; out_phase[[j]] <- phase[drawn]; out_t[[j]] <- tm[drawn]
-      out_y[[j]] <- (level + mean_path(tm) + departure(tm) + ar)[drawn] +
+      out_y[[j]] <- (level + mean_path(tm) + departure(tm) + acute(tm) + ar)[drawn] +
         sqrt(1 - sc$ar_share) * sd_now[drawn] * meas_error(length(drawn))
+      # the planted strain effect alone at the same draw: a design fitted to it returns
+      # that design's own estimand (causal_denominator_sim.R)
+      out_s[[j]] <- (ifelse(vent, beta_i * dose, 0) * accrue(vent_time(tm)))[drawn]
+      if (COMPONENTS) {                           # diagnostic: the parts of y at the same draw
+        t_on <- pmax(tm, 0)
+        out_c[[j]] <- data.frame(c_level = level, c_mean = mean_path(tm), c_slope = s_all * tm,
+                                 c_curve = s_t0 * t_on + bend * t_on^2, c_vent = s_vent * accrue(vent_time(tm)),
+                                 c_acute = acute(tm), c_ar = ifelse(is.na(ar), 0, ar))[drawn, , drop = FALSE]
+        out_c[[j]]$c_err <- out_y[[j]] - rowSums(out_c[[j]])
+      }
     }
     if (t >= 0) {                                 # events take effect at the end of the step
       on <- which(phase == 2L)
@@ -335,7 +385,8 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
     x <- phi * x + sqrt(1 - phi^2) * rnorm(n)
   }
   panel <- data.frame(id = patients$id[unlist(out_id)], phase = c("pre", "on", "post")[unlist(out_phase)],
-                      t = unlist(out_t), y = unlist(out_y), stringsAsFactors = FALSE)
+                      t = unlist(out_t), y = unlist(out_y), y_strain = unlist(out_s), stringsAsFactors = FALSE)
+  if (COMPONENTS) panel <- cbind(panel, do.call(rbind, out_c[lengths(out_id) > 0]))
   panel <- panel[patients$id[unlist(out_id)] %in% patients$id[keep], , drop = FALSE]
   panel <- complete_phases(panel)
 
@@ -363,6 +414,37 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
 # generator that plugs them in as if they were the truth produces data that are too
 # noisy or too smooth once curvature and autocorrelation are added. A few passes of a
 # correction under the scenario's own base, at no effect.
+# The acute-rise chance per cohort (amendment 1): a few passes so that the simulated
+# share of eligible patients reaching the injury threshold within ON_DAYS, in the null
+# world, matches the target (native synthetic CLIF's own share, from illness_death_counts).
+# Needs causal_common.R (load_injury_times, illness_death_states). Creatinine only.
+calibrate_acute <- function(patients, calib, target, sign, seed, passes = 4) {
+  stopifnot(all(c("ventilated", "no support") %in% names(target)))
+  p <- c(0, 0); calib$acute_p <- p
+  share <- function(cal, s) {
+    sim <- simulate_site(patients, cal, scenario(), sign, s)
+    values <- rbind(data.frame(id = sim$patients$id, t = 0, value = exp(sim$patients$level0)),
+                    data.frame(id = sim$panel$id, t = sim$panel$t, value = exp(sim$panel$y)))
+    st <- illness_death_states(sim$patients, load_injury_times(NULL, sim$patients, "creatinine", values = values,
+                                                                rrt = tibble::tibble(id = character(), t = numeric())), horizon = ON_DAYS)
+    ev <- vapply(c("ventilated", "no support"), function(a) {
+      r <- transition_rows(st[st$arm == a, , drop = FALSE], "injury"); sum(r$event) / max(sum(st$eligible & st$arm == a), 1) }, 0)
+    ev
+  }
+  base_share <- share(calib, seed)
+  tg <- unname(target[c("ventilated", "no support")]); bs <- unname(base_share)
+  eff <- c(0.6, 0.6)                                 # share of hits that land inside follow-up
+  for (k in seq_len(passes)) {
+    p <- pmin(pmax((tg - bs) / eff, 0), 0.9)
+    got <- unname(share(within(calib, acute_p <- p), seed + k))
+    eff <- ifelse(p > 0, pmin(pmax((got - bs) / p, 0.05), 1), eff)
+  }
+  p <- pmin(pmax((tg - bs) / eff, 0), 0.9)
+  calib$acute_p <- unname(p)
+  calib$acute_check <- list(target = target, without = base_share, with = share(calib, seed + 99))
+  calib
+}
+
 tune_generator <- function(patients, calib, base, sign, seed, passes = 8) {
   target <- calib$noise; shape <- calib$shape
   n_arm <- as.numeric(table(factor(patients$arm, ARMS)))
@@ -403,3 +485,38 @@ panel_summaries <- function(panel, patients) {
                          if (sum(d$lag_xx) > 0) sum(d$lag_xy) / sum(d$lag_xx) else NA_real_))
   }))
 }
+
+# ---- Shared by the simulation scripts (causal_testbed.R, causal_denominator_sim.R) ----
+# Monte Carlo summaries of one design in one scenario
+performance <- function(estimate, se, truth, alpha = 0.05) {
+  ok <- !is.na(estimate) & !is.na(se); n <- sum(ok)
+  if (n < 2) return(tibble(n_reps = n))
+  e <- estimate[ok]; s <- se[ok]; tr <- truth[ok]
+  z <- qnorm(1 - alpha / 2)
+  covered <- abs(e - tr) <= z * s; rejected <- abs(e / s) > z
+  emp <- sd(e); model <- sqrt(mean(s^2))
+  tibble(n_reps = n, truth = mean(tr), mean_estimate = mean(e), bias = mean(e - tr), bias_mcse = sd(e - tr) / sqrt(n),
+         empirical_se = emp, empirical_se_mcse = emp / sqrt(2 * (n - 1)), model_se = model,
+         # the model SE relative to the empirical one: below 1, the intervals are too narrow
+         se_ratio = model / emp, coverage = mean(covered), coverage_mcse = sqrt(mean(covered) * (1 - mean(covered)) / n),
+         rejection_rate = mean(rejected), rejection_mcse = sqrt(mean(rejected) * (1 - mean(rejected)) / n),
+         mde_80 = (z + qnorm(0.80)) * emp)
+}
+
+# Separate R processes (not forks), so the same code runs on Windows, macOS and Linux.
+# Every object in the global environment is copied to each worker; NULL for one worker.
+start_workers <- function(workers) {
+  if (workers <= 1) return(NULL)
+  # one thread per process: a multithreaded BLAS in every worker makes them fight for
+  # the same cores and run many times slower than one process alone
+  thread_vars <- c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
+  old_threads <- Sys.getenv(thread_vars, unset = NA)
+  do.call(Sys.setenv, as.list(setNames(rep("1", length(thread_vars)), thread_vars)))
+  cluster <- parallel::makePSOCKcluster(workers)
+  for (v in thread_vars) if (is.na(old_threads[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(old_threads[[v]]), v))
+  invisible(parallel::clusterCall(cluster, function(paths) .libPaths(paths), .libPaths()))
+  invisible(parallel::clusterEvalQ(cluster, suppressPackageStartupMessages({ library(dplyr); library(tibble) })))
+  parallel::clusterExport(cluster, setdiff(ls(globalenv()), c("cluster", "config")), envir = globalenv())
+  cluster
+}
+

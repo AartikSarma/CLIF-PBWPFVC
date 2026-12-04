@@ -31,6 +31,24 @@
 #                            cohort's severity rather than matched (29_run_figure4.R:
 #                            builds the control cohort, runs the ventilated-vs-control
 #                            mortality contrasts, fits, draws)
+#   surrogate        PR #53  is PBW a biased surrogate for lung size? (supplement/SURROGATE_PLAN.md)
+#                            builds the no-support control cohort (01-03 with
+#                            PBWPFVC_COHORT=nosupport), then surrogate_extract.R and
+#                            surrogate_analysis.R; masked tables and figures in
+#                            final/surrogate/. Needs the prep stage's ungated table.
+#   injury_quick     PR #54  organ-injury markers without joint models (minutes): marker
+#                            slopes and AKI on log PBW + log alternative, unadjusted and
+#                            adjusted for age, sex, race, height; E-values; masked table and
+#                            figure in final/surrogate/. Needs the prep and surrogate stages.
+#   injury_lag       PR #54  the same markers day by day on controlled-mode days (minutes):
+#                            does VT/PBW act differently when PBW is large relative to the
+#                            predicted lung size (lambda, VT/PBW x lambda), 1-3 days later?
+#                            Lag-response and trajectory figures in final/surrogate/.
+#   --markers m1,m2  the injury markers for injury_quick and injury_lag (injury_lag
+#                    defaults to platelets for now; any of platelets, creatinine, osi,
+#                    co2, compliance; injury_quick also takes aki)
+#   --workers N      model fits of injury_quick and injury_lag in N separate R processes
+#                    (default min(4, physical cores - 1)); 01 and 03 always run on one thread
 #
 # Two cohorts, both reported. The paper's cohort enters a ventilated patient at a
 # hypoxemic timepoint with VT/PBW 6-8 mL/kg. VT/PBW follows both predicted lung size
@@ -43,7 +61,7 @@
 # 03 repeats its derivation (sections 3a-3d) and writes only its cross-sectional table.
 #
 # The default is "prep,cross_sectional". The injury stage takes hours; ask for it by
-# name, or --stages all.
+# name, or --stages all. The surrogate stage takes minutes: --stages prep,surrogate.
 #
 # Cohort switch: PBWPFVC_COHORT=imv (default; the paper's cohort) | nosupport
 # (negative control) | niv (built on request only). Environment variable only; it
@@ -57,8 +75,24 @@
 #   uvr run code/00_run_pipeline.R
 #   uvr run code/00_run_pipeline.R -- --site_name my_site --site_path /data/clif [--file_type parquet]
 #   uvr run code/00_run_pipeline.R -- --stages injury
+#   uvr run code/00_run_pipeline.R -- --stages prep,surrogate
+#   uvr run code/00_run_pipeline.R -- --stages injury_quick
 #   uvr run code/00_run_pipeline.R -- --stages all
 #   uvr run code/00_run_pipeline.R -- --analysis_only          (the same as --stages cross_sectional)
+#
+# Cached cohort building: a data-preparation step (01, 02 or 03, for any cohort) is
+# skipped when its outputs already exist and are current: a stamp beside them records a
+# hash of the script, the utils/ code, this site's effective settings (site name, CLIF
+# version, tables path, file type, timezone, min cell size, after any overrides; not
+# config.json as a whole, so editing it for another site leaves this one current), the
+# cohort and gate, the CLIF tables (names, sizes, modification times) and the step
+# before it. Anything changed, or an earlier step rerun, and the step runs again; the log
+# says which part changed. Outputs with no stamp, or a stamp from an earlier runner, are
+# used as they are and restamped.
+# To skip cohort building outright, leave prep out:
+#   uvr run code/00_run_pipeline.R -- --stages surrogate,injury_quick,injury_lag
+# (the surrogate stage still checks the no-support control's 01-03 against its stamps).
+# --rebuild (or --force) reruns every requested step regardless.
 #
 # --analysis_only skips the data-preparation scripts (01 cohort, 02 QC, 03 variables)
 # and runs only the analyses (04, 05) against the script-03 outputs already on disk
@@ -107,11 +141,12 @@ setwd(repo_root)
 # --- Command-line overrides of config.json -----------------------------------
 parse_pipeline_args <- function(args) {
   known <- c(site_name = "PBWPFVC_SITE_NAME", site_path = "PBWPFVC_TABLES_PATH",
-             file_type = "PBWPFVC_FILE_TYPE", stages = "stages")
-  flags <- c("analysis_only")
+             file_type = "PBWPFVC_FILE_TYPE", stages = "stages",
+             workers = "PBWPFVC_WORKERS", markers = "PBWPFVC_INJURY_MARKERS")
+  flags <- c("analysis_only", "rebuild", "force", "plan")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--site_name NAME] [--site_path DIR] ",
-                  "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury|all] ",
-                  "[--analysis_only]")
+                  "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate,injury_quick,injury_lag|all] ",
+                  "[--analysis_only] [--rebuild] [--plan] [--workers N] [--markers platelets,creatinine,osi,co2,compliance]")
   out <- list(); i <- 1L
   while (i <= length(args)) {
     a <- args[[i]]
@@ -134,7 +169,11 @@ parse_pipeline_args <- function(args) {
 }
 cli_args <- parse_pipeline_args(commandArgs(trailingOnly = TRUE))
 analysis_only <- isTRUE(cli_args$analysis_only); cli_args$analysis_only <- NULL
-ALL_STAGES <- c("prep", "cross_sectional", "injury")
+# --rebuild (or --force): rerun the cohort-building steps even when their outputs are current
+rebuild <- isTRUE(cli_args$rebuild) || isTRUE(cli_args$force); cli_args$rebuild <- NULL; cli_args$force <- NULL
+# --plan: say which steps would run or be skipped, and why, then stop (nothing is run)
+plan_only <- isTRUE(cli_args$plan); cli_args$plan <- NULL
+ALL_STAGES <- c("prep", "cross_sectional", "injury", "surrogate", "injury_quick", "injury_lag")
 stages <- if (!is.null(cli_args$stages)) trimws(strsplit(cli_args$stages, ",")[[1]]) else
   if (analysis_only) "cross_sectional" else c("prep", "cross_sectional")
 if (identical(stages, "all")) stages <- ALL_STAGES
@@ -153,9 +192,14 @@ if (length(cli_overrides)) {
   if (!is.null(cli_overrides$PBWPFVC_FILE_TYPE) &&
       !cli_overrides$PBWPFVC_FILE_TYPE %in% c("parquet", "csv", "fst"))
     stop("--file_type must be parquet, csv or fst")
+  if (!is.null(cli_overrides$PBWPFVC_WORKERS) && !grepl("^[1-9][0-9]*$", cli_overrides$PBWPFVC_WORKERS))
+    stop("--workers must be a whole number of 1 or more")
   # Child Rscript processes inherit the environment, and utils/config.R applies these.
   do.call(Sys.setenv, cli_overrides)
 }
+# --workers and --markers change how the analysis stages run, not the cohort: they are
+# kept out of the cohort-building cache key below
+RUN_ONLY_OVERRIDES <- c("PBWPFVC_WORKERS", "PBWPFVC_INJURY_MARKERS")
 
 message("=============================================================")
 message("PBW vs PFVC pipeline runner")
@@ -173,6 +217,10 @@ message("=============================================================")
 # path through R_LIBS_USER, which every script started below inherits, so the
 # runner must be launched with `uvr run`, not bare Rscript.
 message("\n[00] Syncing packages from uvr.lock ...")
+if (identical(Sys.getenv("PBWPFVC_SKIP_SYNC"), "1")) {
+  # offline machines whose project library is already installed (uvr sync run earlier)
+  message("[00] PBWPFVC_SKIP_SYNC=1: using the installed packages without syncing.\n")
+} else {
 if (!nzchar(Sys.which("uvr")))
   stop("uvr is not installed; see https://github.com/nbafrank/uvr#installation")
 if (!identical(system2("uvr", "sync"), 0L))
@@ -182,6 +230,7 @@ if (!uvr_library %in% normalizePath(.libPaths()))
   stop("The project library ", uvr_library, " is not on the library path. ",
        "Launch the runner with: uvr run code/00_run_pipeline.R")
 message("[00] Packages synced.\n")
+}
 
 # --- 2. Run the numbered pipeline scripts in order ---------------------------
 # Each step is an R script in code/ and the cohort it runs on: gate "1" is the paper's
@@ -195,13 +244,17 @@ cross_sectional_scripts <- c(
 gate_check_scripts <- c(                       # read both cohorts themselves; gated pass only
   "supplement/xsec_vtpbw_gate_collider.R",     # does the 6-8 gate link predicted size to illness?
   "supplement/xsec_vt_reduction_timing.R")     # what precedes a tidal-volume reduction
-step <- function(scripts, gate) data.frame(script = scripts, gate = gate, stringsAsFactors = FALSE)
+step <- function(scripts, gate, cohort = "imv") data.frame(script = scripts, gate = gate, cohort = cohort, stringsAsFactors = FALSE)
 stage_steps <- list(
   prep = rbind(step(c("01_cohort_identification.R", "02_quality_checks.R", "03_variable_derivation.R"), "1"),
                step("03_variable_derivation.R", "0")),
   cross_sectional = rbind(step(c(cross_sectional_scripts, gate_check_scripts), "1"),
                           step(cross_sectional_scripts, "0")),
-  injury = step("29_run_figure4.R", "1")      # sets the gate for each of its own steps
+  injury = step("29_run_figure4.R", "1"),     # sets the gate for each of its own steps
+  surrogate = rbind(step(c("01_cohort_identification.R", "02_quality_checks.R", "03_variable_derivation.R"), "1", "nosupport"),
+                    step(c("supplement/surrogate_extract.R", "supplement/surrogate_analysis.R"), "1")),
+  injury_quick = step("supplement/injury_quick.R", "1"),
+  injury_lag = step("supplement/injury_lag.R", "1")
 )
 pipeline_steps <- do.call(rbind, stage_steps[stages])
 # the site's folders, from the same configuration every script reads (utils/config.R):
@@ -209,7 +262,14 @@ pipeline_steps <- do.call(rbind, stage_steps[stages])
 cfg_env <- new.env()
 source(file.path("utils", "config.R"), local = cfg_env)
 paths <- cfg_env$config
-if (analysis_only) {
+if ("surrogate" %in% stages && !("prep" %in% stages) &&
+    !file.exists(file.path(paths$intermediate_site, "analysis_cross_sectional_ungated.parquet")))
+  stop("The surrogate stage needs the prep stage's ungated table (analysis_cross_sectional_ungated.parquet); ",
+       "run --stages prep,surrogate.")
+if (any(c("injury_quick", "injury_lag") %in% stages) && !("surrogate" %in% stages) &&
+    !file.exists(file.path(paths$intermediate_site, "controls", "nosupport", "analysis_cross_sectional.parquet")))
+  stop("The injury_quick and injury_lag stages need the no-support control that the surrogate stage builds; run --stages prep,surrogate,injury_quick.")
+if (analysis_only && "cross_sectional" %in% stages) {
   # the analyses read script 03's outputs; refuse to start if they are not on disk
   stage_dir <- paths$intermediate_site
   needed <- file.path(stage_dir, c("analysis_cross_sectional.parquet", "analysis_cross_sectional_ungated.parquet",
@@ -230,11 +290,97 @@ if (analysis_only) {
 # merged on write and cache the joint-model fits. The control cohorts' folder
 # (final/controls/) is not touched. The ungated cohort's block
 # (final/ungated/cross_sectional/) is cleared whole: 03 writes nothing there.
+# --- Which cohort-building steps are current (skipped) -------------------------
+`%||%` <- function(a, b) if (is.null(a)) b else a
+PREP_OUTPUT <- c("01_cohort_identification.R" = "cohort_hospitalization_ids.rds",
+                 "02_quality_checks.R" = "cohort_labs_clean.parquet",
+                 "03_variable_derivation.R" = "analysis_cross_sectional.parquet")
+env_cohort <- Sys.getenv("PBWPFVC_COHORT", "imv")
+step_dir <- function(cohort) if (cohort == "imv" || cohort == env_cohort) paths$intermediate_site else
+  file.path(paths$intermediate_site, "controls", cohort)
+md5_of <- function(files) unname(tools::md5sum(files[file.exists(files)]))
+md5_text <- function(txt) { f <- tempfile(); on.exit(unlink(f)); writeLines(txt, f, useBytes = TRUE); unname(tools::md5sum(f)) }
+# The cache key's parts. The settings are this site's effective values (config.json after
+# the command-line and environment overrides, as utils/config.R resolves them), not the
+# file itself, so editing config.json for another site does not make this site's cohort
+# look stale. Folder locations are not in the key: the stamp lives with the outputs.
+SETTING_KEYS <- c("site_name", "clif_version", "tables_path", "file_type", "timezone", "min_cell_size")
+settings_txt <- vapply(SETTING_KEYS, function(k) {
+  v <- paths[[k]] %||% ""
+  if (k == "tables_path" && nzchar(v) && dir.exists(v)) v <- normalizePath(v)
+  paste0(k, "=", paste(v, collapse = ","))
+}, "")
+data_files <- sort(list.files(paths$data_directory, pattern = "^clif_", full.names = TRUE))
+data_info <- file.info(data_files)
+KEY_PARTS <- list(
+  utils = md5_text(md5_of(sort(list.files("utils", pattern = "\\.R$", full.names = TRUE)))),
+  settings = md5_text(settings_txt),
+  data = md5_text(paste(basename(data_files), data_info$size, format(data_info$mtime, "%Y-%m-%d %H:%M:%OS3"))))
+PART_LABEL <- c(script = "the step's own script", utils = "utils/*.R", settings = "the site settings",
+                data = "the CLIF tables (names, sizes, modification times)", cohort_gate = "cohort or gate",
+                previous = "an earlier step in its chain")
+step_parts <- function(script, cohort, gate, previous)
+  c(script = md5_of(file.path("code", script)), unlist(KEY_PARTS), cohort_gate = paste(cohort, gate), previous = previous)
+read_stamp <- function(stamp) {
+  if (!file.exists(stamp)) return(NULL)
+  l <- readLines(stamp, warn = FALSE)
+  parts <- strsplit(l[-1], "\t"); parts <- parts[lengths(parts) == 2]
+  list(key = l[1], parts = stats::setNames(vapply(parts, `[`, "", 2), vapply(parts, `[`, "", 1)))
+}
+write_stamp <- function(stamp, key, parts) {
+  dir.create(dirname(stamp), recursive = TRUE, showWarnings = FALSE)
+  writeLines(c(key, paste(names(parts), parts, sep = "\t")), stamp)
+}
+pipeline_steps$skip <- FALSE; pipeline_steps$key <- NA_character_; pipeline_steps$stamp <- NA_character_
+pipeline_steps$why <- NA_character_; pipeline_steps$legacy <- FALSE
+step_parts_list <- list()
+prev_key <- list(); ran <- list()
+for (i in seq_len(nrow(pipeline_steps))) {
+  s <- pipeline_steps$script[i]; if (!s %in% names(PREP_OUTPUT)) next
+  coh <- if (pipeline_steps$cohort[i] == "imv") env_cohort else pipeline_steps$cohort[i]
+  g <- pipeline_steps$gate[i]; chain <- coh
+  parts <- step_parts(s, coh, g, prev_key[[chain]] %||% "")
+  key <- md5_text(paste(names(parts), parts, sep = "=", collapse = "\n"))
+  dir <- step_dir(coh)
+  out <- file.path(dir, if (s == "03_variable_derivation.R" && g == "0") "analysis_cross_sectional_ungated.parquet" else PREP_OUTPUT[[s]])
+  stamp <- file.path(dir, ".pbwpfvc_stamps", paste0(sub("\\.R$", "", s), "_gate", g, ".txt"))
+  st <- read_stamp(stamp)
+  # a stamp without its parts was written by an earlier runner: its outputs are adopted
+  # and restamped, as unstamped ones are (the reason cannot be checked)
+  legacy <- !is.null(st) && !length(st$parts)
+  current <- file.exists(out) && (is.null(st) || legacy || identical(st$key, key))
+  why <- if (!file.exists(out)) "its output is missing" else if (rebuild) "--rebuild" else
+    if (isTRUE(ran[[chain]])) "an earlier step in its chain runs" else if (!current) {
+      changed <- names(parts)[!names(parts) %in% names(st$parts) | parts != st$parts[names(parts)]]
+      changed <- setdiff(changed, "previous")      # an earlier step's change is reported at that step
+      paste("changed:", if (length(changed)) paste(PART_LABEL[changed], collapse = ", ") else PART_LABEL[["previous"]])
+    } else NA_character_
+  pipeline_steps$skip[i] <- !rebuild && current && !isTRUE(ran[[chain]])
+  pipeline_steps$key[i] <- key; pipeline_steps$stamp[i] <- stamp; pipeline_steps$why[i] <- why
+  pipeline_steps$legacy[i] <- legacy
+  step_parts_list[[i]] <- parts
+  if (!pipeline_steps$skip[i]) ran[[chain]] <- TRUE
+  prev_key[[chain]] <- key
+}
+n_skip <- sum(pipeline_steps$skip)
+if (plan_only) {
+  for (i in seq_len(nrow(pipeline_steps))) message(sprintf("[plan] %-6s %s%s%s%s", if (pipeline_steps$skip[i]) "skip" else "run",
+    pipeline_steps$script[i], if (pipeline_steps$gate[i] == "0") " (ungated)" else "",
+    if (pipeline_steps$cohort[i] != "imv") paste0(" (", pipeline_steps$cohort[i], ")") else "",
+    if (!pipeline_steps$skip[i] && !is.na(pipeline_steps$why[i])) paste0(": ", pipeline_steps$why[i]) else ""))
+  message("[plan] nothing was run (--plan)")
+  quit(save = "no", status = 0)
+}
+if (n_skip) message("[00] ", n_skip, " cohort-building step(s) are current and will be skipped (--rebuild to rerun them)")
+gated03_skipped <- any(pipeline_steps$skip & pipeline_steps$script == "03_variable_derivation.R" &
+                         pipeline_steps$gate == "1" & pipeline_steps$cohort == "imv")
+
 if (Sys.getenv("PBWPFVC_COHORT", "imv") == "imv" && any(c("prep", "cross_sectional") %in% stages)) {
   final_root <- paths$final_root
   block_dir <- file.path(final_root, "cross_sectional")
   old_files <- list.files(block_dir, full.names = TRUE)
-  if (!("prep" %in% stages)) old_files <- old_files[!grepl("^(attrition_log_|dist_)", basename(old_files))]
+  # script 03's own tables stay when 03 does not run (only the analyses, or 03 is current)
+  if (!("prep" %in% stages) || gated03_skipped) old_files <- old_files[!grepl("^(attrition_log_|dist_)", basename(old_files))]
   old_files <- c(old_files, list.files(file.path(final_root, "ungated", "cross_sectional"), full.names = TRUE))
   if (length(old_files)) {
     message("[00] Clearing ", length(old_files), " file(s) from ", block_dir, " and its ungated twin before the rerun")
@@ -243,31 +389,60 @@ if (Sys.getenv("PBWPFVC_COHORT", "imv") == "imv" && any(c("prep", "cross_section
 }
 
 rscript_bin <- file.path(R.home("bin"), "Rscript")
+# The steps whose in-process multithreading crashed on Apple silicon (script 01 phase 2,
+# script 03) always run with one thread, whatever the caller exported; the other steps
+# keep the caller's settings, and the analysis stages get their speed from separate R
+# worker processes (--workers; supplement/parallel_common.R), not threads.
+SINGLE_THREAD_STEPS <- c("01_cohort_identification.R", "03_variable_derivation.R")
+THREAD_ENV <- c("OMP_NUM_THREADS", "OMP_THREAD_LIMIT", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS", "R_DATATABLE_NUM_THREADS")
 
 # PBWPFVC_VTPBW_GATE is set for each child and removed afterwards, so it never leaks
 # into a later step (utils/config.R stops if it meets a control cohort)
 for (i in seq_len(nrow(pipeline_steps))) {
   script_name <- pipeline_steps$script[i]
   gate <- pipeline_steps$gate[i]
-  step_label <- paste0(script_name, if (gate == "0") " (ungated cohort)" else "")
+  cohort <- pipeline_steps$cohort[i]
+  step_label <- paste0(script_name, if (gate == "0") " (ungated cohort)" else "", if (cohort != "imv") paste0(" (", cohort, " cohort)") else "")
+  if (pipeline_steps$skip[i]) {
+    stamp <- pipeline_steps$stamp[i]
+    if (!file.exists(stamp) || pipeline_steps$legacy[i]) {   # built before these stamps: use, and stamp
+      write_stamp(stamp, pipeline_steps$key[i], step_parts_list[[i]])
+      message("[00] Skipping ", step_label, ": its outputs exist (stamped by an earlier runner or none; now restamped). --rebuild to rerun.")
+    } else message("[00] Skipping ", step_label, ": outputs current (code, site settings and data unchanged).")
+    next
+  }
   message("=============================================================")
-  message("[00] Running ", step_label, " ...")
+  message("[00] Running ", step_label, " ...", if (!is.na(pipeline_steps$why[i])) paste0(" (", pipeline_steps$why[i], ")") else "")
   message("=============================================================")
 
   if (gate == "0") Sys.setenv(PBWPFVC_VTPBW_GATE = "0") else Sys.unsetenv("PBWPFVC_VTPBW_GATE")
+  # a step's own cohort (the surrogate stage's control) is set for that step only; other
+  # steps keep whatever PBWPFVC_COHORT the runner was started with
+  cohort_before <- Sys.getenv("PBWPFVC_COHORT", unset = NA)
+  if (cohort != "imv") Sys.setenv(PBWPFVC_COHORT = cohort)
+  threads_before <- Sys.getenv(THREAD_ENV, unset = NA)
+  if (script_name %in% SINGLE_THREAD_STEPS)
+    do.call(Sys.setenv, as.list(setNames(rep("1", length(THREAD_ENV)), THREAD_ENV)))
   status <- system2(rscript_bin, shQuote(file.path("code", script_name)))
+  for (v in THREAD_ENV) if (is.na(threads_before[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(threads_before[[v]]), v))
   Sys.unsetenv("PBWPFVC_VTPBW_GATE")
+  if (is.na(cohort_before)) Sys.unsetenv("PBWPFVC_COHORT") else Sys.setenv(PBWPFVC_COHORT = cohort_before)
 
   if (!identical(status, 0L)) {
     stop("Pipeline halted: ", step_label, " exited with status ", status,
          ". Fix the error above before re-running.")
+  }
+  if (!is.na(pipeline_steps$stamp[i])) {
+    write_stamp(pipeline_steps$stamp[i], pipeline_steps$key[i], step_parts_list[[i]])
   }
   message("[00] ", step_label, " completed successfully.\n")
 }
 
 message("=============================================================")
 message("[00] Pipeline complete. All scripts ran successfully.")
-manifest <- cfg_env$write_manifest(paths, counts = list(stages = paste(stages, collapse = ","), steps = nrow(pipeline_steps)))
+# utils/config.R sources clif_paths.R into the global environment, so look it up from cfg_env outward
+manifest <- get("write_manifest", envir = cfg_env, mode = "function")(paths, counts = list(stages = paste(stages, collapse = ","), steps = nrow(pipeline_steps)))
 message("Results (aggregates, for review): ", paths$final_root, ", sorted into cross_sectional/, injury/, supplement/ and controls/, with the ungated cohort's twins in ungated/.")
 message("Run manifest: ", manifest)
 message("Intermediates (row-level, never shared): ", paths$intermediate_site)
