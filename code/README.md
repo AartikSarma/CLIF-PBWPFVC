@@ -285,7 +285,10 @@ their outputs exist and nothing they depend on has changed: the script, `utils/`
 site's effective settings (site name, CLIF version, tables path, file type, timezone,
 min cell size, after command-line overrides), the cohort and gate, the CLIF tables
 (names, sizes, modification times) and the step before. Editing `config.json` for
-another site does not invalidate this site's cohort. When a step does run, the log says
+another site does not invalidate this site's cohort. A cached output that holds
+hospitalizations the current CLIF tables lack (built from another extract, or another
+site's data under the same site name) is never reused: its chain is rebuilt, and without
+the prep stage the runner stops and says so. When a step does run, the log says
 why (for example `changed: the site settings`). Add `--rebuild` (or `--force`) to rebuild
 anyway. To leave cohort building out entirely, drop `prep` from the stages:
 

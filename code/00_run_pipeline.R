@@ -266,6 +266,37 @@ if ("surrogate" %in% stages && !("prep" %in% stages) &&
     !file.exists(file.path(paths$intermediate_site, "analysis_cross_sectional_ungated.parquet")))
   stop("The surrogate stage needs the prep stage's ungated table (analysis_cross_sectional_ungated.parquet); ",
        "run --stages prep,surrogate.")
+# Hospitalizations in a cached output that the current CLIF tables do not have: the
+# output was built from other CLIF tables (another extract, or another site's data under
+# the same site name). Such outputs are never reused, and the analyses refuse to read them.
+.clif_ids_env <- new.env()
+current_clif_ids <- function() {
+  if (is.null(.clif_ids_env$ids)) {
+    f <- file.path(paths$tables_path, paste0("clif_hospitalization.", paths$file_type))
+    .clif_ids_env$ids <- if (!file.exists(f)) NULL else as.character(switch(paths$file_type,
+      parquet = arrow::read_parquet(f, col_select = "hospitalization_id")$hospitalization_id,
+      csv = readr::read_csv(f, col_select = "hospitalization_id", col_types = readr::cols(.default = "c"), show_col_types = FALSE)$hospitalization_id,
+      fst = fst::read_fst(f, columns = "hospitalization_id")$hospitalization_id))
+  }
+  .clif_ids_env$ids
+}
+foreign_ids <- function(out) {
+  ids <- tryCatch(if (grepl("\\.rds$", out)) { x <- readRDS(out); if (is.data.frame(x)) x$hospitalization_id else x } else
+    arrow::read_parquet(out, col_select = "hospitalization_id")$hospitalization_id, error = function(e) NULL)
+  clif <- current_clif_ids()
+  if (is.null(ids) || is.null(clif)) return(0L)
+  ids <- unique(as.character(ids[!is.na(ids)]))
+  sum(!ids %in% clif)
+}
+if (!("prep" %in% stages) && any(c("surrogate", "injury_quick", "injury_lag", "cross_sectional", "injury") %in% stages)) {
+  cached <- c(file.path(paths$intermediate_site, "analysis_cross_sectional.parquet"),
+              if (!"surrogate" %in% stages) file.path(paths$intermediate_site, "controls", "nosupport", "analysis_cross_sectional.parquet"))
+  for (f in cached[file.exists(cached)]) {
+    n_bad <- foreign_ids(f)
+    if (n_bad) stop("The cached cohort file ", f, " holds ", n_bad, " hospitalization(s) that are not in ", paths$tables_path,
+                    ": it was built from other CLIF tables. Rebuild it: add prep (and surrogate) to --stages, with --rebuild.")
+  }
+}
 if (any(c("injury_quick", "injury_lag") %in% stages) && !("surrogate" %in% stages) &&
     !file.exists(file.path(paths$intermediate_site, "controls", "nosupport", "analysis_cross_sectional.parquet")))
   stop("The injury_quick and injury_lag stages need the no-support control that the surrogate stage builds; run --stages prep,surrogate,injury_quick.")
@@ -349,8 +380,13 @@ for (i in seq_len(nrow(pipeline_steps))) {
   # and restamped, as unstamped ones are (the reason cannot be checked)
   legacy <- !is.null(st) && !length(st$parts)
   current <- file.exists(out) && (is.null(st) || legacy || identical(st$key, key))
+  # whatever the stamp says, an output holding hospitalizations the current CLIF tables
+  # lack was built from other tables (checked only where the step would be skipped)
+  n_foreign <- if (current && !rebuild && !isTRUE(ran[[chain]])) foreign_ids(out) else 0L
+  if (n_foreign) current <- FALSE
   why <- if (!file.exists(out)) "its output is missing" else if (rebuild) "--rebuild" else
-    if (isTRUE(ran[[chain]])) "an earlier step in its chain runs" else if (!current) {
+    if (isTRUE(ran[[chain]])) "an earlier step in its chain runs" else if (n_foreign)
+      paste0("its output holds ", n_foreign, " hospitalization(s) not in the current CLIF tables: built from other data") else if (!current) {
       changed <- names(parts)[!names(parts) %in% names(st$parts) | parts != st$parts[names(parts)]]
       changed <- setdiff(changed, "previous")      # an earlier step's change is reported at that step
       paste("changed:", if (length(changed)) paste(PART_LABEL[changed], collapse = ", ") else PART_LABEL[["previous"]])
