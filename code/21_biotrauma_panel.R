@@ -258,7 +258,13 @@ event_times <- base %>%
 # each marker by a patient-specific log-normal intercept and slope so the
 # machinery can be exercised end to end. It changes nothing about which patients
 # or days are present and never runs at a real site.
-if (is_synthetic) {
+# PBWPFVC_SYNTH_MARKER_GUARD=0 turns the guard off for synthetic data whose labs already
+# have patient-level structure: the planted synthetic CLIF of make_planted_clif.R, where
+# the guard's random slopes would add noise to the planted strain effect.
+SYNTH_MARKER_GUARD <- Sys.getenv("PBWPFVC_SYNTH_MARKER_GUARD", "1") == "1"
+if (is_synthetic && !SYNTH_MARKER_GUARD)
+  message("*** SYNTHETIC SITE: marker guard off (PBWPFVC_SYNTH_MARKER_GUARD=0): planted labs used as they are. ***")
+if (is_synthetic && SYNTH_MARKER_GUARD) {
   message("*** SYNTHETIC SITE: adding a patient-level random intercept and slope to every marker (plumbing only). ***")
   marker_sd <- c(creatinine = 0.6, platelets = 0.4, bilirubin = 0.6, sf = 0.2, dp = 0.15,
                  ne_equiv_peak = 0.8, map_aw = 0.15)

@@ -174,7 +174,7 @@ Linux needs none of this. Windows is untested.
   weight strain gives them and adjusts the tidal-volume gradient for volumes lowered
   for stiff lungs; a compliance-scaling table asks which predicted volume compliance
   follows. A second table repeats the designs with other
-  strain denominators (PFVC at age 25, TLC, alveolar volume, FRC) and tests each against
+  strain denominators (PFVC at age 25, TLC, alveolar volume) and tests each against
   PFVC in one model, and a third cuts the ventilator days into segments so that a marker
   that responds early and plateaus can be read beside one that responds late.
   `causal_longitudinal.R` compares each ventilated patient with themselves: the
@@ -216,6 +216,19 @@ Linux needs none of this. Windows is untested.
   without injury; frailty predicts one on every route. The testbed's `illness_death`
   stage runs it on simulated sites where death follows the marker, strain directly, or
   age alone.
+  `causal_denominator_sim.R` asks which predicted volume sets strain. It plants
+  strain on PFVC, PFVC at age 25 or TLC (or plants only a confounder), fits every
+  design that reads lambda on each of the three, and scores each design against its
+  own estimand: the design fitted to the planted strain alone. It also scores the
+  denominator comparison: which candidate is selected, and which survive a test that
+  the other two add nothing. Its protocol is
+  [`supplement/DENOMINATOR_SIM_PROTOCOL.md`](supplement/DENOMINATOR_SIM_PROTOCOL.md).
+  `causal_triangulation.R` runs the same comparison on a site.
+  `manuscript_tables.R` reads these result files and builds the manuscript's tables
+  1-4, figures 1-3 and supplements S1-S8 in `final/manuscript/`. It fits nothing, so
+  the same code serves synthetic and real sites. The order of runs and the readings
+  fixed in advance are in
+  [`supplement/MANUSCRIPT_ANALYSIS_PLAN.md`](supplement/MANUSCRIPT_ANALYSIS_PLAN.md).
   `causal_tests.R` holds the unit tests and needs no data. All of these are the
   longitudinal model alone, with no joint model for death or liberation. Not in a
   runner; `causal_triangulation.R`, `causal_illness_death.R` and `causal_testbed.R` each
@@ -233,6 +246,93 @@ Linux needs none of this. Windows is untested.
 Every file each script writes to `final/`, its reader and the claim it supports are
 listed in `docs/output_manifest.md` (kept outside the repository with the other
 manuscript documents).
+
+## Surrogate analysis: is PBW a biased surrogate for lung size?
+
+The plan is `supplement/SURROGATE_PLAN.md`; the synthetic reading is
+`supplement/SURROGATE_SYNTHETIC_READING.md`. It compares PBW with PFVC, PFVC at 25,
+alveolar volume and TLC through compliance, normalised elastance, spontaneous
+tidal volume on minimal pressure support, mortality (with E-values and the no-support
+control), negative-control outcomes, the dosing rule and CO2 clearance, and compares every pair
+of alternatives directly. Each analysis uses the ages where its sizes are valid
+(PFVC 18-89, TLC to 80). FRC is not a candidate anywhere: it was dropped on
+2026-12-10 because it rises with age while functional lung volume falls. Outputs go to `final/surrogate/` and are masked for
+federated export when written: counts under `min_cell_size` read "<10", and a check
+refuses an unmasked one.
+
+**At a real site**, one command runs everything it needs (scripts 01-03 for the
+ventilated cohort, gated and ungated; 01-03 for the no-support control; then the two
+steps below). About 3 minutes on the 10,000-hospitalization synthetic CLIF 2.1 set;
+script 03 for the no-support cohort peaked near 12 GB of memory there:
+
+```bash
+uvr run code/00_run_pipeline.R -- --stages prep,surrogate
+```
+
+(the same in PowerShell). The steps by hand, after scripts 01-03 have run for the
+ventilated cohort with `PBWPFVC_VTPBW_GATE=0` and for `PBWPFVC_COHORT=nosupport`:
+
+```bash
+uvr run code/supplement/surrogate_extract.R
+```
+```bash
+uvr run code/supplement/surrogate_analysis.R
+```
+
+`PBWPFVC_SURROGATE_BLOCKS=distribution` runs only the outcome-free block first.
+
+**Cohort building is cached.** The runner skips scripts 01-03 (for every cohort) when
+their outputs exist and nothing they depend on has changed: the script, `utils/`, this
+site's effective settings (site name, CLIF version, tables path, file type, timezone,
+min cell size, after command-line overrides), the cohort and gate, the CLIF tables
+(names, sizes, modification times) and the step before. Editing `config.json` for
+another site does not invalidate this site's cohort. A cached output that holds
+hospitalizations the current CLIF tables lack (built from another extract, or another
+site's data under the same site name) is never reused: its chain is rebuilt, and without
+the prep stage the runner stops and says so. When a step does run, the log says
+why (for example `changed: the site settings`). Add `--rebuild` (or `--force`) to rebuild
+anyway. To leave cohort building out entirely, drop `prep` from the stages:
+
+```bash
+uvr run code/00_run_pipeline.R -- --stages surrogate,injury_quick,injury_lag
+```
+
+**Organ-injury markers without joint models** (`supplement/injury_quick.R`, preliminary):
+platelet, creatinine, OSI, CO2-clearance and compliance slopes on the ventilator, and
+AKI, on log PBW + log alternative, unadjusted and adjusted for age, sex, race and height
+alone, with E-values; a masked table and a figure in `final/surrogate/`. Seconds on the
+synthetic set; after the prep and surrogate stages:
+
+```bash
+uvr run code/00_run_pipeline.R -- --stages injury_quick
+```
+
+**Lagged, day-by-day, controlled ventilation** (`supplement/injury_lag.R`, stage `injury_lag`,
+preliminary): only exposure days spent entirely on a volume-controlled mode (AC-VC, PRVC;
+version-scoped mode map for CLIF 2.1 and 3.0). The change in each daily marker 1-3 days later
+on log(VT/PBW), lambda = log(PBW / alternative size) and their interaction, adjusted for the
+previous day's marker level, PEEP, FiO2, day, baseline SOFA/SF and log PBW. Collider
+sensitivities: without the VT/PBW term, and on days at 5.5-6.5 mL/kg only; plus a
+within-patient interaction. Figures: lag-response, by adjustment, and trajectories by lambda
+tertile. Platelets only by default for now (`--markers platelets,creatinine,osi,co2,compliance`
+for all). The model fits of `injury_quick` and `injury_lag` run in separate R processes
+(`--workers N`, default min(4, physical cores - 1); `supplement/parallel_common.R`); scripts
+01 and 03 always run on one thread, since their in-process threading crashed on Apple silicon.
+
+**Across sites** (aggregates only): `code/pooling/surrogate_pool.R`, then
+`supplement/surrogate_report.R`. Each reads its settings from environment variables;
+see its header.
+
+**Synthetic sites** (synthetic CLIF only): `surrogate_extract.R`, then
+`code/tools/make_synthetic_sites.R`, `supplement/surrogate_tests.R`,
+`surrogate_analysis.R` for each world: `synth_<A|B|C>_native`, and one planted world
+per truth, `synth_<A|B|C>_<pfvc|pfvc_age25|pva|ptlc>`
+(`PBWPFVC_SITE_NAME=synth_A_pfvc`). Then pool each world's three sites
+(`PBWPFVC_POOL_LABEL=<truth>`), run `supplement/surrogate_recovery.R` (about 45
+minutes on 4 workers), and build the report.
+
+In PowerShell, set a variable with `$env:PBWPFVC_SITE_NAME = "synth_A"` before the
+same `uvr run` command.
 
 ## Where aggregates go
 
