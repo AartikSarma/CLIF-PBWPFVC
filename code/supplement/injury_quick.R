@@ -6,7 +6,7 @@
 # for PBWPFVC_COHORT=nosupport). The runner's stage: --stages injury_quick.
 #
 # Every model has the two-term form of the surrogate analysis, with log PBW and the log
-# alternative size (PFVC, PFVC at 25, alveolar volume, TLC, FRC; each on the ages its
+# alternative size (PFVC, PFVC at 25, alveolar volume, TLC; each on the ages its
 # equation covers), in the ventilated cohort while on the ventilator, to day 7:
 #   markers   platelets, creatinine, OSI, CO2 clearance, compliance over time: the
 #             within-patient slope of the log marker per day,

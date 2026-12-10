@@ -1,3 +1,5 @@
+> **2026-12-10: FRC dropped.** FRC is no longer a candidate in any analysis (it rises with age while functional lung volume falls; the plan's latest amendment). The FRC results below are the record of what was run and are not to be reported.
+
 **This report is synthetic.** Synthetic CLIF has no respiratory physiology. The
 numbers show whether the methods behave as intended. They say nothing about
 patients.

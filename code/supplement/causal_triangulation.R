@@ -86,10 +86,10 @@
 #
 # Two questions the main table does not answer have their own tables:
 #   denominators   Is PFVC the volume that sets strain? The designs again with lambda =
-#                  log(PBW / volume) for PFVC at age 25, TLC, alveolar volume and FRC
+#                  log(PBW / volume) for PFVC at age 25, TLC and alveolar volume
 #                  (script 03), all on the patients in whom every volume is defined
 #                  (age <= 80). The volumes differ mostly in how they change with age
-#                  (FVC falls by a third from 40 to 80, TLC hardly, FRC rises), so
+#                  (FVC falls by a third from 40 to 80, TLC hardly; FRC, which rises, is not used), so
 #                  this comparison and the age question are the same question. The
 #                  "encompassing" rows put a candidate's lambda and what PFVC adds to
 #                  it (ldiff) in one model: under the candidate the coefficient on

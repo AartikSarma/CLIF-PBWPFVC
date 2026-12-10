@@ -259,3 +259,12 @@ wherever they named PBW as a truth:
 - **Earlier report.** In the first synthetic report the headline sections used the
   PFVC-planted world. PBW was one of the five planted truths in its recovery grid:
   the section 9 rows and the leftmost "truth: PBW" panel of the recovery figure.
+
+## Amendment 3 (2026-12-10): FRC dropped
+
+At the PI's request, FRC (GLI 2021) is no longer a candidate size, comparator or planted
+truth in any analysis: "FRC goes *up* with age but the functional volume goes *down*", so
+it cannot stand for the lung size that sets strain. The candidates are now PFVC, PFVC at
+age 25, alveolar volume and TLC. Script 03 still computes `pfrc` (the cohort tables are
+unchanged), but nothing reads it as a size. FRC results above and in the synthetic
+readings are kept as the record of what was run, and are not to be reported.

@@ -83,7 +83,7 @@ fp <- bind_rows(
   pooled %>% filter(model %in% prim, adjustment %in% c("none", "age"), term == "b2 (log alternative)") %>%
     transmute(channel, model, alt, adjustment, who = "pooled (common effect)", b2 = ce, lo = ce_lo, hi = ce_hi)) %>%
   mutate(who = factor(who, levels = rev(c(sites, "pooled (common effect)"))),
-         alt = factor(alt, levels = c("pfvc", "pfvc_age25", "pva", "ptlc", "pfrc")))
+         alt = factor(alt, levels = c("pfvc", "pfvc_age25", "pva", "ptlc")))
 p <- ggplot(fp, aes(x = b2, y = who, xmin = lo, xmax = hi, colour = adjustment)) +
   geom_vline(xintercept = 0, colour = "grey50") + geom_vline(xintercept = 1, linetype = 2, colour = "grey50") +
   geom_pointrange(position = position_dodge(width = 0.5), size = 0.25) +

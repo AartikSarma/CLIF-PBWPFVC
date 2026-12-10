@@ -36,7 +36,7 @@
 #                      height_error_cm: charted height is the true height with error.
 #                      denominator: strain follows GLI (gli), GLI at age 25 (age25),
 #                      GLI without the race term (norace), GLI 2021 TLC (tlc), GLI 2017
-#                      alveolar volume (va) or GLI 2021 FRC (frc), while
+#                      alveolar volume (va), while
 #                      the analysis uses GLI (causal_denominator_sim.R crosses them)
 #
 # The truth a design is scored against is the same in every scenario: the
@@ -113,8 +113,7 @@ confounding_index <- function(patients, index) {
          # the same for the other candidate denominators (causal_denominator_sim.R)
          gli_age25 = z(patients$ldisc25),
          tlc       = z(patients$ldisc_tlc),
-         va        = z(patients$ldisc_va),       # alveolar volume and FRC (injury_sim.R)
-         frc       = z(patients$ldisc_frc),
+         va        = z(patients$ldisc_va),       # alveolar volume (injury_sim.R)
          # one input at a time, beyond age and sex
          black     = black - mean(black[v]),
          height    = z(patients$height_cm),
@@ -237,7 +236,7 @@ simulate_site <- function(patients, calib, sc, sign, seed) {
 
   # --- exposure: the lambda strain follows, and the lambda the analysis sees ---
   ld_strain <- switch(sc$denominator, gli = patients$ldisc, age25 = patients$ldisc25, norace = patients$ldisc_norace,
-                      tlc = patients$ldisc_tlc, va = patients$ldisc_va, frc = patients$ldisc_frc,
+                      tlc = patients$ldisc_tlc, va = patients$ldisc_va,
                       stop("unknown denominator ", sc$denominator))
   if (anyNA(ld_strain[patients$vent == 1])) stop("denominator ", sc$denominator, " is not defined for every patient: subset first")
   if (sc$height_error_cm > 0) {

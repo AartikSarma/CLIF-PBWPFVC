@@ -48,7 +48,7 @@
 #    Populations: everyone, and hypoxemic at the index (SF < 315, the ventilated
 #    cohort's own gate), the control matched on the ventilated cohort's hypoxemia.
 #    Section 2e repeats the no-dose contrast with PBW over three other reference lung
-#    volumes (alveolar volume, GLI 2017; TLC and FRC, GLI 2021), whose age behaviour
+#    volumes (alveolar volume, GLI 2017; TLC, GLI 2021), whose age behaviour
 #    differs from FVC's, in White patients and, pre-specified, everyone else, age <= 80.
 #    Section 2f sweeps one axis instead: a denominator keeping the share lambda of
 #    GLI's age decline in FVC (0 = PFVC at age 25, 1 = PFVC), on the whole cohort, and
@@ -111,7 +111,7 @@
 #                                           intubation in the control (informative
 #                                           censoring?)
 #   strain_invariance_reference_volumes_{site}.csv  section 2e: the contrast with PBW over
-#                                           alveolar volume, TLC and FRC beside PBW/PFVC,
+#                                           alveolar volume and TLC beside PBW/PFVC,
 #                                           White and not White, age <= 80
 #   strain_invariance_lambda_{site}.csv     section 2f: the contrast and the censoring
 #                                           check along log PBW/V(lambda), lambda 0 to 1
@@ -248,7 +248,6 @@ both_cohorts <- both_cohorts %>%
          # (NA outside each equation's ages)
          log_ratio_va  = log(pbw / pva),
          log_ratio_tlc = log(pbw / ptlc),
-         log_ratio_frc = log(pbw / pfrc),
          log_vtpfvc    = log(vtpbw) + log_ratio,           # log VT/PFVC up to a constant (ventilated only)
          death_stamped_before_index = !is.na(death_dttm) & death_dttm < index_dttm,
          death_index_day     = if_else(death_stamped_before_index, SAME_DAY_DEATH_D, index_day(death_dttm, index_dttm)),
@@ -748,7 +747,7 @@ if (HAS_CODE_STATUS) {
 # Which lung volume the strain denominator is, is not settled: FVC falls about a third
 # from 40 to 80, total lung capacity and alveolar volume a few percent, and FRC rises.
 # The section-2 contrast (no dose) is refitted with PBW over each reference volume
-# from script 03 (alveolar volume, GLI 2017; TLC and FRC, GLI 2021) beside PBW/PFVC
+# from script 03 (alveolar volume, GLI 2017; TLC, GLI 2021; not FRC, which rises with age) beside PBW/PFVC
 # and PBW/PFVC at age 25, all on one sample: age <= REFERENCE_MAX_AGE (the GLI 2021
 # limit) with every volume. Those equations come from people of European ancestry and
 # have no race term, so White patients are the primary stratum and everyone else a
@@ -757,7 +756,7 @@ if (HAS_CODE_STATUS) {
 REFERENCE_MAX_AGE <- 80
 REFERENCE_EXPOSURES <- c(log_ratio = "log PBW/PFVC", log_ratio_age25 = "log PBW/PFVC at age 25",
                          log_ratio_va = "log PBW/alveolar volume (GLI 2017)",
-                         log_ratio_tlc = "log PBW/TLC (GLI 2021)", log_ratio_frc = "log PBW/FRC (GLI 2021)")
+                         log_ratio_tlc = "log PBW/TLC (GLI 2021)")   # FRC dropped (2026-12-10)
 REFERENCE_STRATA <- list(White = function(race) race == "WHITE", `not White` = function(race) race != "WHITE")
 reference_volumes <- expand_grid(population = names(POPULATIONS), stratum = names(REFERENCE_STRATA),
                                  outcome_key = names(OUTCOMES), exposure = names(REFERENCE_EXPOSURES)) %>%

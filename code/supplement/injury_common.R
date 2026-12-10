@@ -18,13 +18,13 @@
 # With the dose dropped, b1 = c + d estimates beta times the site's dosing slope.
 # =============================================================================
 
-INJURY_CANDIDATES <- c(pfvc = "ldisc", pfvc_age25 = "ldisc25", pva = "ldisc_va", ptlc = "ldisc_tlc", pfrc = "ldisc_frc")
+INJURY_CANDIDATES <- c(pfvc = "ldisc", pfvc_age25 = "ldisc25", pva = "ldisc_va", ptlc = "ldisc_tlc")   # FRC dropped (2026-12-10): it rises with age
 INJURY_LABELS <- c(pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25", pva = "Alveolar volume (GLI 2017)",
-                   ptlc = "TLC (GLI 2021)", pfrc = "FRC (GLI 2021)")
+                   ptlc = "TLC (GLI 2021)")
 # the generator's name for each candidate as the planted truth (causal_generator.R)
-INJURY_GENERATOR <- c(pfvc = "gli", pfvc_age25 = "age25", pva = "va", ptlc = "tlc", pfrc = "frc")
+INJURY_GENERATOR <- c(pfvc = "gli", pfvc_age25 = "age25", pva = "va", ptlc = "tlc")
 # its confounding index with exactly that candidate's demographic proportions
-INJURY_INDEX <- c(pfvc = "gli", pfvc_age25 = "gli_age25", pva = "va", ptlc = "tlc", pfrc = "frc")
+INJURY_INDEX <- c(pfvc = "gli", pfvc_age25 = "gli_age25", pva = "va", ptlc = "tlc")
 
 # The outcomes. control: the no-support cohort has the outcome, so the control and
 # within-person designs (and PR #52's decision rule) can be fitted. sign: direction of
@@ -54,7 +54,7 @@ injury_designs <- function(marker, vtpbw = TRUE, set = c("all", "twoterm")) {
 }
 
 # The patients with lambda set to one candidate (centred on the ventilated), keeping
-# only those for whom it is defined (TLC and FRC stop at 80: the valid range).
+# only those for whom it is defined (TLC stops at 80: the valid range).
 with_alt <- function(patients, alt) {
   x <- patients[[INJURY_CANDIDATES[[alt]]]]
   out <- patients[!is.na(x), , drop = FALSE]

@@ -300,3 +300,12 @@ tell whether the too-narrow creatinine intervals come from the cloning or from t
   - Ratio ≥ 1.6: the model is the cause, and the real-data intervals are too narrow too.
   - In between: unresolved, and reported as such.
   - Coverage of own (out of 15) is reported beside the ratio.
+
+## Amendment 3 (2026-12-10): FRC dropped
+
+At the PI's request, FRC (GLI 2021) is no longer a candidate size, comparator or planted
+truth in any analysis: "FRC goes *up* with age but the functional volume goes *down*", so
+it cannot stand for the lung size that sets strain. The candidates are now PFVC, PFVC at
+age 25, alveolar volume and TLC. Script 03 still computes `pfrc` (the cohort tables are
+unchanged), but nothing reads it as a size. FRC results above and in the synthetic
+readings are kept as the record of what was run, and are not to be reported.

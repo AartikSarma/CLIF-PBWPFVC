@@ -95,22 +95,22 @@ MOD_FORM  <- Sys.getenv("PBWPFVC_JM_MODIFIER", "pfvc")
 # denominator keeping the share NNN/100 of GLI's age decline in FVC
 LAMBDA_FORM <- grepl("^lambda[0-9]{3}$", MOD_FORM)
 LAMBDA <- if (LAMBDA_FORM) as.numeric(substring(MOD_FORM, 7)) / 100 else NA_real_
-stopifnot(LAMBDA_FORM || MOD_FORM %in% c("pfvc", "channels", "disc_level", "pfvc25", "disc25_level", "disc_tlc", "disc_va", "disc_frc"))
+stopifnot(LAMBDA_FORM || MOD_FORM %in% c("pfvc", "channels", "disc_level", "pfvc25", "disc25_level", "disc_tlc", "disc_va"))
 # The form's size exposure and its label: log PFVC (pfvc), or log PBW/PFVC
 # (disc_level, the strain-error companion; at a given VT/PBW it is VT/PFVC, which has
 # no control analogue because a control receives no tidal volume).
 # pfvc25 and disc25_level are the same with GLI at age 25 (height, sex and race only)
-# disc_tlc, disc_va and disc_frc are log PBW over predicted TLC, alveolar volume and
-# FRC; they run only inside a reference-volume stratum (PBWPFVC_JM_REF_STRATUM)
+# disc_tlc and disc_va are log PBW over predicted TLC and alveolar volume (FRC dropped
+# 2026-12-10); they run only inside a reference-volume stratum (PBWPFVC_JM_REF_STRATUM)
 SIZE_EXPOSURE <- switch(MOD_FORM, disc_level = "ldisc_sd", pfvc25 = "log_pfvc25_sd", disc25_level = "ldisc25_sd",
-                        disc_tlc = "ldisc_tlc_sd", disc_va = "ldisc_va_sd", disc_frc = "ldisc_frc_sd",
+                        disc_tlc = "ldisc_tlc_sd", disc_va = "ldisc_va_sd",
                         if (LAMBDA_FORM) "ldisc_lambda_sd" else "log_pfvc_sd")
 SIZE_LABEL    <- switch(MOD_FORM, disc_level = "log PBW/PFVC", pfvc25 = "log PFVC at age 25",
                         disc25_level = "log PBW/PFVC at age 25", disc_tlc = "log PBW/TLC (GLI 2021)",
-                        disc_va = "log PBW/alveolar volume (GLI 2017)", disc_frc = "log PBW/FRC (GLI 2021)",
+                        disc_va = "log PBW/alveolar volume (GLI 2017)",
                         if (LAMBDA_FORM) sprintf("log PBW/V(lambda = %.2f)", LAMBDA) else "log PFVC")
 SCALE_SD      <- switch(MOD_FORM, disc_level = "sd_ldisc", pfvc25 = "sd_log_pfvc25", disc25_level = "sd_ldisc25",
-                        disc_tlc = "sd_ldisc_tlc", disc_va = "sd_ldisc_va", disc_frc = "sd_ldisc_frc",
+                        disc_tlc = "sd_ldisc_tlc", disc_va = "sd_ldisc_va",
                         if (LAMBDA_FORM) "sd_ldisc_lambda" else "sd_log_pfvc")   # jm_scale_* column
 # PBWPFVC_JM_LME_ONLY=1 reads the longitudinal-submodel-only tables (22's lmeonly_
 # tables) in place of the joint models'. Their estimates carry no R-hat, so

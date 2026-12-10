@@ -16,7 +16,7 @@
 #   Exposure (day d-L)  s = log(VT / PBW), the set VT per kg PBW (median of the day's
 #                       controlled-mode records), centred at 6 mL/kg; and
 #                       lambda = log(PBW / alt) for an alternative size alt (PFVC, PFVC at
-#                       25, alveolar volume, TLC, FRC; each on the ages its equation
+#                       25, alveolar volume, TLC; each on the ages its equation
 #                       covers), centred at its median here. Larger lambda = PBW large
 #                       relative to the predicted lung size.
 #   Outcome (day d)     dy = change in the day's worst log marker from day d-1
@@ -89,7 +89,7 @@ if (!all(MARKERS %in% ALL_MARKERS)) stop("injury_lag.R: unknown marker(s) ", pas
 LABELS <- c(platelets = "Platelets (fall)", creatinine = "Creatinine (rise)", osi = "OSI (rise)",
             co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)")
 ALTS <- c(pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25", pva = "Alveolar volume (GLI 2017)",
-          ptlc = "TLC (GLI 2021)", pfrc = "FRC (GLI 2021)")
+          ptlc = "TLC (GLI 2021)")   # FRC dropped (2026-12-10): it rises with age
 ADJ <- c(none = "", age = " + splines::ns(age10, 4)", sex = " + sex_category", race = " + race_category",
          height = " + splines::ns(height_cm, 3)")
 LAGS <- 1:3; DAYS <- 0:(ON_DAYS - 1)
@@ -234,7 +234,7 @@ traj_out <- write_out(bind_rows(traj), "_trajectory")
 
 # ---- figures -------------------------------------------------------------------------
 cols <- c(`PFVC (GLI 2012)` = "#D55E00", `PFVC at age 25` = "#E69F00", `Alveolar volume (GLI 2017)` = "#009E73",
-          `TLC (GLI 2021)` = "#0072B2", `FRC (GLI 2021)` = "#CC79A7")
+          `TLC (GLI 2021)` = "#0072B2")
 PANELS <- c("main|lambda" = "lambda at 6 mL/kg\n(main)", "no VT/PBW|lambda" = "lambda, no VT/PBW term\n(sensitivity)",
             "6 mL/kg band|lambda" = "lambda, days at 5.5-6.5 mL/kg\n(sensitivity)", "main|s" = "VT/PBW at median lambda\n(main)",
             "main|s:lambda" = "VT/PBW x lambda\n(main)", "within patient|s:lambda" = "VT/PBW x lambda\n(within patient)")

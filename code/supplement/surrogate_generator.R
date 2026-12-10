@@ -78,7 +78,7 @@ plant <- function(d, site, truth, seed, params = PLANT_DEFAULTS, noise = TRUE, r
   if (!truth %in% c("pbw", names(SURROGATE_SIZES))) stop("unknown truth ", truth)
   spec <- SITE_SPECS[[site]]
   # A patient for whom the true size is undefined (outside its reference equation's
-  # range: TLC and FRC stop at 80) is not part of this world (amendment 1).
+  # range: TLC stops at 80) is not part of this world (amendment 1).
   n_out <- sum(!size_ok(d, truth)); d <- d[size_ok(d, truth), , drop = FALSE]
   set.seed(seed)
   n <- nrow(d); isv <- d$cohort == "vent"

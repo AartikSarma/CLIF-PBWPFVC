@@ -2,7 +2,7 @@
 # Surrogate analysis on synthetic sites: do the methods recover a planted truth?
 # =============================================================================
 # Synthetic only (SURROGATE_PLAN.md, section 4). For each synthetic site (synth_A,
-# synth_B, synth_C) and each truth (PFVC, PFVC at 25, alveolar volume, TLC, FRC; PBW is never the
+# synth_B, synth_C) and each truth (PFVC, PFVC at 25, alveolar volume, TLC; PBW is never the
 # truth: it is the biased surrogate every model tests against), it
 # plants the truth on the site's native world PBWPFVC_SURROGATE_REPS times (default 100)
 # and fits the primary models of surrogate_analysis.R on every alternative:
@@ -29,7 +29,7 @@ if (!identical(config$base_site, "synthetic_clif")) stop("surrogate_recovery.R r
 
 REPS <- as.integer(Sys.getenv("PBWPFVC_SURROGATE_REPS", "100"))
 WORKERS <- as.integer(Sys.getenv("PBWPFVC_SURROGATE_WORKERS", "4"))
-TRUTHS <- c("pfvc", "pfvc_age25", "pva", "ptlc", "pfrc")   # never PBW: it is the biased surrogate
+TRUTHS <- c("pfvc", "pfvc_age25", "pva", "ptlc")   # FRC dropped (2026-12-10); never PBW: it is the biased surrogate
 SEED <- 20261129L
 out_dir <- file.path(config$results_directory, "All sites", "surrogate", "recovery")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)

@@ -2,7 +2,7 @@
 # Injury surrogate: the joint models' two-term size terms as b1 (log PBW) and b2 (log alt)
 # =============================================================================
 # Plan: INJURY_SURROGATE_PLAN.md, section 3B. Run 22_biotrauma_fit.R first with
-# PBWPFVC_JM_MODIFIER=twoterm_<candidate> (pfvc, pfvc25, va, tlc, frc; races pooled;
+# PBWPFVC_JM_MODIFIER=twoterm_<candidate> (pfvc, pfvc25, va, tlc; races pooled;
 # creatinine with PBWPFVC_JM_RRT_EVENT=1 so renal replacement is a third cause). Those
 # fits carry standardised log PBW (lpbw_sd) and the candidate's standardised lambda
 # (log PBW / candidate), each with its divergence (x vent_day), beside death and
@@ -31,7 +31,7 @@ scale_files <- list.files(injury_dir, pattern = paste0("^jm_scale_.*_", site, "\
 if (!length(scale_files)) stop("no jm_scale table in ", injury_dir, ": run 22_biotrauma_fit.R first")
 scale <- read_csv(scale_files[1], show_col_types = FALSE)
 sd_of <- c(ldisc_sd = scale$sd_ldisc, ldisc25_sd = scale$sd_ldisc25, ldisc_va_sd = scale$sd_ldisc_va,
-           ldisc_tlc_sd = scale$sd_ldisc_tlc, ldisc_frc_sd = scale$sd_ldisc_frc)
+           ldisc_tlc_sd = scale$sd_ldisc_tlc)
 if (is.null(scale$sd_log_pbw)) stop("jm_scale predates the two-term forms: rerun 22_biotrauma_fit.R")
 
 split_rhat <- function(chains) {

@@ -174,7 +174,7 @@ Linux needs none of this. Windows is untested.
   weight strain gives them and adjusts the tidal-volume gradient for volumes lowered
   for stiff lungs; a compliance-scaling table asks which predicted volume compliance
   follows. A second table repeats the designs with other
-  strain denominators (PFVC at age 25, TLC, alveolar volume, FRC) and tests each against
+  strain denominators (PFVC at age 25, TLC, alveolar volume) and tests each against
   PFVC in one model, and a third cuts the ventilator days into segments so that a marker
   that responds early and plateaus can be read beside one that responds late.
   `causal_longitudinal.R` compares each ventilated patient with themselves: the
@@ -251,11 +251,12 @@ manuscript documents).
 
 The plan is `supplement/SURROGATE_PLAN.md`; the synthetic reading is
 `supplement/SURROGATE_SYNTHETIC_READING.md`. It compares PBW with PFVC, PFVC at 25,
-alveolar volume, TLC and FRC through compliance, normalised elastance, spontaneous
+alveolar volume and TLC through compliance, normalised elastance, spontaneous
 tidal volume on minimal pressure support, mortality (with E-values and the no-support
 control), negative-control outcomes, the dosing rule and CO2 clearance, and compares every pair
 of alternatives directly. Each analysis uses the ages where its sizes are valid
-(PFVC 18-89, TLC and FRC to 80). Outputs go to `final/surrogate/` and are masked for
+(PFVC 18-89, TLC to 80). FRC is not a candidate anywhere: it was dropped on
+2026-12-10 because it rises with age while functional lung volume falls. Outputs go to `final/surrogate/` and are masked for
 federated export when written: counts under `min_cell_size` read "<10", and a check
 refuses an unmasked one.
 
@@ -325,7 +326,7 @@ see its header.
 **Synthetic sites** (synthetic CLIF only): `surrogate_extract.R`, then
 `code/tools/make_synthetic_sites.R`, `supplement/surrogate_tests.R`,
 `surrogate_analysis.R` for each world: `synth_<A|B|C>_native`, and one planted world
-per truth, `synth_<A|B|C>_<pbw|pfvc|pfvc_age25|pva|ptlc|pfrc>`
+per truth, `synth_<A|B|C>_<pfvc|pfvc_age25|pva|ptlc>`
 (`PBWPFVC_SITE_NAME=synth_A_pfvc`). Then pool each world's three sites
 (`PBWPFVC_POOL_LABEL=<truth>`), run `supplement/surrogate_recovery.R` (about 45
 minutes on 4 workers), and build the report.

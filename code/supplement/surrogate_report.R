@@ -7,7 +7,7 @@
 #
 # Usage (synthetic): PBWPFVC_RESULTS_ROOT=<root> PBWPFVC_REPORT_SITES=synth_A_pfvc,synth_B_pfvc,synth_C_pfvc \
 #        PBWPFVC_REPORT_NATIVE=synth_A_native,synth_B_native,synth_C_native PBWPFVC_REPORT_POOLS=pfvc,native \
-#        PBWPFVC_REPORT_TRUTHS=pfvc,pfvc_age25,pva,ptlc,pfrc uvr run code/supplement/surrogate_report.R
+#        PBWPFVC_REPORT_TRUTHS=pfvc,pfvc_age25,pva,ptlc uvr run code/supplement/surrogate_report.R
 # For real sites set PBWPFVC_REPORT_SITES to the sites and PBWPFVC_REPORT_POOLS to the pooled
 # label; leave NATIVE and TRUTHS empty. PBWPFVC_REPORT_TRUTHS names the pooled labels of the
 # planted worlds (one per truth) for the truth-by-truth section. Output:

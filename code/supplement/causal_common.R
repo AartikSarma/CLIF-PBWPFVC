@@ -114,7 +114,7 @@ CAUSAL_KNOTS <- as.numeric(strsplit(Sys.getenv("PBWPFVC_CAUSAL_KNOTS", "2,4"), "
 # The others are script 03's reference volumes, missing above their age limit (80 for
 # GLI 2021), and have no race term.
 CAUSAL_DENOMINATORS <- c(pfvc = "ldisc", pfvc_age25 = "ldisc25", tlc = "ldisc_tlc",
-                         alveolar_volume = "ldisc_va", frc = "ldisc_frc")
+                         alveolar_volume = "ldisc_va")   # FRC dropped (2026-12-10): it rises with age
 
 # ---- Data -----------------------------------------------------------------------
 # One row per patient, both arms. Columns: id, arm, vent (1/0), t0, t_off_d (days from
@@ -183,11 +183,11 @@ load_causal_patients <- function(config, vent_only = FALSE) {
            lage = -pfvc_channels(pick(height_cm, age10, sex_category, race_category), "log_pfvc")$ch_age,
            lrest = ldisc - lage,
            # the other reference volumes (NA above their age limit)
-           ldisc_tlc = log(pbw / ptlc), ldisc_va = log(pbw / pva), ldisc_frc = log(pbw / pfrc)) %>%
-    mutate(across(c(ldisc, ldisc25, ldisc_norace, ldisc_tlc, ldisc_va, ldisc_frc, lpbw, lage, lrest),
+           ldisc_tlc = log(pbw / ptlc), ldisc_va = log(pbw / pva)) %>%
+    mutate(across(c(ldisc, ldisc25, ldisc_norace, ldisc_tlc, ldisc_va, lpbw, lage, lrest),
                   ~ .x - mean(.x[vent == 1], na.rm = TRUE))) %>%
     select(id, patient_id, arm, vent, t0, t_off_d, stay_end_d, pre_avail_d, death_d, age10, age_z,
-           sex_category, race_category, height_cm, pbw, pfvc, ptlc, pva, pfrc, pfvc_age25, crs, peep_set, index_lag_h, sf_ratio_raw = sf_ratio, laer0, lbmi, lpbw, lage, lrest, ldisc, ldisc25, ldisc_norace, ldisc_tlc, ldisc_va, ldisc_frc,
+           sex_category, race_category, height_cm, pbw, pfvc, ptlc, pva, pfrc, pfvc_age25, crs, peep_set, index_lag_h, sf_ratio_raw = sf_ratio, laer0, lbmi, lpbw, lage, lrest, ldisc, ldisc25, ldisc_norace, ldisc_tlc, ldisc_va,
            fp, lv0, sofa_z, sf_z, sofa_total, vtpbw)
 }
 
@@ -838,8 +838,8 @@ fit_aeration <- function(designs, patients, panel, family = "gaussian") {
 # with that volume and not with PBW. The individual spread of specific elastance is in
 # the residual SD; what is estimated here is how the AVERAGE scales.
 compliance_scaling <- function(patients) {
-  vols <- c(pfvc = "pfvc", pfvc_age25 = "pfvc_age25", tlc = "ptlc", alveolar_volume = "pva", frc = "pfrc")
-  # one sample for every volume (TLC and FRC are defined to age 80), so that the AICs compare
+  vols <- c(pfvc = "pfvc", pfvc_age25 = "pfvc_age25", tlc = "ptlc", alveolar_volume = "pva")
+  # one sample for every volume (TLC is defined to age 80), so that the AICs compare
   ok <- patients$vent == 1 & !is.na(patients$crs) & patients$crs > 0 & !is.na(patients$lbmi) &
     stats::complete.cases(patients[unname(vols)])
   v <- patients[ok, , drop = FALSE]

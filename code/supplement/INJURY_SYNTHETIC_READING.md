@@ -1,3 +1,5 @@
+> **2026-12-10: FRC dropped.** FRC is no longer a candidate in any analysis (it rises with age while functional lung volume falls; the plan's latest amendment). The FRC results below are the record of what was run and are not to be reported.
+
 **What this is.** A simulation on synthetic CLIF (CLIF 2.1 data; no patient data), run once from a frozen worktree (commit e984542) and read after the fact. Nothing was tuned in response to it. In every world PBW is the biased surrogate. Strain was planted on each of five alternatives in turn (PFVC, PFVC at 25, alveolar volume, TLC, FRC), at beta = 0.15 per log unit of VT / true size. There are also PR #52's eight negative scenarios and five inseparable ones.
 
 **Headline.**

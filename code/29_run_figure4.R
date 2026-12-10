@@ -118,7 +118,7 @@
 #               (jm_control_did_{form}_lmeonly_7d_*, final/ungated/injury/)
 #   8c reference volumes  step 8's difference-in-differences for platelets and creatinine,
 #               on age <= 80 in each race stratum (REFVOL_STRATA, White first), for the
-#               strain error against PFVC, PFVC at age 25, TLC, alveolar volume and FRC
+#               strain error against PFVC, PFVC at age 25, TLC and alveolar volume
 #               and for log PFVC (REFVOL_FORMS); tables jm_refvol_control_did_*
 #   8d lambda sweep  the same for the strain error against log V(lambda) = log PFVC at
 #               25 + lambda (log PFVC - log PFVC at 25), lambda in LAMBDA_GRID, on the
@@ -187,7 +187,7 @@ NOLAG_MARKERS             <- knob_or_skip("NOLAG_MARKERS", "platelets,osi")     
 CHANNEL_MARKERS           <- knob_or_skip("CHANNEL_MARKERS", "platelets")             # step 7, the channel breakdown (supplement)
 UNGATED_MARKERS           <- knob_or_skip("UNGATED_MARKERS", CONTROL_MARKERS)         # step 8, the ungated cohort's LME fits
 UNGATED_FORMS             <- knob_or_skip("UNGATED_FORMS", "disc_level,pfvc25,disc25_level")   # step 8b, the other size forms
-REFVOL_FORMS              <- knob_or_skip("REFVOL_FORMS", "pfvc,disc_level,disc25_level,disc_tlc,disc_va,disc_frc")   # step 8c
+REFVOL_FORMS              <- knob_or_skip("REFVOL_FORMS", "pfvc,disc_level,disc25_level,disc_tlc,disc_va")   # step 8c
 REFVOL_STRATA             <- knob_or_skip("REFVOL_STRATA", "white,notwhite")   # step 8c, the race strata (age <= 80)
 REFVOL_MARKERS            <- knob("REFVOL_MARKERS", "platelets")   # steps 8c and 8d, with creatinine as in the other arms
 LAMBDA_GRID               <- knob_or_skip("LAMBDA_GRID", "0,0.1,0.2,0.3,0.5,0.75,1")   # step 8d, the lambda sweep
@@ -527,7 +527,7 @@ if (nzchar(UNGATED_MARKERS)) {
 
   # ---- 8c reference lung volumes: the same difference-in-differences, platelets and
   #      creatinine (REFVOL_MARKERS), for the strain error against each candidate
-  #      denominator (REFVOL_FORMS: PFVC, PFVC at age 25, TLC, alveolar volume, FRC, and
+  #      denominator (REFVOL_FORMS: PFVC, PFVC at age 25, TLC, alveolar volume, and
   #      log PFVC itself) on one sample per stratum (REFVOL_STRATA): age <= 80, White,
   #      and everyone else, pre-specified. The control is read at the ungated centres.
   #      Tables jm_refvol_control_did_{stratum}80_{form}_lmeonly_7d_*.

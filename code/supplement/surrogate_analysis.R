@@ -65,7 +65,7 @@ grid_fit <- function(data, outcome, base, family = "gaussian", expect_b2 = NA_re
 cohort_tab <- d_all %>% group_by(cohort) %>% summarise(
   n = n(), age_mean = mean(age), female_n = sum(female == 1), black_n = sum(race3 == "Black"), other_race_n = sum(race3 == "Other"),
   height_mean = mean(height_cm), pbw_mean = mean(pbw), pfvc_mean = mean(pfvc), pfvc_age25_mean = mean(pfvc_age25),
-  pva_mean = mean(pva, na.rm = TRUE), ptlc_mean = mean(ptlc, na.rm = TRUE), pfrc_mean = mean(pfrc, na.rm = TRUE),
+  pva_mean = mean(pva, na.rm = TRUE), ptlc_mean = mean(ptlc, na.rm = TRUE),
   age_over_80_n = sum(age > 80), with_tlc_n = sum(!is.na(ptlc)),
   vt_mean = mean(tidal_volume_set, na.rm = TRUE), vtpbw_mean = mean(tidal_volume_set / pbw, na.rm = TRUE),
   with_compliance_n = sum(!is.na(crs)), with_psv_n = sum(!is.na(psv_vt)), deaths_n = sum(deceased == 1, na.rm = TRUE),
@@ -173,7 +173,7 @@ if ("mechanics" %in% blocks) {
   # binned calibration: log Crs (net of log VT and covariates) against each log size
   res <- stats::resid(stats::lm(stats::as.formula(paste("log_crs ~ log_vt +", base_mech)), data = vm, na.action = na.exclude))
   cal <- purrr::map_dfr(c("pbw", alts), function(s) {
-    # each size on the patients for whom it is defined (TLC and FRC stop at 80): a missing
+    # each size on the patients for whom it is defined (TLC stops at 80): a missing
     # size must not reach mean(), which would empty the whole panel
     tibble(size = s, x = log(vm[[s]]), y = res) %>% filter(is.finite(x), is.finite(y)) %>% mutate(x = x - mean(x)) %>%
       mutate(bin = dplyr::ntile(x, 10)) %>% group_by(size, bin) %>% summarise(x = mean(x), y = mean(y), n = n(), .groups = "drop")

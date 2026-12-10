@@ -3,7 +3,7 @@
 # =============================================================================
 # Plan: INJURY_SURROGATE_PLAN.md, section 4. Synthetic CLIF only. PR #52's generator
 # (causal_generator.R), calibrated to each outcome's sampling and noise, plants strain
-# on one candidate size at a time (PFVC, PFVC at 25, alveolar volume, TLC, FRC; PBW is
+# on one candidate size at a time (PFVC, PFVC at 25, alveolar volume, TLC; PBW is
 # never a truth), or one of PR #52's negative and inseparable paths. Each replicate is
 # analysed by analyse_injury_outcome(), the code the real-site script runs.
 #
@@ -98,14 +98,14 @@ site_patients <- setNames(lapply(seq_along(SITES), function(i) make_injury_site(
 
 # ---- Scenarios (PR #52's, with the five candidates) ----------------------------------
 scenario_table <- function(patients, beta) {
-  # sized on the patients the index covers (TLC and FRC stop at 80)
+  # sized on the patients the index covers (TLC stops at 80)
   size <- function(index) {
-    col <- c(tlc = "ldisc_tlc", frc = "ldisc_frc", va = "ldisc_va")[index]
+    col <- c(tlc = "ldisc_tlc", va = "ldisc_va")[index]
     pp <- if (is.na(col)) patients else patients[!is.na(patients[[col]]), , drop = FALSE]
     vv <- pp$vent == 1; a <- confounding_index(pp, index)[vv]; l <- pp$ldisc[vv]
     beta * sd(l) / sd(a) * sign(cov(l, a)) }
   rows <- list()
-  # range: the candidate whose valid ages the world keeps (TLC and FRC: to 80)
+  # range: the candidate whose valid ages the world keeps (TLC: to 80)
   add <- function(name, truth, kind, sc, range = if (truth %in% CANDS) truth else "pva")
     rows[[length(rows) + 1]] <<- tibble(scenario = name, truth = truth, kind = kind, range = range, params = list(sc))
   add("null", "none", "negative", scenario())
@@ -131,7 +131,7 @@ scenario_table <- function(patients, beta) {
 }
 
 # ---- One replicate ------------------------------------------------------------------------
-# The world: a truth undefined for a patient (TLC and FRC above 80) leaves them out.
+# The world: a truth undefined for a patient (TLC above 80) leaves them out.
 world <- function(patients, range) patients[!is.na(patients[[INJURY_CANDIDATES[[range]]]]), , drop = FALSE]
 one_replicate <- function(marker, sc, range, calib, sign, seed, patients, with_aki = FALSE) {
   P <- world(patients, range)

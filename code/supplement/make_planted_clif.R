@@ -47,7 +47,7 @@ ROOT <- Sys.getenv("PBWPFVC_PLANT_ROOT", file.path(WORKSPACE, paste0("synth_clif
 WORLDS <- strsplit(Sys.getenv("PBWPFVC_PLANT_WORLDS", "null,pfvc,va"), ",")[[1]]
 BETA <- as.numeric(Sys.getenv("PBWPFVC_PLANT_BETA", "0.15"))
 SEED <- as.integer(Sys.getenv("PBWPFVC_PLANT_SEED", "20261129"))
-WORLD_LAMBDA <- c(null = NA, pfvc = "ldisc", pfvc_age25 = "ldisc25", va = "ldisc_va", tlc = "ldisc_tlc", frc = "ldisc_frc")
+WORLD_LAMBDA <- c(null = NA, pfvc = "ldisc", pfvc_age25 = "ldisc25", va = "ldisc_va", tlc = "ldisc_tlc")
 FORMS <- c(twoterm_pfvc = "ldisc", twoterm_va = "ldisc_va")
 MARKERS <- c(platelet_count = -1, creatinine = 1)          # lab_category -> direction of injury
 ID_COLS <- c("patient_id", "hospitalization_id", "hospitalization_joined_id", "organism_id")   # organism_id links culture and susceptibility
@@ -116,7 +116,7 @@ for (w in WORLDS) {
   set.seed(SEED + match(w, names(WORLD_LAMBDA)))
   lam <- WORLD_LAMBDA[[w]]
   P <- pats
-  if (!is.na(lam)) P <- P[is.finite(P[[lam]]), , drop = FALSE]      # TLC and FRC stop at 80: others keep their native labs
+  if (!is.na(lam)) P <- P[is.finite(P[[lam]]), , drop = FALSE]      # TLC stops at 80: others keep their native labs
   strain <- if (is.na(lam)) rep(0, nrow(P)) else centre(P$lv0) + centre(P[[lam]])
   beta <- if (is.na(lam)) 0 else BETA
   drawn <- list(); truth <- list()

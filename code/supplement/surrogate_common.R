@@ -21,8 +21,9 @@ suppressPackageStartupMessages({
 
 # The alternative sizes (litres), GLI reference equations (script 03).
 SURROGATE_SIZES <- c(pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25",
-                     pva = "Alveolar volume (GLI 2017)", ptlc = "TLC (GLI 2021)",
-                     pfrc = "FRC (GLI 2021)")
+                     pva = "Alveolar volume (GLI 2017)", ptlc = "TLC (GLI 2021)")
+# FRC (GLI 2021) is not a candidate (dropped 2026-12-10): it rises with age while the
+# functional lung volume falls, so it cannot stand for the size that sets strain.
 
 # The adjustment sets, one input at a time (the PI's design), plus race and age + race.
 # Sex + height leaves log PBW with no variation, and all four inputs leave lambda with
@@ -50,7 +51,7 @@ adjustment_terms <- function(adj) {
 IDENTIFIABLE_SD <- 0.02
 
 # The analysable cohort (amendment 1): PBW and PFVC defined. Every other size is used
-# where its own reference equation is valid (rspiro returns NA outside it: TLC and FRC
+# where its own reference equation is valid (rspiro returns NA outside it: TLC
 # stop at 80), so each analysis uses its own valid range and a head-to-head uses the
 # intersection.
 valid_cohort <- function(d) d[!is.na(d$pbw) & d$pbw > 0 & !is.na(d$pfvc) & d$pfvc > 0, , drop = FALSE]

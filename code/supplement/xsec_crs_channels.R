@@ -49,7 +49,7 @@
 # 2c. Reference lung volumes (sensitivity for the strain denominator). The
 #    head-to-head again, with three other predicted volumes beside PBW, PFVC and PFVC
 #    at age 25: alveolar volume (GLI 2017, close to TLC and nearly flat with age),
-#    TLC and FRC (GLI 2021 static lung volumes; FRC rises with age). FVC falls about
+#    TLC (GLI 2021 static lung volume; FRC is not used: it rises with age). FVC falls about
 #    a third from 40 to 80, TLC and alveolar volume a few percent, so the age
 #    behaviour is what separates them. All on one sample (age <= 80, the GLI 2021
 #    limit, every volume present). Those equations come from people of European
@@ -116,8 +116,7 @@ MIN_SUBGROUP_PATIENTS <- 50
 # section 2c: the reference lung volumes, their age limit (GLI 2021 static volumes
 # stop at 80) and the race strata they are read in
 REFERENCE_EXPOSURES <- c(PBW = "log_pbw", PFVC = "log_pfvc", `PFVC at age 25` = "log_pfvc25",
-                         `alveolar volume (GLI 2017)` = "log_pva", `TLC (GLI 2021)` = "log_ptlc",
-                         `FRC (GLI 2021)` = "log_pfrc")
+                         `alveolar volume (GLI 2017)` = "log_pva", `TLC (GLI 2021)` = "log_ptlc")   # FRC dropped (2026-12-10): it rises with age
 REFERENCE_MAX_AGE <- 80
 # section 2d: age bands for the normalised-elastance medians
 ELASTANCE_AGE_BANDS <- c(18, 40, 50, 60, 70, 81)
@@ -154,7 +153,7 @@ mechanics_all <- read_parquet(file.path(config$output_dir, paste0("analysis_cros
          # second is the one a reader weighs against "specific elastance is constant".
          log_espec = log(ers * pfvc), log_espec25 = log(ers * pfvc_age25),
          # the reference lung volumes of section 2c (script 03; NA outside their ages)
-         log_pva = log(pva), log_ptlc = log(ptlc), log_pfrc = log(pfrc))
+         log_pva = log(pva), log_ptlc = log(ptlc))
 if (nrow(mechanics_all) < MIN_PATIENTS)
   stop("fewer than ", MIN_PATIENTS, " patients with a measured plateau and every covariate")
 SAMPLES <- list(`all plateau-measured` = mechanics_all)

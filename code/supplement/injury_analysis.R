@@ -8,7 +8,7 @@
 #
 # For each outcome (platelets, creatinine, any vasopressor, OSI, CO2 clearance,
 # compliance over time) and each candidate size (PFVC, PFVC at 25, alveolar volume,
-# TLC, FRC; each on the ages its equation covers):
+# TLC; each on the ages its equation covers):
 #   designs   PR #52's longitudinal designs, lambda gradient, VT/PBW held and dropped
 #   rule      PR #52's decision rule (outcomes with a no-support control)
 #   twoterm   slope = g log VT + b1 log PBW + b2 log alt: alt carries the strain effect
