@@ -63,9 +63,10 @@ above 89 are withheld under HIPAA Safe Harbor) receiving invasive mechanical ven
 the height and ventilator data needed to compute PBW, PFVC, and delivered tidal
 volume. Detailed inclusion/exclusion criteria and attrition are produced by
 `01_cohort_identification.R` and logged to the cohort attrition table. The control
-cohort for figure 4 is built the same way: patients who never received advanced
-respiratory support (`nosupport`), with its divergence read at the ventilated cohort's
-severity. A
+cohort for figure 4 is built the same way: patients never invasively ventilated in the
+stay (`nosupport`), indexed at their first room-air or nasal-cannula row with S/F < 315
+after ICU admission and before any advanced support, with the clock starting there
+and its divergence read at the ventilated cohort's severity. A
 noninvasive cohort (`niv`) can be built on request, but it is not a control: NIPPV
 delivers large, unlimited positive-pressure volumes.
 
@@ -222,8 +223,8 @@ what this runner has always done, so existing site instructions still work.
   (`pressor_dose`). Being on a pressor is itself an outcome, so the dose part is
   conditional on it and is read only in the ventilated cohort; every comparison with
   the controls uses the on/off part.
-- **Arms:** all ventilated patients, and the negative control, patients with no
-  respiratory support.
+- **Arms:** all ventilated patients, and the negative control, hypoxemic patients on
+  room air or nasal cannula who are never invasively ventilated.
 - **Severity:** the control is standardised, not matched. Severity cannot confound a
   PFVC fixed by height, age, sex and race, but it could modify the divergence, so the
   control keeps every patient, its divergence varies with the marker's severity
@@ -231,7 +232,8 @@ what this runner has always done, so existing site instructions still work.
   divergence term tests whether sicker controls diverge faster.
 - **Clock:** every comparison with the control counts days, the 7-day follow-up and the
   day-0 baseline from ICU admission in both arms (the ventilated patients on IMV at ICU
-  admission and the control; `PBWPFVC_JM_CLOCK=icu`), while the full ventilated arm,
+  admission; the control from its hypoxemic index after ICU admission;
+  `PBWPFVC_JM_CLOCK=icu`), while the full ventilated arm,
   the sensitivity without the lags and the channel breakdown count them from the index.
 
 It builds the control cohort when missing, reuses finished fits, carries on past a

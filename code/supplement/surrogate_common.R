@@ -21,11 +21,15 @@ suppressPackageStartupMessages({
 
 # The alternative sizes (litres), GLI reference equations (script 03).
 SURROGATE_SIZES <- c(pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25",
-                     pva = "Alveolar volume (GLI 2017)", ptlc = "TLC (GLI 2021)")
+                     pva = "Alveolar volume (GLI 2017)", ptlc = "TLC (GLI 2021)",
+                     pfvc_gl = "PFVC (GLI Global)", pfvc_gl_age25 = "PFVC (GLI Global) at age 25")
+# GLI 2012 PFVC stays the main size. GLI Global (2022) is its race-neutral successor,
+# a sensitivity size (added 2026-12-12), with its age-25 version beside it.
 # FRC (GLI 2021) is not a candidate (dropped 2026-12-10): it rises with age while the
 # functional lung volume falls, so it cannot stand for the size that sets strain.
 
-# The adjustment sets, one input at a time (the PI's design), plus race and age + race.
+# The adjustment sets, one input at a time (the PI's design). Age + race was dropped
+# (2026-12-12): age and race are each kept alone.
 # Sex + height leaves log PBW with no variation, and all four inputs leave lambda with
 # only formula nonlinearity, so both are refused rather than fitted.
 SURROGATE_ADJUSTMENTS <- c(
@@ -33,8 +37,7 @@ SURROGATE_ADJUSTMENTS <- c(
   age      = "ns(age, 4)",
   sex      = "female",
   height   = "ns(height_cm, 3)",
-  race     = "race3",
-  age_race = "ns(age, 4) + race3"
+  race     = "race3"
 )
 REFUSED_ADJUSTMENTS <- c(sex_height = "sex + height leaves log PBW with no variation, so b1 is not identified",
                          all = "age, sex, race and height together leave lambda with only formula nonlinearity")
@@ -71,9 +74,11 @@ prepare_surrogate <- function(d) {
 
 z <- function(x) { m <- mean(x, na.rm = TRUE); s <- sd(x, na.rm = TRUE); if (!is.finite(s) || s == 0) x * 0 else (x - m) / s }
 
-# Severity, standardised within cohort: log SF.
+# Severity: log SF on one scale shared by the cohorts (2026-12-12), standardised over
+# the ventilated and control patients together, not within each cohort, so a control and
+# a ventilated patient with the same SF have the same zlsf.
 add_severity <- function(d) {
-  d %>% group_by(cohort) %>% mutate(zlsf = { v <- log(sf_ratio); v[is.na(v)] <- mean(v, na.rm = TRUE); z(v) }) %>% ungroup()
+  d %>% mutate(zlsf = { v <- log(sf_ratio); v[is.na(v)] <- mean(v, na.rm = TRUE); z(v) })
 }
 
 # ---- E-values (VanderWeele & Ding 2017) ----------------------------------------
@@ -177,7 +182,7 @@ demographic_benchmark <- function(d, outcome, base = "", family = "gaussian") {
 # ---- Identifiability ---------------------------------------------------------------
 # Residual SD of lambda and of log alt after each adjustment set (no outcome read).
 identifiability <- function(d) {
-  purrr::map_dfr(names(SURROGATE_SIZES), function(alt) {
+  purrr::map_dfr(intersect(names(SURROGATE_SIZES), names(d)), function(alt) {
     dd <- d; dd$lambda <- dd$log_pbw - log(dd[[alt]]); dd$log_alt <- log(dd[[alt]])
     dd <- dd[!is.na(dd$lambda), , drop = FALSE]
     purrr::map_dfr(names(SURROGATE_ADJUSTMENTS), function(adj) {
@@ -200,7 +205,7 @@ identifiability <- function(d) {
 # summary is the sum of squared standardised gradients (t statistics) and the
 # gradient per SD.
 elastance_gradients <- function(d, base = "") {
-  sizes <- c(pbw = "PBW", SURROGATE_SIZES)
+  sizes <- c(pbw = "PBW", SURROGATE_SIZES); sizes <- sizes[names(sizes) %in% names(d)]
   terms <- c(age = "z(age)", height = "z(height_cm)", female = "female", black = "I(race3 == 'Black')")
   purrr::map_dfr(names(sizes), function(s) {
     dd <- d; dd$y <- log(dd$ers * dd[[s]])
@@ -258,7 +263,14 @@ h2h_verdict <- function(p_i, p_j, alpha = 0.05) dplyr::case_when(
   p_j < alpha & p_i >= alpha ~ "j preferred",
   p_i < alpha & p_j < alpha ~ "both add",
   TRUE ~ "not separable")
-alt_pairs <- function() { a <- names(SURROGATE_SIZES); utils::combn(a, 2, simplify = FALSE) }
+# Head-to-head pairs: every pair of the main sizes, and each GLI Global size against its
+# GLI 2012 counterpart (the sensitivity sizes are not paired with the rest).
+SENSITIVITY_SIZES <- c("pfvc_gl", "pfvc_gl_age25")
+alt_pairs <- function() {
+  a <- setdiff(names(SURROGATE_SIZES), SENSITIVITY_SIZES)
+  c(utils::combn(a, 2, simplify = FALSE),
+    Filter(function(pr) all(pr %in% names(SURROGATE_SIZES)), list(c("pfvc", "pfvc_gl"), c("pfvc_age25", "pfvc_gl_age25"))))
+}
 
 # ---- Masking (amendment 1: every exported file is ready to leave the site) -------
 MIN_CELL <- 10

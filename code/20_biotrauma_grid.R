@@ -39,7 +39,10 @@
 #                                 at ICU admission (PBWPFVC_JM_ICU_DAY0=1) and the
 #                                 no-support control run on it and nothing else does.
 #                                 The ventilated panel on this clock holds the
-#                                 icu_day0 patients only.
+#                                 icu_day0 patients only. The no-support control's
+#                                 t0 is its own index on this clock (since
+#                                 2026-12-12: its first hypoxemic room-air /
+#                                 cannula row after ICU admission; 10_panel_common.R).
 #                         Every time the panel measures from t0 follows it: vent_day,
 #                         the daily grid, death, extubation and escalation times, the
 #                         end of follow-up (JM_HORIZON days after t0), the day-0
