@@ -32,10 +32,10 @@
 #                                                is in both arms (03 drops from the control
 #                                                every patient of the ICU-admission arm)
 #             no support, hypoxemic at the index (index SF < 315, the ventilated
-#                                                cohort's own gate), read at the ventilated severity:
-#                                                the arms then differ in ventilation, not
-#                                                hypoxemia (27 writes its DiD separately;
-#                                                HYPOXEMIC_CONTROL_MARKERS, the control's markers by default)
+#                                                cohort's own gate): since 2026-12-12 this is
+#                                                the control's own definition, so the arm is
+#                                                the control arm above and is off by default
+#                                                (HYPOXEMIC_CONTROL_MARKERS)
 #             ventilated, without the lags       (sensitivity: the full ventilated cohort
 #                                                without the previous-day SF and pressor
 #                                                terms; NOLAG_MARKERS and creatinine)
@@ -155,8 +155,8 @@
 #   can need 60-100 GB: lower PAR on a smaller machine), MARKERS, CONTROL_MARKERS, CREATININE (1; 0 skips it),
 #   MEASUREMENT_CHECK (1; 0 skips step 5b),
 #   HYPOXEMIC_CONTROL_MARKERS (the hypoxemic
-#   control arm, CONTROL_MARKERS by default, with creatinine as in the other arms; empty
-#   skips it), NOLAG_MARKERS (the sensitivity without the lags, "platelets,osi"
+#   control arm; empty by default, since the control is itself hypoxemic and the arm
+#   would repeat it), NOLAG_MARKERS (the sensitivity without the lags, "platelets,osi"
 #   by default, with creatinine as in the other arms; empty skips it),
 #   CHANNEL_MARKERS (step 7, platelets by default; empty skips it),
 #   FORCE_BUILD, FORCE_PANEL.
@@ -182,7 +182,11 @@ knob_or_skip <- function(name, default) Sys.getenv(name, unset = default)
 
 MARKERS                   <- knob("MARKERS", "osi,sf,any_pressor,pressor_dose,platelets")   # creatinine runs on its own, with RRT as a third cause
 CONTROL_MARKERS           <- knob("CONTROL_MARKERS", "any_pressor,platelets")   # the on/off part, never the dose
-HYPOXEMIC_CONTROL_MARKERS <- knob_or_skip("HYPOXEMIC_CONTROL_MARKERS", CONTROL_MARKERS)   # the hypoxemic control arm
+# The no-support control is itself hypoxemic since 2026-12-12 (index: the first room-air /
+# cannula row with SF < 315 after ICU admission; never invasively ventilated), so the
+# SF < 315 band selects the same patients as the main control arm: the separate arm is
+# off by default. Set HYPOXEMIC_CONTROL_MARKERS to refit it (it equals the control arm).
+HYPOXEMIC_CONTROL_MARKERS <- knob_or_skip("HYPOXEMIC_CONTROL_MARKERS", "")   # the hypoxemic control arm (off: same as the control)
 NOLAG_MARKERS             <- knob_or_skip("NOLAG_MARKERS", "platelets,osi")     # the sensitivity without the lags
 CHANNEL_MARKERS           <- knob_or_skip("CHANNEL_MARKERS", "platelets")             # step 7, the channel breakdown (supplement)
 UNGATED_MARKERS           <- knob_or_skip("UNGATED_MARKERS", CONTROL_MARKERS)         # step 8, the ungated cohort's LME fits

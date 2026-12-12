@@ -83,8 +83,13 @@ if (!"pfvc_age25" %in% names(cs))
   stop("cross_sectional lacks pfvc_age25 -- re-run script 03.")
 if (JM_CLOCK == "icu" && !"icu_admission_dttm" %in% names(cs))
   stop("cross_sectional lacks icu_admission_dttm, the icu clock's time zero -- re-run script 03.")
-cs <- cs %>% mutate(t0 = if (JM_CLOCK == "icu") icu_admission_dttm else index_dttm)
-message("Clock: ", JM_CLOCK, " (t0 = ", if (JM_CLOCK == "icu") "icu_admission_dttm, the first ICU admission" else
+# The no-support control's clock starts at its own index on either clock (2026-12-12):
+# its index is its first hypoxemic room-air / cannula row after ICU admission, which can
+# be days after the admission, and its follow-up is from that event.
+control_at_index <- config$cohort == "nosupport"
+cs <- cs %>% mutate(t0 = if (JM_CLOCK == "icu" && !control_at_index) icu_admission_dttm else index_dttm)
+message("Clock: ", JM_CLOCK, " (t0 = ", if (JM_CLOCK == "icu" && !control_at_index) "icu_admission_dttm, the first ICU admission" else
+          if (control_at_index) "index_dttm, the control's first hypoxemic room-air / cannula row after ICU admission" else
           "index_dttm, the index", ")")
 
 # Death within HORIZON days of t0, all causes, in continuous days (death_time_days)

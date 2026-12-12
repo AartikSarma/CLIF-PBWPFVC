@@ -13,9 +13,9 @@
 #       equivalent of PF 300). A patient qualifies if ANY such timepoint exists. The
 #       index is the first qualifying timepoint with a driving pressure within
 #       INDEX_WINDOW_HOURS of the first IMV row, else the first qualifying timepoint.
-#   nosupport (the negative control)   the first room-air or nasal-cannula row with an
-#       SF ratio within CONTROL_ICU_WINDOW_H of an ICU admission, with no advanced
-#       support before it. Patients in the ventilated cohort's ICU-day-0 arm
+#   nosupport (the negative control)   never invasively ventilated in the stay (script
+#       01); the index is the first room-air or nasal-cannula row with SF < 315 after
+#       ICU admission, with no advanced support before it. Patients in the ventilated cohort's ICU-day-0 arm
 #       (icu_day0, below) are removed, so no patient is in both arms of a comparison.
 #       Escalation to advanced support later is recorded (escalation_dttm), not excluded.
 #   niv (built on request only)        the first HFNC / NIPPV / CPAP row with SF < 315.
@@ -86,8 +86,6 @@ MEASUREMENT_CARRY_H   <- 4   # an SF/PF ratio, lab value or vasopressor rate is 
                              # forward to a ventilator timepoint for up to this long
 INDEX_WINDOW_HOURS    <- 6   # ventilated index: prefer a timepoint with driving pressure
                              # within this long of the first IMV row
-CONTROL_ICU_WINDOW_H  <- 6   # no-support index: first qualifying row within this long
-                             # of an ICU admission
 ICU_DAY0_WINDOW_H     <- 6   # icu_day0: first IMV record within this long of the first
                              # ICU admission
 SOFA_WINDOW_H         <- 24  # SOFA from the worst values over this long from the index
@@ -173,6 +171,13 @@ pbw_pfvc_data <- cohort_demographics %>%
       ethnicity = race_numeric,
       param     = "FVC"
     ),
+    # GLI Global (2022) FVC: the race-neutral GLI equation (Bowerman, AJRCCM 2023), a
+    # sensitivity size beside GLI 2012 (which stays the main size); and the same at age
+    # 25. Ages 3-95.
+    pfvc_gl = suppressWarnings(pred_GLIgl(age = age_at_admission, height = height_cm / 100,
+                                          gender = sex_numeric, param = "FVC")),
+    pfvc_gl_age25 = suppressWarnings(pred_GLIgl(age = rep(25, n()), height = height_cm / 100,
+                                                gender = sex_numeric, param = "FVC")),
     # Reference lung volumes for the sensitivity analyses of the strain denominator
     # (litres). Both sets come from people of European ancestry and have no race
     # term, so the analyses read them in White patients first and in everyone else
@@ -309,7 +314,7 @@ analysis_data <- imv_timepoints %>%
   inner_join(
     pbw_pfvc_data %>% select(hospitalization_id, patient_id, age_at_admission,
                               sex_category, race_category, sex_numeric,
-                              race_numeric, height_cm, pbw, pfvc, pfvc_age25, pva, ptlc, pfrc, deceased),
+                              race_numeric, height_cm, pbw, pfvc, pfvc_age25, pfvc_gl, pfvc_gl_age25, pva, ptlc, pfrc, deceased),
     by = "hospitalization_id"
   ) %>%
   mutate(
@@ -688,20 +693,19 @@ write_parquet(analysis_with_completeness,
 # for that patient is then chosen by the two-tier rule below (preferring a
 # pressure-complete timepoint early in ventilation).
 # The niv cohort keeps the hypoxemia gate and has no lung-protective band to apply.
-# The no-support control has no hypoxemia gate either (its patients are, by and
-# large, not hypoxemic): a qualifying row is a room-air / nasal-cannula row with SF
-# observed, and the index is set at ICU admission (below).
+# The no-support control keeps the hypoxemia gate too: a qualifying row is a room-air
+# / nasal-cannula row with SF < 315, and the index is the first one after ICU
+# admission (below).
 # PBWPFVC_VTPBW_GATE=0 (utils/config.R) drops the VT/PBW band and keeps the rest.
 qualifying_timepoints <- analysis_with_completeness %>%
   filter(has_all_data, config$cohort != "imv" | config$vtpbw_gate == "0" | (vtpbw >= 6 & vtpbw <= 8),
-         config$cohort == "nosupport" | sf_ratio < SF_HYPOXEMIA_THRESHOLD)
+         sf_ratio < SF_HYPOXEMIA_THRESHOLD)
 
-# ---- the no-support control is indexed at ICU ADMISSION
-# The ventilated cohort's clock starts at intubation. The control's starts at ICU
-# entry: its index is the first qualifying row within CONTROL_ICU_WINDOW_H hours
-# after an ICU admission, with no advanced support (HFNC, NIV, IMV) before it. A
-# qualifying row earlier in the stay (the ED or the ward on arrival) is not used, so
-# a week of follow-up means a week from the same kind of event in both arms.
+# ---- the no-support control is indexed at its first hypoxemic row in the ICU stay
+# The ventilated cohort's clock starts at intubation. The control's starts at its
+# first qualifying (room air / cannula, SF < 315) row at or after the first ICU
+# admission, with no advanced support (HFNC, NIV, IMV) before it. A qualifying row
+# before ICU admission (the ED or the ward on arrival) is not used.
 if (config$cohort == "nosupport") {
   icu_stays <- read_parquet(file.path(output_dir, "cohort_icu_stays.parquet"))
   first_advanced <- resp_waterfall %>%
@@ -710,13 +714,13 @@ if (config$cohort == "nosupport") {
   icu_index <- qualifying_timepoints %>%
     inner_join(icu_stays %>% select(hospitalization_id, icu_in = in_dttm), by = "hospitalization_id",
                relationship = "many-to-many") %>%
-    filter(recorded_dttm >= icu_in, recorded_dttm <= icu_in + lubridate::hours(CONTROL_ICU_WINDOW_H)) %>%
+    filter(recorded_dttm >= icu_in) %>%
     left_join(first_advanced, by = "hospitalization_id") %>%
     filter(is.na(first_adv) | first_adv > recorded_dttm) %>%      # no advanced support before the index
     group_by(hospitalization_id) %>% slice_min(recorded_dttm, n = 1, with_ties = FALSE) %>% ungroup() %>%
     select(-icu_in, -first_adv)
-  message("No-support index: ", nrow(icu_index), " patients have a qualifying row within ",
-          CONTROL_ICU_WINDOW_H, " h of an ICU admission with no advanced support before it")
+  message("No-support index: ", nrow(icu_index), " patients have a hypoxemic (SF < ",
+          SF_HYPOXEMIA_THRESHOLD, ") room-air / cannula row after ICU admission with no advanced support before it")
   qualifying_timepoints <- icu_index
   n_icu_indexed <- nrow(icu_index)
 }
@@ -849,8 +853,8 @@ if (config$cohort == "nosupport") {
 # the no-support control starts here rather than at index_dttm. The log counts, for
 # the patients who run on that clock, where the admission is not at or before the
 # index. A ventilated icu_day0 patient intubated before ICU admission (in the ED) has
-# an index before it; a control is indexed within CONTROL_ICU_WINDOW_H of an ICU
-# admission, which need not be the first.
+# an index before it; a control is indexed at its first hypoxemic row after ICU
+# admission, which may be hours or days later.
 cross_sectional <- cross_sectional %>%
   left_join(read_parquet(file.path(output_dir, "cohort_icu_stays.parquet")) %>%
               summarise(icu_admission_dttm = min(in_dttm), .by = hospitalization_id),
@@ -863,8 +867,7 @@ if (nrow(icu_clock_patients)) {
           if (config$cohort == "imv") "icu_day0 ventilated patients" else "control patients", " (", nrow(icu_clock_patients), "): ",
           sum(is.na(index_after_admission_h)), " without an ICU admission, ",
           sum(index_after_admission_h < 0, na.rm = TRUE), " with the admission after the index, ",
-          sum(index_after_admission_h > CONTROL_ICU_WINDOW_H, na.rm = TRUE), " indexed more than ",
-          CONTROL_ICU_WINDOW_H, " h after it; index minus admission, hours: ",
+          sum(index_after_admission_h > 6, na.rm = TRUE), " indexed more than 6 h after it; index minus admission, hours: ",
           paste(sprintf("%s %.1f", c("min", "p25", "median", "p75", "max"),
                         quantile(index_after_admission_h, c(0, 0.25, 0.5, 0.75, 1), na.rm = TRUE)), collapse = ", "))
 }
@@ -1154,6 +1157,8 @@ if (!file.exists(partial_path)) {
 # Step 4 also loses patients with missing or unknown sex (PBW is undefined) and
 # those whose PFVC cannot be computed, so its reason names them.
 attrition_steps <- attrition_steps_for(config$cohort)   # step labels (utils/attrition_log.R)
+if (config$cohort == "nosupport")   # the hypoxemic, never-ventilated control (as in script 01)
+  attrition_steps[6] <- "Hypoxemic (SF < 315) on room air or nasal cannula after ICU admission, before any advanced support"
 attrition <- read_csv(partial_path, show_col_types = FALSE) %>%
   attrition_add(attrition_steps[4], n_step4,
                 exclusion_reason = "Height missing or outside 150-210 cm, or sex, PBW or PFVC missing") %>%
@@ -1164,8 +1169,7 @@ attrition <- read_csv(partial_path, show_col_types = FALSE) %>%
                 exclusion_reason = switch(config$cohort,
                   imv = "Not lung-protective (VT/PBW outside 6-8)",
                   niv = "(no tidal-volume band applies)",
-                  nosupport = paste0("No qualifying row within ", CONTROL_ICU_WINDOW_H,
-                                     " h of ICU admission before any advanced support"))) %>%
+                  nosupport = "No hypoxemic (SF < 315) room-air / cannula row after ICU admission before any advanced support")) %>%
   attrition_add(attrition_steps[7], n_step7,
                 exclusion_reason = switch(config$cohort,
                   imv = "Not hypoxemic (SF ratio >= 315)",

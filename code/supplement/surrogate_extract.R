@@ -45,7 +45,7 @@ for (p in c(vent_path, ctrl_path)) if (!file.exists(p))
   stop("Missing ", p, ". Run scripts 01-03 with PBWPFVC_VTPBW_GATE=0 and with PBWPFVC_COHORT=nosupport first.")
 
 keep <- c("hospitalization_id", "age_at_admission", "sex_category", "race_category", "height_cm", "weight_kg", "bmi",
-          "pbw", "pfvc", "pfvc_age25", "pva", "ptlc", "pfrc", "tidal_volume_set", "peep_set", "plateau_pressure_obs",
+          "pbw", "pfvc", "pfvc_age25", "pfvc_gl", "pfvc_gl_age25", "pva", "ptlc", "pfrc", "tidal_volume_set", "peep_set", "plateau_pressure_obs",
           "peak_inspiratory_pressure_obs", "dp", "crs", "ers", "sf_ratio", "pf_ratio", "sofa_total", "creatinine",
           "platelet_count", "deceased", "vtpbw")
 vent <- arrow::read_parquet(vent_path) %>% select(any_of(keep)) %>% mutate(cohort = "vent")

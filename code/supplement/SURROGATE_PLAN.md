@@ -46,8 +46,9 @@ Each set is fitted separately:
 - age (natural spline, 4 df);
 - sex;
 - height (spline);
-- race;
-- age + race.
+- race.
+
+(Age + race was dropped in amendment 4.)
 
 Not fitted:
 - sex + height: it leaves log PBW with no variation;
@@ -268,3 +269,31 @@ it cannot stand for the lung size that sets strain. The candidates are now PFVC,
 age 25, alveolar volume and TLC. Script 03 still computes `pfrc` (the cohort tables are
 unchanged), but nothing reads it as a size. FRC results above and in the synthetic
 readings are kept as the record of what was run, and are not to be reported.
+
+## Amendment 4 (2026-12-12): the control, death and the adjustment sets
+
+At the PI's request:
+
+1. **The no-support control.** A control patient is never invasively ventilated at any
+   point in the stay (no `imv` device row and no set tidal volume; script 01). The index
+   is the first room-air or nasal-cannula row with S/F < 315 after ICU admission, with no
+   advanced support before it (script 03), and the control's clock starts there (also on
+   the ICU-admission clock of figure 4: `10_panel_common.R`). Escalation to advanced
+   support later is still a competing event. The figure-4 "hypoxemic control" arm (S/F
+   band 0-315) is now the control arm itself, so it is off by default
+   (`HYPOXEMIC_CONTROL_MARKERS`); injury_quick and injury_lag read the same control.
+   Severity (log S/F, `zlsf`) is standardised over both cohorts together, one scale,
+   not within each cohort.
+2. **Death.** The ventilated vs control difference-in-differences death model is dropped
+   (its rows in the mortality table, figure 7 and the report). Death in the ventilated
+   cohort stays, as supporting evidence. The new control is a negative control for the
+   platelet and creatinine slopes (injury_quick) and for index creatinine and platelets
+   (Table 7a): no tidal volume, so no strain, so gamma should be 0.
+3. **Adjustment and sizes.** The age + race set is dropped; age and race are each kept
+   alone, still faded where lambda's residual SD is under `IDENTIFIABLE_SD`. GLI Global
+   (2022) PFVC, race-neutral, is added as a sensitivity size with its age-25 version
+   (`pfvc_gl`, `pfvc_gl_age25`); GLI 2012 PFVC stays the main size. The sensitivity sizes
+   enter every grid and are compared head to head only with their GLI 2012 counterparts.
+   No size is declared the winner by a single rule; FRC is still not a size and PBW is
+   still never a planted truth.
+
