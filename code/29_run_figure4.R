@@ -235,7 +235,9 @@ if (!DRY) {
   message("logs -> ", LOG_DIR)
   # the steps are child Rscripts, which see the project library only if this process does
   uvr_library <- normalizePath(".uvr/library", mustWork = FALSE)
-  if (!identical(system2("uvr", "sync"), 0L)) stop("uvr sync failed")
+  # PBWPFVC_SKIP_SYNC=1 (as in 00_run_pipeline.R): an offline machine whose project
+  # library is already installed skips the sync
+  if (!identical(Sys.getenv("PBWPFVC_SKIP_SYNC"), "1") && !identical(system2("uvr", "sync"), 0L)) stop("uvr sync failed")
   if (!uvr_library %in% normalizePath(.libPaths()))
     stop("The project library ", uvr_library, " is not on the library path. ",
          "Launch the script with: uvr run code/29_run_figure4.R")
