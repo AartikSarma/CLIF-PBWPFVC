@@ -40,7 +40,9 @@ uvr run code/tools/crash_probe.R
 It runs each library and call the pipeline uses in its own child process, reruns any that
 crash under each single-library limit, and prints the `--thread_limit` to use (for example
 `--thread_limit datatable`). `-- --script supplement/xsec_vt_reduction_timing.R` reruns
-that script on the site's own data under each limit instead.
+that script on the site's own data under each limit instead. Add `--modes probe,runner` to
+also start it exactly as the runner does (without `--vanilla`, so `~/.Rprofile` and
+`~/.Renviron` load), and `--repeat 5` to run each arm five times for a crash that comes and goes.
 
 Running a single script by hand (not through the runner) on the Mac still needs the limit
 in the terminal first:

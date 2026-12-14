@@ -54,6 +54,10 @@
 #       reruns that repository script ON THE SITE'S REAL DATA (config/config.json) under
 #       each profile in turn and reports which finish (--profiles datatable1,omp1 picks
 #       some). It takes the script's own run time per profile and writes its usual outputs.
+#       --modes probe,runner also starts it exactly as 00_run_pipeline.R does (no --vanilla,
+#       so ~/.Rprofile and ~/.Renviron load) and prints what that child sees;
+#       --repeat N runs each profile and mode N times, interleaved, for a crash that comes
+#       and goes.
 #   uvr run code/tools/crash_probe.R -- --real
 #       the earlier real-data replay of causal_triangulation.R's reads, in one process
 #       (PBWPFVC_PROBE_REPS passes); the last line printed names the step that crashed.
@@ -466,17 +470,62 @@ if (!is.null(script_arg)) {
   if (!file.exists(path)) stop("No such script: ", script_arg)
   profiles <- if (!is.null(arg_value("profiles"))) trimws(strsplit(arg_value("profiles"), ",")[[1]]) else names(PROFILES)
   if (!all(profiles %in% names(PROFILES))) stop("Profiles are: ", paste(names(PROFILES), collapse = ", "))
-  message("Running ", path, " on the site's data under ", length(profiles), " profiles (",
-          paste(profiles, collapse = ", "), "). Each run takes the script's usual time.")
+  modes <- if (!is.null(arg_value("modes"))) trimws(strsplit(arg_value("modes"), ",")[[1]]) else "probe"
+  if (!all(modes %in% c("probe", "runner"))) stop("--modes are probe and runner")
+  n_repeat <- if (!is.null(arg_value("repeat"))) as.integer(arg_value("repeat")) else 1L
+
+  # "runner" starts the script exactly as 00_run_pipeline.R does: Rscript without
+  # --vanilla (so ~/.Rprofile, ~/.Renviron and site profiles load), the library path
+  # inherited from the environment, the repository as working directory, status 0 = ok.
+  # "probe" is the probe's own child: --vanilla, this process's library path set in code.
+  run_as_runner <- function(profile) {
+    out <- tempfile("out_", tmpdir = work_dir); err <- tempfile("err_", tmpdir = work_dir)
+    t0 <- Sys.time()
+    status <- with_profile(profile, function() suppressWarnings(
+      system2(rscript, shQuote(path), stdout = out, stderr = err, timeout = timeout_s)))
+    out_lines <- if (file.exists(out)) readLines(out, warn = FALSE) else character()
+    err_lines <- if (file.exists(err)) readLines(err, warn = FALSE) else character()
+    result <- classify(as.integer(status), c(out_lines, if (identical(as.integer(status), 0L)) "PROBE_OK"), err_lines)
+    list(result = result, secs = as.numeric(difftime(Sys.time(), t0, units = "secs")),
+         detail = if (result == "ok") "" else substr(trimws(tail(err_lines, 1) %||% ""), 1, 100),
+         stderr_tail = tail(err_lines, 12))
+  }
+
+  if ("runner" %in% modes) {
+    # what a runner-started R sees, beside this process (no file contents are printed)
+    probe_env <- tempfile("env_", tmpdir = work_dir, fileext = ".R")
+    writeLines(c('cat("  R:", R.version.string, "\n")',
+                 'cat("  library path:", paste(.libPaths(), collapse = " | "), "\n")',
+                 'cat("  R_LIBS:", Sys.getenv("R_LIBS"), " R_LIBS_USER:", Sys.getenv("R_LIBS_USER"), "\n")',
+                 'cat("  loaded at start:", paste(loadedNamespaces(), collapse = " "), "\n")'), probe_env)
+    message("This process (the probe's own children use this library path):")
+    message("  R: ", R.version.string, "\n  library path: ", paste(.libPaths(), collapse = " | "))
+    message("A child started as the runner starts one:")
+    message(paste(system2(rscript, shQuote(probe_env), stdout = TRUE, stderr = TRUE), collapse = "\n"))
+    for (f in c("~/.Rprofile", "~/.Renviron", ".Rprofile", ".Renviron", file.path(R.home("etc"), "Rprofile.site")))
+      message(sprintf("  %-40s %s", f, if (file.exists(f)) "present" else "absent"))
+  }
+
+  runs <- expand.grid(rep = seq_len(n_repeat), mode = modes, profile = profiles, stringsAsFactors = FALSE)
+  runs <- runs[order(runs$rep), c("profile", "mode", "rep")]   # interleave, so drift hits every arm
+  message("Running ", path, " on the site's data: ", nrow(runs), " runs (profiles ", paste(profiles, collapse = ", "),
+          "; modes ", paste(modes, collapse = ", "), "; ", n_repeat, " each). Each takes the script's usual time.")
   rows <- list()
-  for (p in profiles) {
-    message(format(Sys.time(), "%H:%M:%S"), "  ", path, " [", p, "] ...")
-    r <- run_child(sprintf('sys.source(%s, envir = globalenv())', shQuote(normalizePath(path))), p)
+  for (k in seq_len(nrow(runs))) {
+    p <- runs$profile[k]; m <- runs$mode[k]
+    message(format(Sys.time(), "%H:%M:%S"), "  ", path, " [", p, ", ", m, ", run ", runs$rep[k], "] ...")
+    r <- if (m == "runner") run_as_runner(p) else
+      run_child(sprintf('sys.source(%s, envir = globalenv())', shQuote(normalizePath(path))), p)
     message("    ", r$result, sprintf(" (%.0f s)", r$secs), if (nzchar(r$detail)) paste0("  ", r$detail) else "")
     if (r$result != "ok") message(paste0("      | ", r$stderr_tail, collapse = "\n"))
-    rows[[p]] <- data.frame(profile = p, result = r$result, seconds = round(r$secs))
+    rows[[k]] <- data.frame(profile = p, mode = m, run = runs$rep[k], result = r$result, seconds = round(r$secs))
   }
-  print(do.call(rbind, rows), row.names = FALSE)
+  tab <- do.call(rbind, rows)
+  print(tab, row.names = FALSE)
+  if (nrow(tab) > 1) {
+    cat("\nCrashes per profile and mode (out of runs):\n")
+    print(tapply(tab$result != "ok", list(tab$profile, tab$mode), function(x) sprintf("%d/%d", sum(x), length(x))))
+  }
   unlink(work_dir, recursive = TRUE)
   quit(save = "no", status = 0)
 }
