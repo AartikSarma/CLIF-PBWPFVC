@@ -17,18 +17,51 @@ scripts find their inputs by file-name prefix, so a prefix changes together with
 its readers, in one commit. No other site has the code yet, so names are still free
 to change; that stops once sites have returned `final/` folders.
 
-## macOS on Apple silicon: run with one thread
+## macOS on Apple silicon: one OpenMP runtime per R session
 
-On an Apple silicon Mac (M3 Max, macOS 26, R 4.6.1, arrow 26.0.0) script 03 and
-`supplement/causal_triangulation.R` crash R with a segfault (`caught segfault ...
-cause 'invalid permissions'`, no traceback) on real-data volumes, and run cleanly when
-every threaded library is limited to one thread before R starts. Which library is at
-fault is not yet known; limiting arrow from inside R was not enough. Until it is, set
-these in the terminal before `uvr run` (or add the line to `~/.zshrc`):
+On an Apple silicon Mac (M3 Max, macOS 26) scripts 01 and 03,
+`supplement/causal_triangulation.R` and `supplement/xsec_vt_reduction_timing.R` crashed R
+with a segfault (`caught segfault ... address 0x8`, no traceback) when the runner started
+them. Limiting every threaded library to one thread hid the crash, but threads were not
+the cause.
+
+The cause (found Dec 14, 2026 with `code/tools/crash_probe.R`): R 4.6.1 was running
+packages that had been built under R 4.6.0. Those packages (data.table, collapse, TMB,
+glmmTMB, JMbayes2) link R 4.6.0's `libomp.dylib` by absolute path, while uvr's R site
+profile loads the running R's own `libomp.dylib` into every session that reads site files,
+which is every step the runner starts. Two OpenMP runtimes in one session crash at the
+first threaded call. A `--vanilla` session skips the site profile, so the same script
+passed there.
+
+The fix is to run on the R the packages were built with. Either pin that R
+(`uvr r pin 4.6.0`, which writes `.r-version`), or rebuild the packages under the R you
+run:
 
 ```bash
-export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 R_DATATABLE_NUM_THREADS=1
+rm -f .r-version                   # if an earlier pin is there
+uvr cache clean --r-version 4.6    # drop the builds made under the other 4.6.x
+rm -rf .uvr/library
+uvr sync
 ```
+
+The runner checks this on macOS before any step: it stops, naming the packages and the
+pin command, if the project library links another R's OpenMP runtime
+(`PBWPFVC_SKIP_OPENMP_CHECK=1` skips the check). With R and packages matched, no thread
+limit and no export line are needed; every step uses its libraries' threads, and
+`--workers` model fits, JMbayes2 chains and other separate R processes run on many cores.
+`--thread_limit` (default `none`) remains as a fallback: it limits the named libraries to
+one thread inside each step's own process (`datatable`, `omp` for OpenMP and arrow's pool,
+`blas`, or `all`).
+
+For a crash like this again, `uvr run code/tools/crash_probe.R` runs each library and call
+the pipeline uses in its own child process on synthetic data (a minute or two), reruns any
+that crash under each single-library limit, and prints the `--thread_limit` to use.
+`-- --script supplement/xsec_vt_reduction_timing.R` reruns that script on the site's own
+data under each limit instead. Add `--modes probe,runner` to also start it exactly as the
+runner does (without `--vanilla`, so the site and user startup files load), and
+`--repeat 5` to run each arm five times for a crash that comes and goes.
+`--modes runner,no_init,no_site,no_environ` starts it as the runner does minus one kind of
+startup file each, and prints what those files change, to find the one behind a crash.
 
 Linux needs none of this. Windows is untested.
 
@@ -316,8 +349,8 @@ sensitivities: without the VT/PBW term, and on days at 5.5-6.5 mL/kg only; plus 
 within-patient interaction. Figures: lag-response, by adjustment, and trajectories by lambda
 tertile. Platelets only by default for now (`--markers platelets,creatinine,osi,co2,compliance`
 for all). The model fits of `injury_quick` and `injury_lag` run in separate R processes
-(`--workers N`, default min(4, physical cores - 1); `supplement/parallel_common.R`); scripts
-01 and 03 always run on one thread, since their in-process threading crashed on Apple silicon.
+(`--workers N`, default min(4, physical cores - 1); `supplement/parallel_common.R`); each
+step's own process uses its libraries' threads too, unless `--thread_limit` says otherwise.
 
 **Across sites** (aggregates only): `code/pooling/surrogate_pool.R`, then
 `supplement/surrogate_report.R`. Each reads its settings from environment variables;
