@@ -70,12 +70,23 @@ Linux needs none of this. Windows is untested.
 The GLI reference equations come from rspiro, pinned in `uvr.lock` to the GitHub commit
 thlytras/rspiro 8d22e84. CRAN's rspiro has the same version number (0.5) but no
 lung-volume equations (`pred_GLIvol`, used for TLC and RV), so a CRAN copy in the project
-library passes uvr's version check and fails only at its first call. The runner checks
-for all three GLI functions after syncing and stops with the fix:
+library passes uvr's version check and fails only at its first call. uvr before 0.4.7
+puts it there: its sync installs a same-version binary from Posit Package Manager in
+place of a GitHub-pinned package, so reinstalling with an old uvr brings the CRAN copy
+back. The runner checks for all three GLI functions after syncing and stops with the fix:
 
 ```
-rm -rf .uvr/library/rspiro ~/.uvr/packages/rspiro-*
+uvr upgrade
+rm -rf .uvr/library/rspiro
 uvr sync
+```
+
+Without upgrading uvr, install the pinned commit into the project library directly
+(rspiro is pure R, so nothing compiles); an old uvr then leaves it in place:
+
+```
+rm -rf .uvr/library/rspiro
+Rscript -e 'install.packages("https://github.com/thlytras/rspiro/archive/8d22e84cc5e67b5377443563d3cad314746e8cbe.tar.gz", repos = NULL, type = "source", lib = ".uvr/library")'
 ```
 
 ## Pipeline
