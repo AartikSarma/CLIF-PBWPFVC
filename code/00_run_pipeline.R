@@ -48,15 +48,15 @@
 #                    defaults to platelets for now; any of platelets, creatinine, osi,
 #                    co2, compliance; injury_quick also takes aki)
 #   --workers N      model fits of injury_quick and injury_lag in N separate R processes
-#                    (default min(4, physical cores - 1)); 01 and 03 always run on one thread
+#                    (default min(4, physical cores - 1))
 #   --thread_limit G which libraries run on one thread INSIDE each step's own R process:
 #                    datatable (R_DATATABLE_NUM_THREADS), omp (OMP_NUM_THREADS and
 #                    OMP_THREAD_LIMIT: every OpenMP library and arrow's thread pool), blas
-#                    (VECLIB/OPENBLAS/MKL), comma-separated, or all, or none. Default on
-#                    macOS: all, since in-process threads crash R there (code/README.md);
-#                    elsewhere none. Worker processes are not affected: --workers fits,
-#                    JMbayes2 chains and other separate R processes still use many cores.
-#                    code/tools/crash_probe.R reports the narrowest limit that works.
+#                    (VECLIB/OPENBLAS/MKL), comma-separated, or all, or none (default).
+#                    Worker processes are not affected: --workers fits, JMbayes2 chains
+#                    and other separate R processes still use many cores. The Mac
+#                    segfaults it was added for came from a second OpenMP runtime, which
+#                    the runner now checks for instead (code/README.md).
 #
 # Two cohorts, both reported. The paper's cohort enters a ventilated patient at a
 # hypoxemic timepoint with VT/PBW 6-8 mL/kg. VT/PBW follows both predicted lung size
@@ -212,18 +212,18 @@ if (length(cli_overrides)) {
 RUN_ONLY_OVERRIDES <- c("PBWPFVC_WORKERS", "PBWPFVC_INJURY_MARKERS", "PBWPFVC_THREAD_LIMIT")
 
 # --- In-process thread limits (--thread_limit) --------------------------------
-# On Apple silicon, R segfaults ("caught segfault ... cause 'invalid permissions'") in
-# steps whose own process runs threaded libraries (01, 03, causal_triangulation.R,
-# xsec_vt_reduction_timing.R: each uses data.table beside arrow). Each step is a separate
-# Rscript, so the limit is set in its environment before it starts. Worker processes get
-# one thread each anyway (supplement/parallel_common.R), so the limit costs no worker
-# parallelism; it only stops one step's own process from using several cores at once.
+# Off by default: each step's own process uses as many threads as its libraries choose.
+# The Apple silicon segfaults in threaded steps ("caught segfault ... address 0x8") came
+# from two OpenMP runtimes in one session, not from threads as such (section 1b checks
+# for that). The limit stays available as a fallback. Each step is a separate Rscript,
+# so it is set in that step's environment before it starts; worker processes get one
+# thread each anyway (supplement/parallel_common.R).
 THREAD_GROUPS <- list(datatable = "R_DATATABLE_NUM_THREADS",
                       omp  = c("OMP_NUM_THREADS", "OMP_THREAD_LIMIT"),    # arrow's pool reads these too
                       blas = c("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"))
 THREAD_ENV <- unlist(THREAD_GROUPS, use.names = FALSE)
 on_mac <- Sys.info()[["sysname"]] == "Darwin"
-thread_limit <- trimws(strsplit(Sys.getenv("PBWPFVC_THREAD_LIMIT", if (on_mac) "all" else "none"), ",")[[1]])
+thread_limit <- trimws(strsplit(Sys.getenv("PBWPFVC_THREAD_LIMIT", "none"), ",")[[1]])
 if (!all(thread_limit %in% c(names(THREAD_GROUPS), "all", "none")))
   stop("--thread_limit takes ", paste(names(THREAD_GROUPS), collapse = ", "), " (comma-separated), all or none; got ",
        paste(thread_limit, collapse = ","))
@@ -238,7 +238,7 @@ if (length(cli_overrides)) {
 } else message("Config: config/config.json (no command-line overrides)")
 message("Stages: ", paste(stages, collapse = ", "))
 message("One thread inside each step for: ", if (length(limited_groups)) paste(limited_groups, collapse = ", ") else "nothing",
-        " (--thread_limit; 01 and 03 always all). Worker processes are unaffected.")
+        " (--thread_limit). Worker processes are unaffected.")
 if (analysis_only) message("No prep stage: running on the script-03 outputs already on disk")
 message("=============================================================")
 
@@ -487,12 +487,9 @@ if (Sys.getenv("PBWPFVC_COHORT", "imv") == "imv" && any(c("prep", "cross_section
 }
 
 rscript_bin <- file.path(R.home("bin"), "Rscript")
-# The steps whose in-process multithreading crashed on Apple silicon (script 01 phase 2,
-# script 03) always run with every library on one thread, whatever the caller exported;
-# every other step gets --thread_limit's groups (THREAD_GROUPS, above). The analysis
-# stages get their speed from separate R worker processes (--workers;
+# Every step gets --thread_limit's groups (THREAD_GROUPS, above; none by default). The
+# analysis stages also run separate R worker processes (--workers;
 # supplement/parallel_common.R), which the limit does not touch.
-SINGLE_THREAD_STEPS <- c("01_cohort_identification.R", "03_variable_derivation.R")
 
 # PBWPFVC_VTPBW_GATE is set for each child and removed afterwards, so it never leaks
 # into a later step (utils/config.R stops if it meets a control cohort)
@@ -519,8 +516,7 @@ for (i in seq_len(nrow(pipeline_steps))) {
   cohort_before <- Sys.getenv("PBWPFVC_COHORT", unset = NA)
   if (cohort != "imv") Sys.setenv(PBWPFVC_COHORT = cohort)
   threads_before <- Sys.getenv(THREAD_ENV, unset = NA)
-  one_thread <- if (script_name %in% SINGLE_THREAD_STEPS) THREAD_ENV else STEP_THREAD_ENV
-  if (length(one_thread)) do.call(Sys.setenv, as.list(setNames(rep("1", length(one_thread)), one_thread)))
+  if (length(STEP_THREAD_ENV)) do.call(Sys.setenv, as.list(setNames(rep("1", length(STEP_THREAD_ENV)), STEP_THREAD_ENV)))
   status <- system2(rscript_bin, shQuote(file.path("code", script_name)))
   for (v in THREAD_ENV) if (is.na(threads_before[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(threads_before[[v]]), v))
   Sys.unsetenv("PBWPFVC_VTPBW_GATE")

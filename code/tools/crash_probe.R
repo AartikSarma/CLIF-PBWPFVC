@@ -668,8 +668,10 @@ cat("\n==================== READING ====================\n")
 if (!length(crash_steps)) {
   cat("No step crashed with the launched settings (", launched_desc, ").\n", sep = "")
   cat("If the pipeline still crashes, raise the load (PBWPFVC_PROBE_SCALE=5 PBWPFVC_PROBE_REPS=6), or replay the\n",
-      "crashing script on the real data under each profile:\n",
-      "  uvr run code/tools/crash_probe.R -- --script supplement/xsec_vt_reduction_timing.R\n", sep = "")
+      "crashing script on the real data, also as the runner starts it (site and user startup files):\n",
+      "  uvr run code/tools/crash_probe.R -- --script supplement/xsec_vt_reduction_timing.R --modes probe,runner\n",
+      "A crash only in runner mode points at a startup file; on macOS, check that no package links another\n",
+      "R's libomp (MACHINE, below; the runner stops on this itself).\n", sep = "")
 } else {
   cat("Crashed with the launched settings: ", paste(crash_steps, collapse = ", "), "\n", sep = "")
   limits <- setdiff(names(PROFILES), "launched")
@@ -681,7 +683,7 @@ if (!length(crash_steps)) {
     cat("Narrowest: ", narrow[1], ". Run the pipeline with\n  --thread_limit ", PROFILE_GROUP[[narrow[1]]],
         "\nso each step limits only that library's threads; model fits keep their worker processes.\n", sep = "")
   } else if (isTRUE(fixes[["all1"]])) {
-    cat("Only limiting everything (all1) stopped it. Keep the runner's Mac default (--thread_limit all);\n",
+    cat("Only limiting everything (all1) stopped it. Run the pipeline with --thread_limit all;\n",
         "model fits still run in parallel worker processes.\n", sep = "")
   } else cat("No thread limit stopped it, so it is probably not threading. Send this output.\n")
   if ("fork_after_threads" %in% crash_steps && !"psock_after_threads" %in% crash_steps)
