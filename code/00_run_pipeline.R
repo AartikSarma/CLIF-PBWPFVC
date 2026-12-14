@@ -49,6 +49,14 @@
 #                    co2, compliance; injury_quick also takes aki)
 #   --workers N      model fits of injury_quick and injury_lag in N separate R processes
 #                    (default min(4, physical cores - 1)); 01 and 03 always run on one thread
+#   --thread_limit G which libraries run on one thread INSIDE each step's own R process:
+#                    datatable (R_DATATABLE_NUM_THREADS), omp (OMP_NUM_THREADS and
+#                    OMP_THREAD_LIMIT: every OpenMP library and arrow's thread pool), blas
+#                    (VECLIB/OPENBLAS/MKL), comma-separated, or all, or none. Default on
+#                    macOS: all, since in-process threads crash R there (code/README.md);
+#                    elsewhere none. Worker processes are not affected: --workers fits,
+#                    JMbayes2 chains and other separate R processes still use many cores.
+#                    code/tools/crash_probe.R reports the narrowest limit that works.
 #
 # Two cohorts, both reported. The paper's cohort enters a ventilated patient at a
 # hypoxemic timepoint with VT/PBW 6-8 mL/kg. VT/PBW follows both predicted lung size
@@ -142,11 +150,13 @@ setwd(repo_root)
 parse_pipeline_args <- function(args) {
   known <- c(site_name = "PBWPFVC_SITE_NAME", site_path = "PBWPFVC_TABLES_PATH",
              file_type = "PBWPFVC_FILE_TYPE", stages = "stages",
-             workers = "PBWPFVC_WORKERS", markers = "PBWPFVC_INJURY_MARKERS")
+             workers = "PBWPFVC_WORKERS", markers = "PBWPFVC_INJURY_MARKERS",
+             thread_limit = "PBWPFVC_THREAD_LIMIT")
   flags <- c("analysis_only", "rebuild", "force", "plan")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--site_name NAME] [--site_path DIR] ",
                   "[--file_type parquet|csv|fst] [--stages prep,cross_sectional,injury,surrogate,injury_quick,injury_lag|all] ",
-                  "[--analysis_only] [--rebuild] [--plan] [--workers N] [--markers platelets,creatinine,osi,co2,compliance]")
+                  "[--analysis_only] [--rebuild] [--plan] [--workers N] [--markers platelets,creatinine,osi,co2,compliance] ",
+                  "[--thread_limit datatable,omp,blas|all|none]")
   out <- list(); i <- 1L
   while (i <= length(args)) {
     a <- args[[i]]
@@ -199,7 +209,26 @@ if (length(cli_overrides)) {
 }
 # --workers and --markers change how the analysis stages run, not the cohort: they are
 # kept out of the cohort-building cache key below
-RUN_ONLY_OVERRIDES <- c("PBWPFVC_WORKERS", "PBWPFVC_INJURY_MARKERS")
+RUN_ONLY_OVERRIDES <- c("PBWPFVC_WORKERS", "PBWPFVC_INJURY_MARKERS", "PBWPFVC_THREAD_LIMIT")
+
+# --- In-process thread limits (--thread_limit) --------------------------------
+# On Apple silicon, R segfaults ("caught segfault ... cause 'invalid permissions'") in
+# steps whose own process runs threaded libraries (01, 03, causal_triangulation.R,
+# xsec_vt_reduction_timing.R: each uses data.table beside arrow). Each step is a separate
+# Rscript, so the limit is set in its environment before it starts. Worker processes get
+# one thread each anyway (supplement/parallel_common.R), so the limit costs no worker
+# parallelism; it only stops one step's own process from using several cores at once.
+THREAD_GROUPS <- list(datatable = "R_DATATABLE_NUM_THREADS",
+                      omp  = c("OMP_NUM_THREADS", "OMP_THREAD_LIMIT"),    # arrow's pool reads these too
+                      blas = c("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"))
+THREAD_ENV <- unlist(THREAD_GROUPS, use.names = FALSE)
+on_mac <- Sys.info()[["sysname"]] == "Darwin"
+thread_limit <- trimws(strsplit(Sys.getenv("PBWPFVC_THREAD_LIMIT", if (on_mac) "all" else "none"), ",")[[1]])
+if (!all(thread_limit %in% c(names(THREAD_GROUPS), "all", "none")))
+  stop("--thread_limit takes ", paste(names(THREAD_GROUPS), collapse = ", "), " (comma-separated), all or none; got ",
+       paste(thread_limit, collapse = ","))
+limited_groups <- if ("all" %in% thread_limit) names(THREAD_GROUPS) else setdiff(thread_limit, "none")
+STEP_THREAD_ENV <- unlist(THREAD_GROUPS[limited_groups], use.names = FALSE)
 
 message("=============================================================")
 message("PBW vs PFVC pipeline runner")
@@ -208,6 +237,8 @@ if (length(cli_overrides)) {
   for (k in names(cli_overrides)) message("Override ", k, " = ", cli_overrides[[k]])
 } else message("Config: config/config.json (no command-line overrides)")
 message("Stages: ", paste(stages, collapse = ", "))
+message("One thread inside each step for: ", if (length(limited_groups)) paste(limited_groups, collapse = ", ") else "nothing",
+        " (--thread_limit; 01 and 03 always all). Worker processes are unaffected.")
 if (analysis_only) message("No prep stage: running on the script-03 outputs already on disk")
 message("=============================================================")
 
@@ -426,12 +457,11 @@ if (Sys.getenv("PBWPFVC_COHORT", "imv") == "imv" && any(c("prep", "cross_section
 
 rscript_bin <- file.path(R.home("bin"), "Rscript")
 # The steps whose in-process multithreading crashed on Apple silicon (script 01 phase 2,
-# script 03) always run with one thread, whatever the caller exported; the other steps
-# keep the caller's settings, and the analysis stages get their speed from separate R
-# worker processes (--workers; supplement/parallel_common.R), not threads.
+# script 03) always run with every library on one thread, whatever the caller exported;
+# every other step gets --thread_limit's groups (THREAD_GROUPS, above). The analysis
+# stages get their speed from separate R worker processes (--workers;
+# supplement/parallel_common.R), which the limit does not touch.
 SINGLE_THREAD_STEPS <- c("01_cohort_identification.R", "03_variable_derivation.R")
-THREAD_ENV <- c("OMP_NUM_THREADS", "OMP_THREAD_LIMIT", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-                "VECLIB_MAXIMUM_THREADS", "R_DATATABLE_NUM_THREADS")
 
 # PBWPFVC_VTPBW_GATE is set for each child and removed afterwards, so it never leaks
 # into a later step (utils/config.R stops if it meets a control cohort)
@@ -458,8 +488,8 @@ for (i in seq_len(nrow(pipeline_steps))) {
   cohort_before <- Sys.getenv("PBWPFVC_COHORT", unset = NA)
   if (cohort != "imv") Sys.setenv(PBWPFVC_COHORT = cohort)
   threads_before <- Sys.getenv(THREAD_ENV, unset = NA)
-  if (script_name %in% SINGLE_THREAD_STEPS)
-    do.call(Sys.setenv, as.list(setNames(rep("1", length(THREAD_ENV)), THREAD_ENV)))
+  one_thread <- if (script_name %in% SINGLE_THREAD_STEPS) THREAD_ENV else STEP_THREAD_ENV
+  if (length(one_thread)) do.call(Sys.setenv, as.list(setNames(rep("1", length(one_thread)), one_thread)))
   status <- system2(rscript_bin, shQuote(file.path("code", script_name)))
   for (v in THREAD_ENV) if (is.na(threads_before[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(threads_before[[v]]), v))
   Sys.unsetenv("PBWPFVC_VTPBW_GATE")

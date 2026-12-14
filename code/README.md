@@ -17,14 +17,33 @@ scripts find their inputs by file-name prefix, so a prefix changes together with
 its readers, in one commit. No other site has the code yet, so names are still free
 to change; that stops once sites have returned `final/` folders.
 
-## macOS on Apple silicon: run with one thread
+## macOS on Apple silicon: threads inside a step
 
-On an Apple silicon Mac (M3 Max, macOS 26, R 4.6.1, arrow 26.0.0) script 03 and
-`supplement/causal_triangulation.R` crash R with a segfault (`caught segfault ...
-cause 'invalid permissions'`, no traceback) on real-data volumes, and run cleanly when
-every threaded library is limited to one thread before R starts. Which library is at
-fault is not yet known; limiting arrow from inside R was not enough. Until it is, set
-these in the terminal before `uvr run` (or add the line to `~/.zshrc`):
+On an Apple silicon Mac (M3 Max, macOS 26, R 4.6.1, arrow 26.0.0) scripts 01 and 03,
+`supplement/causal_triangulation.R` and `supplement/xsec_vt_reduction_timing.R` crash R
+with a segfault (`caught segfault ... cause 'invalid permissions'`, no traceback) on
+real-data volumes, and run cleanly when every threaded library is limited to one thread
+before R starts. Each of them uses data.table beside arrow; which library is at fault is
+not yet known.
+
+`00_run_pipeline.R` sets the limit itself, for each step's own R process only
+(`--thread_limit`, default `all` on macOS and `none` elsewhere). Worker processes are not
+affected: `--workers` model fits, JMbayes2 chains and other separate R processes still run
+on many cores. No export line is needed. To find the narrowest limit that stops the crash,
+run the probe in a terminal without any thread variables exported (a minute or two,
+synthetic data only):
+
+```bash
+uvr run code/tools/crash_probe.R
+```
+
+It runs each library and call the pipeline uses in its own child process, reruns any that
+crash under each single-library limit, and prints the `--thread_limit` to use (for example
+`--thread_limit datatable`). `-- --script supplement/xsec_vt_reduction_timing.R` reruns
+that script on the site's own data under each limit instead.
+
+Running a single script by hand (not through the runner) on the Mac still needs the limit
+in the terminal first:
 
 ```bash
 export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 R_DATATABLE_NUM_THREADS=1
@@ -317,7 +336,7 @@ within-patient interaction. Figures: lag-response, by adjustment, and trajectori
 tertile. Platelets only by default for now (`--markers platelets,creatinine,osi,co2,compliance`
 for all). The model fits of `injury_quick` and `injury_lag` run in separate R processes
 (`--workers N`, default min(4, physical cores - 1); `supplement/parallel_common.R`); scripts
-01 and 03 always run on one thread, since their in-process threading crashed on Apple silicon.
+01 and 03 always run on one thread, since their in-process threading crashed on Apple silicon; on macOS every other step's own process does too unless `--thread_limit` says otherwise (worker processes are unaffected).
 
 **Across sites** (aggregates only): `code/pooling/surrogate_pool.R`, then
 `supplement/surrogate_report.R`. Each reads its settings from environment variables;
