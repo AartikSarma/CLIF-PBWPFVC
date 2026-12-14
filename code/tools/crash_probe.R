@@ -55,7 +55,9 @@
 #       each profile in turn and reports which finish (--profiles datatable1,omp1 picks
 #       some). It takes the script's own run time per profile and writes its usual outputs.
 #       --modes probe,runner also starts it exactly as 00_run_pipeline.R does (no --vanilla,
-#       so ~/.Rprofile and ~/.Renviron load) and prints what that child sees;
+#       so ./.Rprofile, ~/.Renviron and the site files load) and prints what those files
+#       change; no_environ, no_init, no_site and vanilla start it that way minus one kind of
+#       startup file each, to find the one that matters;
 #       --repeat N runs each profile and mode N times, interleaved, for a crash that comes
 #       and goes.
 #   uvr run code/tools/crash_probe.R -- --real
@@ -470,19 +472,23 @@ if (!is.null(script_arg)) {
   if (!file.exists(path)) stop("No such script: ", script_arg)
   profiles <- if (!is.null(arg_value("profiles"))) trimws(strsplit(arg_value("profiles"), ",")[[1]]) else names(PROFILES)
   if (!all(profiles %in% names(PROFILES))) stop("Profiles are: ", paste(names(PROFILES), collapse = ", "))
+  # runner, minus one kind of startup file each: which one carries the crash
+  RUNNER_FLAGS <- list(runner = character(), no_environ = "--no-environ", no_init = "--no-init-file",
+                       no_site = "--no-site-file", vanilla = "--vanilla")
   modes <- if (!is.null(arg_value("modes"))) trimws(strsplit(arg_value("modes"), ",")[[1]]) else "probe"
-  if (!all(modes %in% c("probe", "runner"))) stop("--modes are probe and runner")
+  if (!all(modes %in% c("probe", names(RUNNER_FLAGS))))
+    stop("--modes are probe, ", paste(names(RUNNER_FLAGS), collapse = ", "))
   n_repeat <- if (!is.null(arg_value("repeat"))) as.integer(arg_value("repeat")) else 1L
 
   # "runner" starts the script exactly as 00_run_pipeline.R does: Rscript without
   # --vanilla (so ~/.Rprofile, ~/.Renviron and site profiles load), the library path
   # inherited from the environment, the repository as working directory, status 0 = ok.
   # "probe" is the probe's own child: --vanilla, this process's library path set in code.
-  run_as_runner <- function(profile) {
+  run_as_runner <- function(profile, mode = "runner") {
     out <- tempfile("out_", tmpdir = work_dir); err <- tempfile("err_", tmpdir = work_dir)
     t0 <- Sys.time()
     status <- with_profile(profile, function() suppressWarnings(
-      system2(rscript, shQuote(path), stdout = out, stderr = err, timeout = timeout_s)))
+      system2(rscript, c(RUNNER_FLAGS[[mode]], shQuote(path)), stdout = out, stderr = err, timeout = timeout_s)))
     out_lines <- if (file.exists(out)) readLines(out, warn = FALSE) else character()
     err_lines <- if (file.exists(err)) readLines(err, warn = FALSE) else character()
     result <- classify(as.integer(status), c(out_lines, if (identical(as.integer(status), 0L)) "PROBE_OK"), err_lines)
@@ -491,19 +497,41 @@ if (!is.null(script_arg)) {
          stderr_tail = tail(err_lines, 12))
   }
 
-  if ("runner" %in% modes) {
-    # what a runner-started R sees, beside this process (no file contents are printed)
-    probe_env <- tempfile("env_", tmpdir = work_dir, fileext = ".R")
-    writeLines(c('cat("  R:", R.version.string, "\n")',
-                 'cat("  library path:", paste(.libPaths(), collapse = " | "), "\n")',
-                 'cat("  R_LIBS:", Sys.getenv("R_LIBS"), " R_LIBS_USER:", Sys.getenv("R_LIBS_USER"), "\n")',
-                 'cat("  loaded at start:", paste(loadedNamespaces(), collapse = " "), "\n")'), probe_env)
-    message("This process (the probe's own children use this library path):")
-    message("  R: ", R.version.string, "\n  library path: ", paste(.libPaths(), collapse = " | "))
-    message("A child started as the runner starts one:")
-    message(paste(system2(rscript, shQuote(probe_env), stdout = TRUE, stderr = TRUE), collapse = "\n"))
-    for (f in c("~/.Rprofile", "~/.Renviron", ".Rprofile", ".Renviron", file.path(R.home("etc"), "Rprofile.site")))
-      message(sprintf("  %-40s %s", f, if (file.exists(f)) "present" else "absent"))
+  if (any(modes != "probe")) {
+    # What the startup files change: a child started as the runner starts one against a
+    # --vanilla child. Names of every variable and option that differ; values only for
+    # the runtime ones (R_, OMP, KMP, DYLD, ARROW, BLAS, PATH), never anything else.
+    snap <- tempfile("snap_", tmpdir = work_dir, fileext = ".R")
+    writeLines(c('e <- Sys.getenv(); o <- options()',
+                 'saveRDS(list(R = R.version.string, lib = .libPaths(), env = setNames(as.character(e), names(e)),',
+                 '  opt = vapply(o, function(x) paste(format(x), collapse = " "), ""), ns = loadedNamespaces(),',
+                 '  attached = search()), commandArgs(TRUE)[1])'), snap)
+    take <- function(flags) { f <- tempfile(tmpdir = work_dir)
+      system2(rscript, c(flags, shQuote(snap), shQuote(f)), stdout = FALSE, stderr = FALSE)
+      if (file.exists(f)) readRDS(f) else NULL }
+    v <- take("--vanilla"); r <- take(character())
+    if (is.null(v) || is.null(r)) message("\n(The startup-file comparison could not run: a child exited early.)") else {
+    shown <- "^(R_|OMP|KMP|DYLD|LD_|ARROW|OPENBLAS|VECLIB|MKL|PATH$|UVR)"
+    diff_line <- function(n, a, b) if (grepl(shown, n)) sprintf("    %s: %s -> %s", n, if (is.na(a)) "(unset)" else a,
+                                                                  if (is.na(b)) "(unset)" else b) else paste0("    ", n, " (value not shown)")
+    message("\nWhat the startup files change (a --vanilla child -> a child started as the runner does):")
+    message("  R: ", v$R, if (!identical(v$R, r$R)) paste0(" -> ", r$R) else " (same)")
+    message("  library path: ", if (identical(v$lib, r$lib)) paste(r$lib, collapse = " | ") else
+      paste0(paste(v$lib, collapse = " | "), "\n             -> ", paste(r$lib, collapse = " | ")))
+    for (what in c("env", "opt")) {
+      a <- v[[what]]; b <- r[[what]]; ns <- union(names(a), names(b))
+      changed <- ns[vapply(ns, function(n) !identical(unname(a[n]), unname(b[n])), TRUE)]
+      message("  ", if (what == "env") "environment variables" else "options", " changed: ", if (length(changed)) "" else "none")
+      for (n in changed) message(diff_line(n, unname(a[n]), unname(b[n])))
+    }
+    extra_ns <- setdiff(r$ns, v$ns); extra_att <- setdiff(r$attached, v$attached)
+    message("  packages loaded at start beyond --vanilla: ", if (length(extra_ns)) paste(extra_ns, collapse = " ") else "none")
+    message("  attached at start beyond --vanilla: ", if (length(extra_att)) paste(extra_att, collapse = " ") else "none")
+    }
+    for (f in c("~/.Rprofile", "~/.Renviron", ".Rprofile", ".Renviron", file.path(R.home("etc"), "Rprofile.site"),
+                file.path(R.home("etc"), "Renviron.site")))
+      message(sprintf("  %-50s %s", f, if (file.exists(f)) "present" else "absent"))
+    message("")
   }
 
   runs <- expand.grid(rep = seq_len(n_repeat), mode = modes, profile = profiles, stringsAsFactors = FALSE)
@@ -514,7 +542,7 @@ if (!is.null(script_arg)) {
   for (k in seq_len(nrow(runs))) {
     p <- runs$profile[k]; m <- runs$mode[k]
     message(format(Sys.time(), "%H:%M:%S"), "  ", path, " [", p, ", ", m, ", run ", runs$rep[k], "] ...")
-    r <- if (m == "runner") run_as_runner(p) else
+    r <- if (m != "probe") run_as_runner(p, m) else
       run_child(sprintf('sys.source(%s, envir = globalenv())', shQuote(normalizePath(path))), p)
     message("    ", r$result, sprintf(" (%.0f s)", r$secs), if (nzchar(r$detail)) paste0("  ", r$detail) else "")
     if (r$result != "ok") message(paste0("      | ", r$stderr_tail, collapse = "\n"))

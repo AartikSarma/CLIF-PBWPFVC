@@ -43,6 +43,8 @@ crash under each single-library limit, and prints the `--thread_limit` to use (f
 that script on the site's own data under each limit instead. Add `--modes probe,runner` to
 also start it exactly as the runner does (without `--vanilla`, so `~/.Rprofile` and
 `~/.Renviron` load), and `--repeat 5` to run each arm five times for a crash that comes and goes.
+`--modes runner,no_init,no_site,no_environ` starts it as the runner does minus one kind of
+startup file each, and prints what those files change, to find the one behind a crash.
 
 Running a single script by hand (not through the runner) on the Mac still needs the limit
 in the terminal first:
