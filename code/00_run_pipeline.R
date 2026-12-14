@@ -269,7 +269,9 @@ message("[00] Packages synced.\n")
 # project library passes a version check and only fails mid-run, at the first
 # pred_GLIvol() call ("'pred_GLIvol' is not an exported object from 'namespace:rspiro'";
 # seen Dec 2026 in supplement/xsec_crs_channels.R). Scripts 03, 20 and the supplement use
-# pred_GLI, pred_GLIdiff and pred_GLIvol. Stop here, with the fix, rather than mid-run.
+# pred_GLI, pred_GLIdiff and pred_GLIvol. uvr before 0.4.7 caused it (Dec 2026): sync replaced
+# a GitHub-pinned package with a same-version Posit Package Manager binary (uvr issue #300).
+# Stop here, with the fix, rather than mid-run.
 gli_needed <- c("pred_GLI", "pred_GLIdiff", "pred_GLIvol")
 gli_missing <- if (requireNamespace("rspiro", quietly = TRUE))
   setdiff(gli_needed, getNamespaceExports("rspiro")) else gli_needed
@@ -282,10 +284,14 @@ if (length(gli_missing)) {
            else if (!is.null(d$Repository)) d$Repository else "an unknown source",
            ", at ", rspiro_dir)
   }
+  uvr_version <- tryCatch(suppressWarnings(system2("uvr", "--version", stdout = TRUE, stderr = FALSE))[1],
+                          error = function(e) NA_character_)
   stop("rspiro (", rspiro_from, ") lacks ", paste(gli_missing, collapse = ", "),
        ". uvr.lock pins the GitHub build thlytras/rspiro 8d22e84, which has the GLI lung-volume ",
-       "equations; the CRAN release of the same version does not. Reinstall it from the lock: ",
-       "rm -rf .uvr/library/rspiro ~/.uvr/packages/rspiro-* && uvr sync")
+       "equations; the CRAN release of the same version does not. uvr before 0.4.7 installs a ",
+       "same-version binary from Posit Package Manager in place of a GitHub-pinned package (this is ",
+       if (is.na(uvr_version)) "an unknown uvr" else uvr_version, "). Upgrade uvr and reinstall: ",
+       "uvr upgrade && rm -rf .uvr/library/rspiro && uvr sync")
 }
 message("[00] rspiro: GLI spirometry, diffusion and lung-volume equations available.\n")
 
