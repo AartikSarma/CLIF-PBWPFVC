@@ -263,6 +263,37 @@ if (!uvr_library %in% normalizePath(.libPaths()))
 message("[00] Packages synced.\n")
 }
 
+# --- 1b. macOS: one OpenMP runtime per R session ------------------------------
+# uvr's R site profile (R.home("etc")/Rprofile.site, and the one uvr run points R_PROFILE
+# at) loads the running R's own lib/libomp.dylib into every session that reads site files,
+# which is every step below. Packages compiled under another R (data.table, collapse, TMB,
+# glmmTMB, JMbayes2, ...) link that R's libomp by absolute path instead, so the step ends
+# up with two OpenMP runtimes and segfaults ("address 0x8") at its first threaded call.
+# Seen Dec 2026: R 4.6.1 running packages built under R 4.6.0. Stop here, with the fix,
+# rather than in the middle of the run.
+if (on_mac && !identical(Sys.getenv("PBWPFVC_SKIP_OPENMP_CHECK"), "1") && nzchar(Sys.which("otool"))) {
+  own_omp <- normalizePath(file.path(R.home("lib"), "libomp.dylib"), mustWork = FALSE)
+  so_files <- Sys.glob(file.path(.libPaths()[1], "*", "libs", "*.so"))
+  foreign <- character()
+  for (so in so_files) {
+    links <- suppressWarnings(system2("otool", c("-L", shQuote(so)), stdout = TRUE, stderr = FALSE))
+    omp <- trimws(sub(" \\(compat.*$", "", grep("libomp\\.dylib", links, value = TRUE)))
+    omp <- omp[!startsWith(omp, "@") & file.exists(omp)]
+    omp <- omp[normalizePath(omp, mustWork = FALSE) != own_omp]
+    if (length(omp)) foreign[basename(dirname(dirname(so)))] <- omp[1]
+  }
+  if (length(foreign)) {
+    built_with <- unique(sub("^.*/r-versions/([^/]+)/lib/.*$", "\\1", foreign))
+    stop("This is R ", getRversion(), ", but ", length(foreign), " packages in the project library link another R's ",
+         "OpenMP runtime (", paste(unique(foreign), collapse = ", "), "): ", paste(names(foreign), collapse = ", "),
+         ". R's site profile loads this R's own copy as well, and two OpenMP runtimes in one session segfault ",
+         "(\"caught segfault ... address 0x8\"). Run the pipeline on the R they were built with",
+         if (length(built_with) == 1 && grepl("^[0-9.]+$", built_with)) paste0(": uvr r pin ", built_with) else "",
+         " (or reinstall those packages under this R). PBWPFVC_SKIP_OPENMP_CHECK=1 skips this check.")
+  }
+  message("[00] OpenMP: every compiled package uses this R's runtime (", length(so_files), " libraries checked).\n")
+}
+
 # --- 2. Run the numbered pipeline scripts in order ---------------------------
 # Each step is an R script in code/ and the cohort it runs on: gate "1" is the paper's
 # cohort, "0" the ungated one (PBWPFVC_VTPBW_GATE, set for that step only).

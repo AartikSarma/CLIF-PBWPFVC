@@ -23,8 +23,22 @@ On an Apple silicon Mac (M3 Max, macOS 26, R 4.6.1, arrow 26.0.0) scripts 01 and
 `supplement/causal_triangulation.R` and `supplement/xsec_vt_reduction_timing.R` crash R
 with a segfault (`caught segfault ... cause 'invalid permissions'`, no traceback) on
 real-data volumes, and run cleanly when every threaded library is limited to one thread
-before R starts. Each of them uses data.table beside arrow; which library is at fault is
-not yet known.
+before R starts. Each of them uses data.table beside arrow.
+
+The cause (found Dec 14, 2026 with `code/tools/crash_probe.R`): R 4.6.1 was running
+packages that were built under R 4.6.0. Those packages (data.table, collapse, TMB, glmmTMB,
+JMbayes2) link R 4.6.0's `libomp.dylib` by absolute path, while uvr's R site profile loads
+the running R's own `libomp.dylib` into every session that reads site files, which is every
+step the runner starts. Two OpenMP runtimes in one session crash at the first threaded call.
+A `--vanilla` session skips the site profile, so the same script passes there. Run the
+pipeline on the R the packages were built with:
+
+```bash
+uvr r pin 4.6.0      # writes .r-version; uvr run then uses R 4.6.0
+```
+
+The runner now checks this on macOS before any step and stops with that command if the
+project library links another R's OpenMP runtime (`PBWPFVC_SKIP_OPENMP_CHECK=1` skips it).
 
 `00_run_pipeline.R` sets the limit itself, for each step's own R process only
 (`--thread_limit`, default `all` on macOS and `none` elsewhere). Worker processes are not
