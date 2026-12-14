@@ -65,6 +65,19 @@ startup file each, and prints what those files change, to find the one behind a 
 
 Linux needs none of this. Windows is untested.
 
+## rspiro: the GitHub build, not CRAN
+
+The GLI reference equations come from rspiro, pinned in `uvr.lock` to the GitHub commit
+thlytras/rspiro 8d22e84. CRAN's rspiro has the same version number (0.5) but no
+lung-volume equations (`pred_GLIvol`, used for TLC and RV), so a CRAN copy in the project
+library passes uvr's version check and fails only at its first call. The runner checks
+for all three GLI functions after syncing and stops with the fix:
+
+```
+rm -rf .uvr/library/rspiro ~/.uvr/packages/rspiro-*
+uvr sync
+```
+
 ## Pipeline
 
 | Script | Block | What it does | Writes (prefix) |

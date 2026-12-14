@@ -263,6 +263,32 @@ if (!uvr_library %in% normalizePath(.libPaths()))
 message("[00] Packages synced.\n")
 }
 
+# --- 1a. rspiro must be the GitHub build pinned in uvr.lock ---------------------
+# CRAN's rspiro carries the same version number (0.5) as the GitHub commit uvr.lock pins
+# (thlytras/rspiro 8d22e84) but has no GLI lung-volume equations, so a CRAN copy in the
+# project library passes a version check and only fails mid-run, at the first
+# pred_GLIvol() call ("'pred_GLIvol' is not an exported object from 'namespace:rspiro'";
+# seen Dec 2026 in supplement/xsec_crs_channels.R). Scripts 03, 20 and the supplement use
+# pred_GLI, pred_GLIdiff and pred_GLIvol. Stop here, with the fix, rather than mid-run.
+gli_needed <- c("pred_GLI", "pred_GLIdiff", "pred_GLIvol")
+gli_missing <- if (requireNamespace("rspiro", quietly = TRUE))
+  setdiff(gli_needed, getNamespaceExports("rspiro")) else gli_needed
+if (length(gli_missing)) {
+  rspiro_dir <- tryCatch(find.package("rspiro"), error = function(e) NA_character_)
+  rspiro_from <- if (is.na(rspiro_dir)) "not installed" else {
+    d <- packageDescription("rspiro", lib.loc = dirname(rspiro_dir))
+    paste0("version ", d$Version, ", from ",
+           if (!is.null(d$RemoteSha)) paste0("GitHub ", substr(d$RemoteSha, 1, 7))
+           else if (!is.null(d$Repository)) d$Repository else "an unknown source",
+           ", at ", rspiro_dir)
+  }
+  stop("rspiro (", rspiro_from, ") lacks ", paste(gli_missing, collapse = ", "),
+       ". uvr.lock pins the GitHub build thlytras/rspiro 8d22e84, which has the GLI lung-volume ",
+       "equations; the CRAN release of the same version does not. Reinstall it from the lock: ",
+       "rm -rf .uvr/library/rspiro ~/.uvr/packages/rspiro-* && uvr sync")
+}
+message("[00] rspiro: GLI spirometry, diffusion and lung-volume equations available.\n")
+
 # --- 1b. macOS: one OpenMP runtime per R session ------------------------------
 # uvr's R site profile (R.home("etc")/Rprofile.site, and the one uvr run points R_PROFILE
 # at) loads the running R's own lib/libomp.dylib into every session that reads site files,
