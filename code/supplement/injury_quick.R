@@ -16,6 +16,10 @@
 #   AKI       KDIGO stage 2 or renal replacement in 7 days: Cox model of the AKI hazard
 #             (death without AKI censors), same terms
 # Adjustment: none, then age, sex, race and height, each alone.
+# Negative control (2026-12-12): the platelet and creatinine slopes are fitted the same
+# way in the no-support control (never invasively ventilated, indexed at its first
+# hypoxemic room-air / cannula row after ICU admission; followed to escalation or day 7),
+# without the tidal-volume term. No tidal volume, so no strain: gamma should be 0 there.
 # gamma = -b2 is the effect of lambda = log(PBW / alt) at a fixed PBW. Reported per 0.1
 # log units of lambda, in the direction of injury (a falling platelet count and a
 # falling compliance count as injury), with an E-value:
@@ -55,7 +59,11 @@ LABELS <- c(platelets = "Platelets (fall)", creatinine = "Creatinine (rise)", os
             co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)", aki = "AKI (KDIGO 2 / RRT)")
 ADJ <- c(unadjusted = "none", free_age = "age", free_sex = "sex", free_race = "race", free_height = "height")
 alts <- names(INJURY_CANDIDATES)
-designs <- causal_designs(TRUE) %>% filter(design %in% names(ADJ))   # ventilated, on the ventilator
+designs <- causal_designs(TRUE) %>% filter(design %in% names(ADJ)) %>% mutate(arm = "ventilated")   # on the ventilator
+# the same designs in the no-support control, without the dose term
+NEG_CONTROL_MARKERS <- c("platelets", "creatinine")
+designs_ctrl <- designs %>% mutate(arms = list("no support"), formula = sub(" + lv_on", "", formula, fixed = TRUE),
+                                   arm = "no-support control")
 
 patients <- as.data.frame(load_causal_patients(config))
 message("injury_quick [", site, "]: ", sum(patients$vent == 1), " ventilated patients")
@@ -73,7 +81,7 @@ fit_slopes <- function(job) {
   pa <- with_alt(job$patients, job$a)
   dplyr::bind_rows(lapply(seq_len(nrow(job$designs)), function(i) {
     f <- fit_twoterm(job$designs[i, ], pa, job$panel, "gaussian")
-    dplyr::transmute(f, marker = job$m, alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
+    dplyr::transmute(f, marker = job$m, arm = job$designs$arm[i], alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
       b1, se_b1, b2, se_b2, gamma = -job$sign * b2, se_gamma = se_b2, scale = "slope of log marker per day", sigma = job$sigma)
   }))
 }
@@ -81,7 +89,7 @@ fit_aki <- function(job) {
   st <- with_alt(job$states, job$a)
   dplyr::bind_rows(lapply(seq_len(nrow(job$designs)), function(i) {
     f <- fit_aki_twoterm(job$designs[i, ], st, "injury")
-    dplyr::transmute(f, marker = "aki", alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
+    dplyr::transmute(f, marker = "aki", arm = "ventilated", alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
       n_events, b1, se_b1, b2, se_b2, gamma = -b2, se_gamma = se_b2, scale = "log hazard of AKI", sigma = NA_real_)
   }))
 }
@@ -92,17 +100,26 @@ for (m in intersect(markers, c("platelets", "creatinine", "osi", "co2", "complia
   if (is.null(panel) || !nrow(panel)) next
   sign <- INJURY_OUTCOMES$sign[INJURY_OUTCOMES$marker == m]
   vent_on <- panel$phase == "on" & panel$id %in% patients$id[patients$vent == 1]
-  panels[[m]] <- tibble(marker = m, n_patients = n_distinct(panel$id[vent_on]), n_measurements = sum(vent_on))
+  panels[[m]] <- tibble(marker = m, arm = "ventilated", n_patients = n_distinct(panel$id[vent_on]), n_measurements = sum(vent_on))
   sig <- slope_sd(panel[vent_on, , drop = FALSE])
   for (a in alts) jobs[[length(jobs) + 1]] <- list(kind = "slope", m = m, a = a, sign = sign, sigma = sig, panel = panel,
                                                    patients = patients, designs = designs, adj = ADJ)
   message("  ", m, ": ", sum(vent_on), " measurements on the ventilator")
+  if (m %in% NEG_CONTROL_MARKERS && any(patients$vent == 0)) {
+    ctrl_on <- panel$phase == "on" & panel$id %in% patients$id[patients$vent == 0]
+    panels[[paste0(m, "_control")]] <- tibble(marker = m, arm = "no-support control", n_patients = n_distinct(panel$id[ctrl_on]),
+                                              n_measurements = sum(ctrl_on))
+    sig_c <- slope_sd(panel[ctrl_on, , drop = FALSE])
+    for (a in alts) jobs[[length(jobs) + 1]] <- list(kind = "slope", m = m, a = a, sign = sign, sigma = sig_c, panel = panel,
+                                                     patients = patients, designs = designs_ctrl, adj = ADJ)
+    message("  ", m, ": ", sum(ctrl_on), " measurements in the no-support control (negative control)")
+  }
 }
 if ("aki" %in% markers) {
   states <- tryCatch(illness_death_states(patients, load_injury_times(config, patients, "creatinine")),
                      error = function(e) { message("  aki: ", conditionMessage(e)); NULL })
   if (!is.null(states)) {
-    panels[["aki"]] <- tibble(marker = "aki", n_patients = sum(states$eligible & states$arm == "ventilated", na.rm = TRUE),
+    panels[["aki"]] <- tibble(marker = "aki", arm = "ventilated", n_patients = sum(states$eligible & states$arm == "ventilated", na.rm = TRUE),
                               n_measurements = NA_integer_)
     for (a in alts) jobs[[length(jobs) + 1]] <- list(kind = "aki", a = a, states = states, designs = designs, adj = ADJ)
   }
@@ -133,8 +150,11 @@ write_out(res, "")
 write_out(bind_rows(panels), "_panels")
 
 size_label <- function(x) dplyr::recode(x, !!!SURROGATE_SIZES)
+# the control rows sit beside their marker as a column of their own
+CTRL_LABELS <- setNames(paste0(LABELS[NEG_CONTROL_MARKERS], "\nnegative control: no-support"), NEG_CONTROL_MARKERS)
+PANEL_LEVELS <- unlist(lapply(names(LABELS), function(m) c(LABELS[[m]], if (m %in% NEG_CONTROL_MARKERS) CTRL_LABELS[[m]])))
 pd <- res %>% filter(is.finite(effect_01)) %>%
-  mutate(marker = factor(LABELS[marker], levels = LABELS), alt = factor(size_label(alt), levels = size_label(alts)),
+  mutate(marker = factor(ifelse(arm == "ventilated", LABELS[marker], CTRL_LABELS[marker]), levels = PANEL_LEVELS), alt = factor(size_label(alt), levels = size_label(alts)),
          adjustment = factor(adjustment, levels = rev(unname(ADJ))),
          # AKI on the hazard-ratio scale, the slopes as the change in the daily slope (x 100: % per day)
          est = ifelse(marker == LABELS[["aki"]], exp(effect_01), 100 * effect_01),
@@ -146,7 +166,8 @@ p <- ggplot(pd, aes(x = est, y = adjustment, xmin = lo, xmax = hi)) +
   facet_grid(alt ~ marker, scales = "free_x") +   # each marker its own x scale
   labs(x = "per 0.1 log units of lambda at a fixed PBW, toward injury (95% CI). Markers: change in the daily slope of the log marker (% per day). AKI: hazard ratio",
        y = "adjustment", title = "Organ injury: does PBW's error against each size predict injury? (no joint model; preliminary)",
-       subtitle = "Ventilated patients, on the ventilator to day 7. Right of the line = more injury where PBW over-states this size. E-value for the point estimate (and CI).") +
+       subtitle = paste("Ventilated patients, on the ventilator to day 7. Right of the line = more injury where PBW over-states this size. E-value for the point estimate (and CI).",
+                        "Negative-control columns: never-ventilated, hypoxemic no-support control (no tidal volume, so no strain), to escalation or day 7.", sep = "\n")) +
   theme_bw(base_size = 9)
-ggsave(file.path(out_dir, paste0("injury_quick_fig_", site, ".png")), p, width = 17, height = 11, dpi = 150)
+ggsave(file.path(out_dir, paste0("injury_quick_fig_", site, ".png")), p, width = 21, height = 11, dpi = 150)
 message("injury_quick [", site, "]: done in ", round(as.numeric(difftime(Sys.time(), t_start, units = "mins")), 1), " min -> ", out_dir)

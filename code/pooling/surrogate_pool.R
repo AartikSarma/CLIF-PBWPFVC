@@ -76,14 +76,14 @@ if (nrow(h2h)) {
 }
 
 # per-site and pooled forest for the primary readings
-prim <- c("primary (given log VT)", "all minimal support", "ventilated vs control")
+prim <- c("primary (given log VT)", "all minimal support")   # the vent vs control death model was dropped (2026-12-12)
 fp <- bind_rows(
   est %>% filter(model %in% prim, adjustment %in% c("none", "age")) %>%
     transmute(channel, model, alt, adjustment, who = site, b2, lo = b2 - 1.96 * se_b2, hi = b2 + 1.96 * se_b2),
   pooled %>% filter(model %in% prim, adjustment %in% c("none", "age"), term == "b2 (log alternative)") %>%
     transmute(channel, model, alt, adjustment, who = "pooled (common effect)", b2 = ce, lo = ce_lo, hi = ce_hi)) %>%
   mutate(who = factor(who, levels = rev(c(sites, "pooled (common effect)"))),
-         alt = factor(alt, levels = c("pfvc", "pfvc_age25", "pva", "ptlc")))
+         alt = factor(alt, levels = c("pfvc", "pfvc_age25", "pva", "ptlc", "pfvc_gl", "pfvc_gl_age25")))
 p <- ggplot(fp, aes(x = b2, y = who, xmin = lo, xmax = hi, colour = adjustment)) +
   geom_vline(xintercept = 0, colour = "grey50") + geom_vline(xintercept = 1, linetype = 2, colour = "grey50") +
   geom_pointrange(position = position_dodge(width = 0.5), size = 0.25) +

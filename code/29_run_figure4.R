@@ -32,10 +32,10 @@
 #                                                is in both arms (03 drops from the control
 #                                                every patient of the ICU-admission arm)
 #             no support, hypoxemic at the index (index SF < 315, the ventilated
-#                                                cohort's own gate), read at the ventilated severity:
-#                                                the arms then differ in ventilation, not
-#                                                hypoxemia (27 writes its DiD separately;
-#                                                HYPOXEMIC_CONTROL_MARKERS, the control's markers by default)
+#                                                cohort's own gate): since 2026-12-12 this is
+#                                                the control's own definition, so the arm is
+#                                                the control arm above and is off by default
+#                                                (HYPOXEMIC_CONTROL_MARKERS)
 #             ventilated, without the lags       (sensitivity: the full ventilated cohort
 #                                                without the previous-day SF and pressor
 #                                                terms; NOLAG_MARKERS and creatinine)
@@ -66,14 +66,10 @@
 #   2 panels    three 7-day panels: the ventilated cohort on the index clock, the
 #               ventilated patients on IMV at ICU admission on the icu clock, and the
 #               no-support cohort on the icu clock
-#   2b contrast the ventilated-vs-control mortality contrasts, which need both cohorts and
-#               the control's panel but no fit: supplement/xsec_strain_invariance.R,
-#               xsec_mortality_channel_equality.R and xsec_pfvc_age_control.R (60-day
-#               death with controls censored at any escalation against each control, also the checks figure's
-#               mortality rows). Each runs on the gated and the ungated ventilated cohort
-#               (final/supplement/, final/ungated/supplement/), and the last two each
-#               with and without VT/PBW in the ventilated arm's models (novtpbw/
-#               subfolders; xsec_strain_invariance.R fits both dose versions itself)
+#   2b (dropped 2026-12-12) the ventilated-vs-control death contrasts
+#               (xsec_strain_invariance.R, xsec_mortality_channel_equality.R,
+#               xsec_pfvc_age_control.R) and the checks figure's death rows: death is
+#               read in the ventilated cohort only
 #   3 anchors   the severity-anchor distributions of both cohorts, and the ventilated
 #               mean anchor per marker (final/injury/jm_severity_anchor_mean_*), both
 #               on the icu clock
@@ -124,8 +120,8 @@
 #               25 + lambda (log PFVC - log PFVC at 25), lambda in LAMBDA_GRID, on the
 #               whole ungated cohort; tables jm_control_did_lambda<NNN>_lmeonly_7d_*
 #   8e flexible severity  supplement/xsec_dml_contrast.R on the gated and the ungated
-#               cohort: the ventilated-minus-control contrast for mortality and the
-#               platelet and creatinine slopes with severity entered by double machine
+#               cohort: the ventilated-minus-control contrast for the platelet and
+#               creatinine slopes (no longer mortality) with severity entered by double machine
 #               learning and with overlap weights (dml_contrast_*, dml_overlap_*). DML (1;
 #               0 skips it)
 # Fits already on disk with the same chain settings are reused, so a rerun after a
@@ -155,8 +151,8 @@
 #   can need 60-100 GB: lower PAR on a smaller machine), MARKERS, CONTROL_MARKERS, CREATININE (1; 0 skips it),
 #   MEASUREMENT_CHECK (1; 0 skips step 5b),
 #   HYPOXEMIC_CONTROL_MARKERS (the hypoxemic
-#   control arm, CONTROL_MARKERS by default, with creatinine as in the other arms; empty
-#   skips it), NOLAG_MARKERS (the sensitivity without the lags, "platelets,osi"
+#   control arm; empty by default, since the control is itself hypoxemic and the arm
+#   would repeat it), NOLAG_MARKERS (the sensitivity without the lags, "platelets,osi"
 #   by default, with creatinine as in the other arms; empty skips it),
 #   CHANNEL_MARKERS (step 7, platelets by default; empty skips it),
 #   FORCE_BUILD, FORCE_PANEL.
@@ -182,7 +178,11 @@ knob_or_skip <- function(name, default) Sys.getenv(name, unset = default)
 
 MARKERS                   <- knob("MARKERS", "osi,sf,any_pressor,pressor_dose,platelets")   # creatinine runs on its own, with RRT as a third cause
 CONTROL_MARKERS           <- knob("CONTROL_MARKERS", "any_pressor,platelets")   # the on/off part, never the dose
-HYPOXEMIC_CONTROL_MARKERS <- knob_or_skip("HYPOXEMIC_CONTROL_MARKERS", CONTROL_MARKERS)   # the hypoxemic control arm
+# The no-support control is itself hypoxemic since 2026-12-12 (index: the first room-air /
+# cannula row with SF < 315 after ICU admission; never invasively ventilated), so the
+# SF < 315 band selects the same patients as the main control arm: the separate arm is
+# off by default. Set HYPOXEMIC_CONTROL_MARKERS to refit it (it equals the control arm).
+HYPOXEMIC_CONTROL_MARKERS <- knob_or_skip("HYPOXEMIC_CONTROL_MARKERS", "")   # the hypoxemic control arm (off: same as the control)
 NOLAG_MARKERS             <- knob_or_skip("NOLAG_MARKERS", "platelets,osi")     # the sensitivity without the lags
 CHANNEL_MARKERS           <- knob_or_skip("CHANNEL_MARKERS", "platelets")             # step 7, the channel breakdown (supplement)
 UNGATED_MARKERS           <- knob_or_skip("UNGATED_MARKERS", CONTROL_MARKERS)         # step 8, the ungated cohort's LME fits
@@ -231,7 +231,9 @@ if (!DRY) {
   message("logs -> ", LOG_DIR)
   # the steps are child Rscripts, which see the project library only if this process does
   uvr_library <- normalizePath(".uvr/library", mustWork = FALSE)
-  if (!identical(system2("uvr", "sync"), 0L)) stop("uvr sync failed")
+  # PBWPFVC_SKIP_SYNC=1 (as in 00_run_pipeline.R): an offline machine whose project
+  # library is already installed skips the sync
+  if (!identical(Sys.getenv("PBWPFVC_SKIP_SYNC"), "1") && !identical(system2("uvr", "sync"), 0L)) stop("uvr sync failed")
   if (!uvr_library %in% normalizePath(.libPaths()))
     stop("The project library ", uvr_library, " is not on the library path. ",
          "Launch the script with: uvr run code/29_run_figure4.R")
@@ -358,21 +360,9 @@ build_panel("imv",       INTERMEDIATE)                              # index cloc
 build_panel("imv",       INTERMEDIATE, ICU_CLOCK)                   # icu clock: ventilated on IMV at ICU admission
 build_panel("nosupport", file.path(INTERMEDIATE, "controls", "nosupport"), ICU_CLOCK)   # icu clock: the control
 
-# ---- 2b the ventilated-vs-control mortality contrasts: both cohorts and the control's
-#      icu-clock panel, no fit. Gated and ungated ventilated cohort; channel equality and
-#      the age control also with and without VT/PBW in the ventilated arm (novtpbw/).
-#      The age control's gated run with VT/PBW is the checks figure's mortality rows (step 6).
-for (gate in c("1", "0")) {
-  gate_env <- if (gate == "0") UNGATED else character(0)
-  gate_tag <- if (gate == "0") "_ungated" else ""
-  run_step(paste0("strain_invariance", gate_tag), "code/supplement/xsec_strain_invariance.R", "imv", gate_env)
-  for (with_vtpbw in c("1", "0")) {
-    step_env <- c(gate_env, PBWPFVC_DID_VTPBW = with_vtpbw)
-    dose_tag <- if (with_vtpbw == "0") "_novtpbw" else ""
-    run_step(paste0("channel_equality", gate_tag, dose_tag), "code/supplement/xsec_mortality_channel_equality.R", "imv", step_env)
-    run_step(paste0("mortality_contrast", gate_tag, dose_tag), "code/supplement/xsec_pfvc_age_control.R", "imv", step_env)
-  }
-}
+# ---- 2b (dropped 2026-12-12) the ventilated-vs-control death contrasts
+#      (xsec_strain_invariance.R, xsec_mortality_channel_equality.R and
+#      xsec_pfvc_age_control.R) are no longer run: death is read in the ventilated cohort only.
 
 # ---- 3 anchors
 # creatinine is always anchored, even with CREATININE=0, so a missing creatinine centre
@@ -456,8 +446,6 @@ if (MEASUREMENT_CHECK) {
 # figure rows are fixed; changing MARKERS does not change them (a marker with no fit
 # on disk is left out of the figure)
 FIG_MARKERS <- paste0("platelets", if (CREATININE) ",creatinine", ",any_pressor,pressor_dose,osi,sf")
-# the checks figure's mortality rows (death against each control) come from step 2b's
-# gated mortality_contrast
 run_step("comparison", "code/27_control_comparison.R")
 run_step("figure", "code/24_biotrauma_figures.R", "imv",
          c(PBWPFVC_JM_WITH_RRT = "1", PBWPFVC_FIG_MARKERS = FIG_MARKERS))
@@ -564,7 +552,7 @@ if (nzchar(UNGATED_MARKERS)) {
   }
 }
 
-# ---- 8e flexible severity: the mortality and marker-slope contrasts with severity
+# ---- 8e flexible severity: the marker-slope contrasts with severity
 #      entered by double machine learning and by overlap weights. Both cohorts' icu-clock
 #      panels are needed; build_panel() keeps those already up to date.
 if (DML) {

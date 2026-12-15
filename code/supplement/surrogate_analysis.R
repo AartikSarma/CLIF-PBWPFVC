@@ -17,10 +17,10 @@
 #   surrogate_compliance_<site>.csv         T4 log Crs (primary, conditioned on log VT; naive; healthier lungs)
 #   surrogate_psv_<site>.csv                T5 pressure-support tidal volume (all; by PS level)
 #   surrogate_elastance_<site>.csv          T6 demographic gradients of log(Ers x size)
-#   surrogate_mortality_<site>.csv          T7 death, ventilated only and ventilated vs control, with E-values
+#   surrogate_mortality_<site>.csv          T7 death, ventilated only (supporting), with E-values
 #   surrogate_benchmark_<site>.csv          T7b the observed demographic RRs beside the E-values
 #   surrogate_headtohead_<site>.csv         T7c every pair of alternatives in one model (amendment 1)
-#   surrogate_negative_control_<site>.csv   T8 index creatinine and platelets
+#   surrogate_negative_control_<site>.csv   T8 index creatinine and platelets, ventilated and no-support control
 #   surrogate_dosing_<site>.csv             T9 the site's tidal-volume dosing rule
 #   surrogate_coupling_<site>.csv           the coefficient on log VT in log Crs (0 = dP follows VT)
 #   surrogate_co2_<site>.csv                T10 CO2 clearance (exploratory)
@@ -55,6 +55,14 @@ write_out <- function(x, name, group_estimates = character()) {
   readr::write_csv(x, file.path(out_dir, paste0("surrogate_", name, "_", site, ".csv"))); invisible(x) }
 save_fig <- function(p, name, w = 10, h = 6) ggsave(file.path(out_dir, paste0("surrogate_", name, "_", site, ".png")), p, width = w, height = h, dpi = 150)
 alts <- names(SURROGATE_SIZES)
+missing_sizes <- setdiff(alts, names(raw))
+if (length(setdiff(missing_sizes, SENSITIVITY_SIZES)))
+  stop("analysis_surrogate.parquet lacks ", paste(setdiff(missing_sizes, SENSITIVITY_SIZES), collapse = ", "), "; rerun surrogate_extract.R")
+if (length(missing_sizes)) {
+  message("surrogate_analysis: the sensitivity size(s) ", paste(missing_sizes, collapse = ", "),
+          " are not in analysis_surrogate.parquet (built before 2026-12-12); skipped. Rebuild scripts 01-03 and surrogate_extract.R for them.")
+  alts <- setdiff(alts, missing_sizes)
+}
 adjs <- names(SURROGATE_ADJUSTMENTS)
 size_label <- function(x) dplyr::recode(x, pbw = "PBW", !!!SURROGATE_SIZES)
 grid_fit <- function(data, outcome, base, family = "gaussian", expect_b2 = NA_real_, adj_set = adjs, label = NA_character_)
@@ -209,27 +217,9 @@ if ("psv" %in% blocks) {
 if ("mortality" %in% blocks) {
   base_mort <- "log_vt + zlsf"
   mv <- grid_fit(vent, "deceased", base_mort, family = "binomial", label = "ventilated only")
-  # ventilated against the no-support control: the ventilation-specific size terms
-  dd <- bind_rows(vent, ctrl) %>% mutate(v = as.integer(cohort == "vent"),
-                                          vt_c = ifelse(v == 1, log(tidal_volume_set) - mean(log(tidal_volume_set[v == 1]), na.rm = TRUE), 0))
-  fit_did <- function(a, adj) {
-    adj_t <- c(none = "", age = " + v * ns(age, 4)")[[adj]]
-    x <- dd %>% mutate(log_alt = log(.data[[a]]), lambda = log_pbw - log_alt)
-    f <- stats::as.formula(paste0("deceased ~ v * (log_pbw + log_alt + zlsf) + vt_c", adj_t))
-    fit <- suppressWarnings(stats::glm(f, data = x, family = stats::binomial()))
-    cf <- stats::coef(fit); V <- stats::vcov(fit); k <- c("v:log_pbw", "v:log_alt")
-    se <- sqrt(diag(V[k, k])); g <- -cf[[k[2]]]
-    lam_sd <- stats::sd(stats::resid(stats::lm(stats::as.formula(paste0("lambda ~ log_pbw", if (adj == "age") " + ns(age, 4)" else "")), data = x[x$v == 1, ])))
-    r01 <- approx_rr(g, se[[2]], 0.1, "binomial"); rsd <- approx_rr(g, se[[2]], lam_sd, "binomial")
-    e01 <- evalue_with_ci(r01[["rr"]], r01[["lo"]], r01[["hi"]]); esd <- evalue_with_ci(rsd[["rr"]], rsd[["lo"]], rsd[["hi"]])
-    tibble(model = "ventilated vs control", outcome = "deceased", alt = a, adjustment = adj, n = stats::nobs(fit),
-           b1 = cf[[k[1]]], se_b1 = se[[1]], b2 = cf[[k[2]]], se_b2 = se[[2]], cov_b1b2 = V[k[1], k[2]],
-           p_b1_zero = 2 * stats::pnorm(-abs(cf[[k[1]]] / se[[1]])), p_b2_zero = 2 * stats::pnorm(-abs(cf[[k[2]]] / se[[2]])),
-           sum_b = sum(cf[k]), gamma = g, se_gamma = se[[2]], lambda_resid_sd = lam_sd, n_events = sum(x$deceased == 1),
-           rr_01 = r01[["rr"]], e_01 = e01$e_est, e_01_ci = e01$e_ci, rr_sd = rsd[["rr"]], e_sd = esd$e_est, e_sd_ci = esd$e_ci)
-  }
-  md <- purrr::map_dfr(alts, function(a) purrr::map_dfr(c("none", "age"), function(j) fit_did(a, j)))
-  mort <- bind_rows(mv, md) %>% mutate(site = site, .before = 1)
+  # The ventilated vs control difference-in-differences death model was dropped
+  # (2026-12-12): death is read in the ventilated cohort only, as supporting evidence.
+  mort <- mv %>% mutate(site = site, .before = 1)
   write_out(mort, "mortality")
   bench <- bind_rows(demographic_benchmark(vent, "deceased", base_mort, "binomial") %>% mutate(model = "ventilated only"),
                      demographic_benchmark(vm_or_vent <- vent %>% filter(!is.na(crs), crs > 0) %>% mutate(log_crs = log(crs)),
@@ -246,8 +236,8 @@ if ("mortality" %in% blocks) {
     scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.3), guide = "none") +
     facet_grid(model ~ alt) + scale_x_log10() +
     labs(x = "odds ratio of death per 0.1 log units of lambda at a fixed PBW (95% CI); E-value for RR ~ sqrt(OR)", y = "adjustment",
-         title = "Mortality: does PBW's error against each size predict death?") + theme_bw(base_size = 9)
-  save_fig(p5, "fig7_mortality", 14, 7)
+         title = "Mortality (ventilated only; supporting): does PBW's error against each size predict death?") + theme_bw(base_size = 9)
+  save_fig(p5, "fig7_mortality", 14, 4.5)
 }
 
 # ---- T7c head-to-head between the alternatives (amendment 1) ------------------------
@@ -258,7 +248,7 @@ if ("headtohead" %in% blocks) {
     list(model = "compliance (given log VT)", d = vm2, y = "log_crs", base = "log_vt + peep_set + zlsf + ns(bmi, 3)", fam = "gaussian"),
     list(model = "pressure-support VT", d = vp2, y = "log_psv", base = "psv_ps + psv_peep", fam = "gaussian"),
     list(model = "mortality, ventilated", d = vent, y = "deceased", base = "log_vt + zlsf", fam = "binomial"))
-  h2h <- purrr::map_dfr(specs, function(sp) purrr::map_dfr(alt_pairs(), function(pr) purrr::map_dfr(c("none", "age"), function(j)
+  h2h <- purrr::map_dfr(specs, function(sp) purrr::map_dfr(Filter(function(pr) all(pr %in% alts), alt_pairs()), function(pr) purrr::map_dfr(c("none", "age"), function(j)
     fit_head_to_head(sp$d, sp$y, pr[1], pr[2], j, sp$base, sp$fam) %>% mutate(model = sp$model, .before = 1)))) %>%
     mutate(site = site, .before = 1)
   write_out(h2h, "headtohead")
@@ -268,7 +258,10 @@ if ("headtohead" %in% blocks) {
 if ("other" %in% blocks) {
   nc <- bind_rows(
     grid_fit(vent %>% filter(creatinine > 0) %>% mutate(y = log(creatinine)), "y", "zlsf", adj_set = c("none", "age"), label = "log creatinine (index)"),
-    grid_fit(vent %>% filter(platelet_count > 0) %>% mutate(y = log(platelet_count)), "y", "zlsf", adj_set = c("none", "age"), label = "log platelets (index)")) %>%
+    grid_fit(vent %>% filter(platelet_count > 0) %>% mutate(y = log(platelet_count)), "y", "zlsf", adj_set = c("none", "age"), label = "log platelets (index)"),
+    # the no-support control (never invasively ventilated): no tidal volume, so no strain
+    grid_fit(ctrl %>% filter(creatinine > 0) %>% mutate(y = log(creatinine)), "y", "zlsf", adj_set = c("none", "age"), label = "log creatinine (index), no-support control"),
+    grid_fit(ctrl %>% filter(platelet_count > 0) %>% mutate(y = log(platelet_count)), "y", "zlsf", adj_set = c("none", "age"), label = "log platelets (index), no-support control")) %>%
     mutate(site = site, .before = 1)
   write_out(nc, "negative_control")
   dosing <- purrr::map_dfr(c("pbw", alts), function(s) {

@@ -8,7 +8,7 @@
 # and fits the primary models of surrogate_analysis.R on every alternative:
 #   compliance  primary (given log VT); none and age
 #   psv         all minimal support; none and age
-#   mortality   ventilated only (age), ventilated vs control (none)
+#   mortality   ventilated only (age); the vent vs control death model was dropped (2026-12-12)
 # What the right answer is, when the analysis alternative is the truth:
 #   compliance, psv   b1 = 0, b2 = 1
 #   mortality         b1 = 0, b2 = -strain effect (death_strain), given log VT
@@ -46,8 +46,6 @@ one_rep <- function(job) {
   vent <- d[d$cohort == "vent", ]
   vm <- vent %>% filter(!is.na(crs), crs > 0) %>% mutate(log_crs = log(crs))
   vp <- vent %>% filter(!is.na(psv_vt)) %>% mutate(log_psv = log(psv_vt))
-  dd <- d %>% mutate(v = as.integer(cohort == "vent"),
-                     vt_c = ifelse(v == 1, log_vt - mean(log_vt[v == 1]), 0))
   res <- list()
   for (a in names(SURROGATE_SIZES)) {
     for (adj in c("none", "age")) {
@@ -55,12 +53,6 @@ one_rep <- function(job) {
       res[[length(res) + 1]] <- fit_two_size(vp, "log_psv", a, adj, "psv_ps + psv_peep") %>% mutate(model = "psv")
     }
     res[[length(res) + 1]] <- fit_two_size(vent, "deceased", a, "age", "log_vt + zlsf", "binomial") %>% mutate(model = "mortality, ventilated")
-    x <- dd %>% mutate(log_alt = log(.data[[a]]))
-    fit <- suppressWarnings(stats::glm(deceased ~ v * (log_pbw + log_alt + zlsf) + vt_c, data = x, family = stats::binomial()))
-    cf <- stats::coef(fit); V <- stats::vcov(fit); k <- c("v:log_pbw", "v:log_alt")
-    res[[length(res) + 1]] <- tibble(outcome = "deceased", alt = a, adjustment = "none", n = stats::nobs(fit),
-                                     b1 = cf[[k[1]]], se_b1 = sqrt(V[k[1], k[1]]), b2 = cf[[k[2]]], se_b2 = sqrt(V[k[2], k[2]]),
-                                     model = "mortality, vent vs control")
   }
   est <- bind_rows(res) %>% select(model, alt, adjustment, n, b1, se_b1, b2, se_b2) %>%
     mutate(site = job$site, truth = job$truth, rep = job$rep)
@@ -81,7 +73,7 @@ if (WORKERS > 1) {
   cl <- parallel::makePSOCKcluster(WORKERS)
   on.exit(parallel::stopCluster(cl), add = TRUE)
   parallel::clusterEvalQ(cl, { Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1"); suppressPackageStartupMessages({ library(dplyr); library(splines) }); NULL })
-  parallel::clusterExport(cl, c("natives", "one_rep", "plant", "SITE_SPECS", "PLANT_DEFAULTS", "SURROGATE_SIZES", "SURROGATE_ADJUSTMENTS",
+  parallel::clusterExport(cl, c("natives", "one_rep", "plant", "SITE_SPECS", "PLANT_DEFAULTS", "SURROGATE_SIZES", "SENSITIVITY_SIZES", "SURROGATE_ADJUSTMENTS",
                                 "REFUSED_ADJUSTMENTS", "adjustment_terms", "fit_two_size", "approx_rr", "evalue_with_ci", "evalue_rr",
                                 "round10", "z", "IDENTIFIABLE_SD", "size_ok", "fit_head_to_head", "h2h_verdict", "alt_pairs"))
   out <- parallel::parLapplyLB(cl, jobs, one_rep)

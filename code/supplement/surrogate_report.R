@@ -82,7 +82,7 @@ ev_table <- function(tab, models, adj_keep = c("none", "age", "sex", "height")) 
             `gamma (95% CI)` = ci(gamma, se_gamma),
             `E per 0.1 lambda (CI)` = sprintf("%.2f (%.2f)", e_01, e_01_ci),
             `E per SD lambda (CI)` = sprintf("%.2f (%.2f)", e_sd, e_sd_ci), `SD lambda` = f3(lambda_resid_sd))
-pooled_table <- function(label, channel_, models, adj_keep = c("none", "age", "sex", "height", "race", "age_race")) {
+pooled_table <- function(label, channel_, models, adj_keep = c("none", "age", "sex", "height", "race")) {
   f <- file.path(root, "All sites", "surrogate", label, paste0("surrogate_pooled_", label, ".csv"))
   if (!file.exists(f)) return(NULL)
   readr::read_csv(f, show_col_types = FALSE) %>% filter(channel == channel_, model %in% models, adjustment %in% adj_keep,
@@ -137,9 +137,9 @@ f <- fig(sites[length(sites)], "fig5_psv"); if (!is.null(f)) md <- c(md, sprintf
 
 # ---- 6 mortality ----
 mort <- rds(sites, "mortality")
-md <- c(md, "## 6. Mortality (triangulation; confounded by age)", "",
-        "Ventilated only: logistic death on log PBW and log alt, log VT and severity. Ventilated vs control: the ventilation-specific terms against the no-support cohort. gamma = -b2 is the error's log-odds per log unit at a fixed PBW; OR per 0.1 log units of lambda; E-values use RR ~ sqrt(OR). Beside them, the observed RR of each demographic (Table 6b): an unmeasured confounder needs only an association of that order with death, because lambda is an exact function of the demographics.", "")
-if (!is.null(mort)) md <- c(md, "**Table 6.** Per site: unadjusted, and adjusted for age, sex or height one at a time (race and age + race are pooled in Table 6c).", "",
+md <- c(md, "## 6. Mortality (supporting; ventilated only; confounded by age)", "",
+        "Ventilated only: logistic death on log PBW and log alt, log VT and severity (z log S/F on the scale shared with the control). The ventilated vs control difference-in-differences death model was dropped (2026-12-12). gamma = -b2 is the error's log-odds per log unit at a fixed PBW; OR per 0.1 log units of lambda; E-values use RR ~ sqrt(OR). Beside them, the observed RR of each demographic (Table 6b): an unmeasured confounder needs only an association of that order with death, because lambda is an exact function of the demographics.", "")
+if (!is.null(mort)) md <- c(md, "**Table 6.** Per site: unadjusted, and adjusted for age, sex or height one at a time (race is pooled in Table 6c).", "",
   kable(mort %>% filter(adjustment %in% c("none", "age", "sex", "height")) %>%
           transmute(site, model, alt = lab[alt], adjustment, deaths = mask_small(n_events),
                     `OR per 0.1 lambda` = ifelse(is.na(gamma), "", sprintf("%.2f (%.2f, %.2f)", exp(0.1 * gamma), exp(0.1 * (gamma - 1.96 * se_gamma)), exp(0.1 * (gamma + 1.96 * se_gamma)))),
@@ -148,7 +148,7 @@ if (!is.null(mort)) md <- c(md, "**Table 6.** Per site: unadjusted, and adjusted
 bench <- rds(c(sites, natives), "benchmark")
 if (!is.null(bench)) md <- c(md, "**Table 6b.** Observed benchmark RR per SD (age, height) or per group (female, Black).", "",
   kable(bench %>% mutate(rr = f2(rr)) %>% pivot_wider(names_from = demographic, values_from = rr)), "")
-for (p in pools) { t <- pooled_table(p, "mortality", c("ventilated only", "ventilated vs control"), c("none", "age", "sex", "height", "race", "age_race"))
+for (p in pools) { t <- pooled_table(p, "mortality", "ventilated only", c("none", "age", "sex", "height", "race"))
   if (!is.null(t)) md <- c(md, sprintf("**Table 6c (%s, pooled; b2 = -gamma).**", p), "", kable(t), "") }
 f <- fig(sites[1], "fig7_mortality"); if (!is.null(f)) md <- c(md, sprintf("![mortality](%s)", f), "")
 
@@ -171,7 +171,7 @@ for (p in pools) {
 
 md <- c(md, "## 8. Other triangulation", "")
 nc <- rds(sites, "negative_control")
-if (!is.null(nc)) md <- c(md, "**Table 7a. Negative-control outcomes** (index creatinine and platelets; sizes should carry no exponent).", "",
+if (!is.null(nc)) md <- c(md, "**Table 7a. Negative-control outcomes** (index creatinine and platelets, in the ventilated cohort and in the never-ventilated, hypoxemic no-support control; sizes should carry no exponent). The platelet and creatinine slopes in the control are in injury_quick.", "",
   kable(coef_table(nc, unique(nc$model), "none") %>% select(-`p(b2=1)`)), "")
 dz <- rds(c(sites), "dosing")
 if (!is.null(dz)) md <- c(md, "**Table 7b. Dosing rule**: slope of log set VT on log size (1 = per-kg dosing by that size; 0 = fixed volume).", "",
@@ -192,9 +192,9 @@ if (length(truths)) {
     f <- file.path(root, "All sites", "surrogate", t, paste0("surrogate_pooled_h2h_", t, ".csv"))
     if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(truth = t) else NULL }))
   md <- c(md, "## 10. Different planted truths (synthetic only)", "",
-          "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (common effect), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). PBW is the biased surrogate in every world and is never the truth. The analysis alternative that is the truth should read 0 / 1 (mechanics) or 0 / -1.5 (mortality); a different alternative shows how far it misses.", "")
+          "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (common effect), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). PBW is the biased surrogate in every world and is never the truth. The analysis alternative that is the truth should read 0 / 1 (mechanics); a different alternative shows how far it misses.", "")
   if (nrow(pt)) md <- c(md, "**Table 10a.**", "",
-    kable(pt %>% filter(adjustment == "none", model %in% c("primary (given log VT)", "all minimal support", "ventilated vs control"),
+    kable(pt %>% filter(adjustment == "none", model %in% c("primary (given log VT)", "all minimal support"),
                         term %in% c("b1 (log PBW)", "b2 (log alternative)")) %>%
             mutate(term = ifelse(grepl("^b1", term), "b1", "b2")) %>% select(truth, model, alt, term, ce) %>%
             pivot_wider(names_from = term, values_from = ce) %>%

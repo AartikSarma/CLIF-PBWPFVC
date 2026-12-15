@@ -240,14 +240,25 @@ first_support <- rs_dev %>% group_by(hospitalization_id) %>%
             first_adv = suppressWarnings(min(t[is_imv | is_niv])), first_nosup = suppressWarnings(min(t[is_nosup])),
             .groups = "drop")
 niv_ids   <- first_support %>% filter(is.finite(first_niv), !is.finite(first_imv) | first_niv < first_imv) %>% pull(hospitalization_id)
-# no-support control: a room-air / nasal-cannula row before any advanced support
-nosup_ids <- first_support %>% filter(is.finite(first_nosup), !is.finite(first_adv) | first_nosup < first_adv) %>% pull(hospitalization_id)
+# no-support control: a room-air / nasal-cannula row before any advanced support, and
+# no invasive ventilation (device imv or a set tidal volume) at any point in the stay.
+# The hypoxemia gate (SF < 315 on room air / cannula after ICU admission) is applied
+# at the index in script 03.
+nosup_ids <- first_support %>%
+  filter(is.finite(first_nosup), !is.finite(first_adv) | first_nosup < first_adv, !is.finite(first_imv)) %>%
+  pull(hospitalization_id)
 cohort_ids <- switch(config$cohort, imv = imv_ids, niv = niv_ids, nosupport = nosup_ids)
 cohort_rule <- switch(config$cohort,
   imv = "No invasive ventilation with set tidal volume",
   niv = "No HFNC / non-invasive ventilation as the first advanced support",
-  nosupport = "No room-air / nasal-cannula period before any advanced support")
+  nosupport = "No room-air / nasal-cannula period before any advanced support, or invasive ventilation in the stay")
 attrition_steps <- attrition_steps_for(config$cohort)   # step labels (utils/attrition_log.R)
+# The control's labels changed with the hypoxemic, never-ventilated definition; they are
+# set here rather than in utils/ so that every cached cohort is not invalidated.
+if (config$cohort == "nosupport") {
+  attrition_steps[3] <- "Room air or nasal cannula before any advanced support; never invasively ventilated"
+  attrition_steps[6] <- "Hypoxemic (SF < 315) on room air or nasal cannula after ICU admission, before any advanced support"
+}
 
 cohort_patient_and_hospitalization_ids <- clif_hospitalization %>%
   filter(in_age_range(age_at_admission)) %>% # adults under 90 (AGE_MIN, AGE_MAX in utils/config.R)
