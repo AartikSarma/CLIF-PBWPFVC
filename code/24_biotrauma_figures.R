@@ -7,14 +7,16 @@
 #   biotrauma_fig_main_{tag}.pdf   THE figure, for a window with three or more
 #       horizons (the 7-day run): one row per marker, the contrast toward injury
 #       from hour 0 to the end of the window; the rate per day in every arm (the
-#       two no-support controls at the ventilated severity, the ventilated patients
-#       on IMV at ICU admission, and ventilated all),
+#       no-support control at the ventilated severity: hypoxemic on room air or nasal
+#       cannula after ICU admission, never invasively ventilated; the ventilated
+#       patients on IMV at ICU admission; and ventilated all),
 #       adjusted beside unadjusted; and the posterior probability of harm by day
 #   biotrauma_fig_checks_{tag}.pdf   the pfvc form's unrestricted run: every
-#       outcome against each control (every no-support patient, and the no-support
-#       patients hypoxemic at the index), the ventilated side being the patients on
-#       IMV at ICU admission: the markers' difference-in-differences, and 60-day death
-#       with controls censored at any escalation (supplement/xsec_pfvc_age_control.R); then the ventilated
+#       marker against the control (and against the separate hypoxemic arm when
+#       HYPOXEMIC_CONTROL_MARKERS refits it; since 2026-12-12 the control is itself
+#       hypoxemic), the ventilated side being the patients on IMV at ICU admission:
+#       the markers' difference-in-differences (the ventilated-vs-control death rows
+#       were dropped 2026-12-12; death is read in the ventilated cohort only); then the ventilated
 #       rate with and without the previous-day SF and pressor terms (nolag_ tables);
 #       and each marker's ventilated divergence from the joint model beside the
 #       longitudinal model alone (jm_lme_check_ tables)
@@ -28,13 +30,15 @@
 # the hazard-link convergence is reported (hazard_rhat, printed in the row labels) and
 # read with the longitudinal-only comparison, the checks figure's last panel.
 #
-# Both differences-in-differences are drawn in the checks figure and pooled: the
-# hypoxemic one (SF < 315) isolates ventilation, the all-patients one is the larger sample.
+# The control is hypoxemic (SF < 315) and never ventilated since 2026-12-12, so its
+# difference-in-differences isolates ventilation; the separate hypoxemic arm, when it is
+# refitted, repeats it.
 #
 # Time is days from t0, the clock of every cause in the joint models: the index (the
-# first qualifying ventilator row) in the full ventilated arm, and
-# ICU admission in both arms of every comparison with a control, the ventilated arm on
-# IMV at ICU admission and the no-support control (PBWPFVC_JM_CLOCK, 20_biotrauma_grid.R).
+# first qualifying ventilator row) in the full ventilated arm; ICU admission for the
+# ventilated arm on IMV at ICU admission; and the control's own index, its first
+# hypoxemic room-air / cannula row after ICU admission (PBWPFVC_JM_CLOCK,
+# 20_biotrauma_grid.R, 10_panel_common.R).
 #
 # A lower PFVC is the negative of every log-marker estimate; the figures label
 # the injury direction per marker so the eye does not have to flip signs.
@@ -361,22 +365,17 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
 }
 
 # ---- 3. the check behind figure 4's causal reading (pfvc form, unrestricted run):
-#      the ventilated rate (the patients on IMV at ICU admission, so that both arms are
-#      assigned their status at ICU admission and no patient is in both), a control's
+#      the ventilated rate (the patients on IMV at ICU admission; no patient is in both
+#      arms), the control's
 #      rate read at the ventilated severity, and their difference
 #      (27_control_comparison.R), all on the ventilated cohort's unit (per SD of its log
 #      PFVC). One panel per control:
-#        A  every no-support patient (jm_control_did_*): the larger sample, but most of
-#           the control is not hypoxemic, so the difference contrasts ventilation and
-#           hypoxaemia together
-#        B  the no-support patients hypoxemic at the index, SF < 315
-#           (jm_hypoxemic_control_did_*): the arms differ in ventilation alone
-#      and beneath each, 60-day death with controls censored at any escalation of support against the same control (the
-#      control censored when it escalates): the hazard ratio per SD lower log PFVC in
-#      each cohort and their difference, read at the ventilated severity
-#      (pfvc_age_control_contrast_*, final/supplement/). The supplement keeps age in
-#      every death model, so its "unadjusted" is drawn as "age only"; the markers'
-#      unadjusted fits have no age term. The oxygen saturation index has no control:
+#        A  the no-support control (jm_control_did_*): hypoxemic and never ventilated
+#           since 2026-12-12, so the difference contrasts ventilation alone
+#        B  the separate hypoxemic arm, SF < 315 (jm_hypoxemic_control_did_*), only
+#           when HYPOXEMIC_CONTROL_MARKERS refits it: it repeats A
+#      (The 60-day death rows beneath each were dropped 2026-12-12.) The oxygen
+#      saturation index has no control:
 #      it needs a mean airway pressure.
 #      Last, the sensitivity without the lags: the ventilated rate with and without the
 #      previous-day SF and pressor terms (the full cohort; the nolag_ tables).
@@ -387,7 +386,7 @@ if (MOD_FORM == "pfvc" && !nzchar(restrict_tag)) {
   did_tables <- list(
     all = list(table = read_if(file.path(fig_dir, paste0("jm_control_did_", did_stub))),
                control = "no support,\nall",
-               title = "Against every no-support patient",
+               title = "Against the no-support control (hypoxemic, never ventilated)",
                subtitle = "read at the ventilated cohort's severity and unit"),
     hypoxemic = list(table = read_if(file.path(fig_dir, paste0("jm_hypoxemic_control_did_", did_stub))),
                      control = "no support,\nhypoxemic",
@@ -421,39 +420,6 @@ if (MOD_FORM == "pfvc" && !nzchar(restrict_tag)) {
       scale_colour_manual(values = okabe[c(1, 2)], name = NULL) +
       scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 21), guide = "none") +
       labs(title = title, subtitle = subtitle, x = NULL, y = "change per day toward injury\nper SD of log PFVC (log marker;\nlog-odds for any vasopressor)")
-  }
-  # 60-day death against each control, from the supplement's contrast table: log hazard
-  # ratio per SD of log PFVC (the ventilated cohort's SD) in each cohort, and the
-  # difference, turned toward harm (a smaller lung) and to ventilated minus control
-  death_contrast <- if (nzchar(Sys.getenv("PBWPFVC_FIG_DIR", ""))) NULL else
-    read_if(file.path(config$final_root, "supplement", paste0("pfvc_age_control_contrast_", site_name, ".csv")))
-  DEATH_POPULATIONS <- c(all = "everyone", hypoxemic = "hypoxemic at the index (SF < 315)")
-  death_panel <- function(population, control_label) {
-    if (is.null(death_contrast)) return(NULL)
-    rows <- death_contrast %>%
-      filter(population == !!population, outcome == "60-day death, controls censored at any escalation of support",
-             severity == "standardised to ventilated severity",
-             quantity %in% c("Ventilated", "No support", "no support minus ventilated"))
-    if (!nrow(rows)) return(NULL)
-    rows <- rows %>%
-      # the supplement's "unadjusted" death model keeps age (its curve is the object)
-      transmute(adjustment = factor(recode(adjustment, unadjusted = "age only"), c("adjusted", "age only")),
-                arm = factor(recode(quantity, Ventilated = VENTILATED_CHECK_LABEL, `No support` = control_label,
-                                    `no support minus ventilated` = "difference"),
-                             c(VENTILATED_CHECK_LABEL, control_label, "difference")),
-                # toward harm: per SD LOWER log PFVC; the difference row is already
-                # no support minus ventilated, which is ventilated minus control toward harm
-                e = if_else(quantity == "no support minus ventilated", log_ratio, -log_ratio),
-                lo = e - 1.96 * se, hi = e + 1.96 * se, marker_lab = "60-day death")
-    ggplot(rows, aes(arm, e, colour = adjustment)) +
-      geom_hline(yintercept = 0, linetype = 2, colour = "grey55") +
-      geom_linerange(aes(ymin = lo, ymax = hi), linewidth = 0.8, position = position_dodge(width = 0.5)) +
-      geom_point(size = 2.2, position = position_dodge(width = 0.5)) +
-      facet_wrap(~ marker_lab) +
-      scale_colour_manual(values = okabe[c(1, 2)], name = NULL) +
-      labs(title = NULL, subtitle = paste0("60-day death, the control censored at escalation (Cox), at the ventilated severity;\n",
-                                           "\"age only\" is adjusted for age alone"),
-           x = NULL, y = "log hazard ratio toward harm\nper SD lower log PFVC")
   }
   # the sensitivity without the lags: the ventilated rate (full cohort) with and without
   # the previous-day SF and pressor terms, one facet per marker in the nolag_ tables;
@@ -539,8 +505,6 @@ if (MOD_FORM == "pfvc" && !nzchar(restrict_tag)) {
     did_entry <- did_tables[[control_name]]
     if (!is.null(did_entry$table) && nrow(did_entry$table))
       checks[[control_name]] <- did_panel(did_entry$table, did_entry$control, did_entry$title, did_entry$subtitle)
-    death <- death_panel(DEATH_POPULATIONS[[control_name]], did_entry$control)
-    if (!is.null(death)) checks[[paste0(control_name, "_death")]] <- death
   }
   lags <- lag_panel()
   if (!is.null(lags)) checks[["lags"]] <- lags
@@ -551,8 +515,8 @@ if (MOD_FORM == "pfvc" && !nzchar(restrict_tag)) {
            wrap_plots(checks, ncol = 1) +
              plot_annotation(tag_levels = "A",
                              title = paste0(site_name, ": is the lung-size divergence the ventilator's?"),
-                             subtitle = paste0("Against each control, both arms' clocks start at ICU admission: days, the 7-day ",
-                                               "follow-up and the day-0 baseline count from it in both.\n",
+                             subtitle = paste0("Against the control, the ventilated arm's clock starts at ICU admission and the control's ",
+                                               "at its first hypoxemic room-air / cannula row after it.\n",
                                                "95% intervals; hollow = the lung-size terms did not converge (R-hat > 1.1); ",
                                                "the hazard links are reported in the manifest")) &
              theme(legend.position = "top", axis.text.x = element_text(size = 8)),

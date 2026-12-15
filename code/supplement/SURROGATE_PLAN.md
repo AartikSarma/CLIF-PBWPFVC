@@ -286,7 +286,14 @@ At the PI's request:
    not within each cohort.
 2. **Death.** The ventilated vs control difference-in-differences death model is dropped
    (its rows in the mortality table, figure 7 and the report). Death in the ventilated
-   cohort stays, as supporting evidence. The new control is a negative control for the
+   cohort stays, as supporting evidence. On the PI's answer to PR 55 ("Merge and drop
+   them"), figure 4's ventilated vs control death contrasts go too: strain invariance
+   (`xsec_strain_invariance.R`), the 60-day death contrast (`xsec_pfvc_age_control.R`,
+   `xsec_mortality_channel_equality.R`, step 2b) with its rows in the checks figure
+   (`24_biotrauma_figures.R`), and the mortality part of the flexible-severity contrast
+   (`xsec_dml_contrast.R`, step 8e), whose platelet and creatinine slope contrasts and
+   overlap weights stay. The scripts stay in the repository but are no longer run.
+   The new control is a negative control for the
    platelet and creatinine slopes (injury_quick) and for index creatinine and platelets
    (Table 7a): no tidal volume, so no strain, so gamma should be 0.
 3. **Adjustment and sizes.** The age + race set is dropped; age and race are each kept
