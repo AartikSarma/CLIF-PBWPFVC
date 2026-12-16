@@ -1,7 +1,7 @@
 # =============================================================================
 # Pool the surrogate analysis across sites (aggregates only)
 # =============================================================================
-# Reads each site's final/surrogate/surrogate_{compliance, psv, mortality, headtohead}_<site>.csv
+# Reads each site's <site folder>/surrogate/surrogate_{compliance, psv, mortality, headtohead}_<site>.csv
 # (masked for export: counts under the cell size are "<10", which pooling never needs)
 # (coefficients and their covariance; never patient rows) and pools b1, b2 and
 # gamma = -b2 for every model, alternative and adjustment:
@@ -10,23 +10,29 @@
 #   leave one out     the common-effect estimate without each site
 # with Q and I^2 as descriptions only.
 #
-# Usage: PBWPFVC_RESULTS_ROOT=<root> PBWPFVC_POOL_SITES=synth_A,synth_B,synth_C \
-#        PBWPFVC_POOL_LABEL=synthetic_planted uvr run code/pooling/surrogate_pool.R
-# Sites default to every folder under the root that has final/surrogate/. Output goes to
-# <root>/All sites/surrogate/<label>/.
+# Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
+#        PBWPFVC_RESULTS_ROOT=<root> uvr run code/pooling/surrogate_pool.R
+# Sites: every folder under the root, except All sites/, whose surrogate/ holds the
+# compliance, psv and mortality tables (lib/pooling_sites.R); the skipped folders are
+# named with the reason. PBWPFVC_POOL_SITES=synth_A,synth_B,synth_C overrides the list,
+# and PBWPFVC_POOL_LABEL (default all) names the output: <root>/All sites/surrogate/<label>/.
 # =============================================================================
 
 suppressPackageStartupMessages({ library(dplyr); library(purrr); library(readr); library(ggplot2); library(metafor) })
-root <- Sys.getenv("PBWPFVC_RESULTS_ROOT", "results")
-sites <- Sys.getenv("PBWPFVC_POOL_SITES", "")
-sites <- if (nzchar(sites)) strsplit(sites, ",")[[1]] else
-  basename(Filter(function(p) dir.exists(file.path(p, "surrogate")), list.dirs(root, recursive = FALSE)))
+source(file.path("code", "lib", "pooling_sites.R"))
+root <- pooling_results_root()
+found <- pooling_report_sites(pooling_sites(root, "surrogate_pool", pooling_env_list("PBWPFVC_POOL_SITES")), "surrogate_pool")
+sites <- found$folder
+file_site <- setNames(found$site, found$folder)   # the site name in each folder's file names
 label <- Sys.getenv("PBWPFVC_POOL_LABEL", "all")
+if (length(sites) < 2) {
+  message("surrogate_pool: nothing to pool with ", length(sites), " site(s); it needs two. No pooled tables written.")
+  quit(save = "no", status = 0)
+}
 out_dir <- file.path(root, "All sites", "surrogate", label); dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-if (length(sites) < 2) stop("surrogate_pool.R needs at least two sites; found ", paste(sites, collapse = ", "))
 
 read_block <- function(block) purrr::map_dfr(sites, function(s) {
-  f <- file.path(root, s, "surrogate", paste0("surrogate_", block, "_", s, ".csv"))
+  f <- file.path(root, s, "surrogate", paste0("surrogate_", block, "_", file_site[[s]], ".csv"))
   if (!file.exists(f)) stop("missing ", f)
   readr::read_csv(f, show_col_types = FALSE, col_types = readr::cols(n = "c", n_events = "c")) %>% mutate(site = s, channel = block)
 })
@@ -59,7 +65,7 @@ readr::write_csv(pooled, file.path(out_dir, paste0("surrogate_pooled_", label, "
 # (common effect) and read the verdict from the pooled Wald tests
 source(file.path("code", "lib", "surrogate_common.R"))
 h2h <- purrr::map_dfr(sites, function(s) {
-  f <- file.path(root, s, "surrogate", paste0("surrogate_headtohead_", s, ".csv"))
+  f <- file.path(root, s, "surrogate", paste0("surrogate_headtohead_", file_site[[s]], ".csv"))
   if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE, col_types = readr::cols(n = "c")) %>% mutate(site = s) else NULL
 })
 if (nrow(h2h)) {

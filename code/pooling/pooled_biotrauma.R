@@ -65,21 +65,24 @@
 # read ("Site A" = the largest cohort, from each site's attrition log), and the
 # script stops if a real site name reaches any pooled table.
 #
-# Usage: PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_biotrauma.R
+# Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
+#        PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_biotrauma.R
 # =============================================================================
 suppressPackageStartupMessages({ library(tidyverse); library(here); library(metafor) })
 rm(list = ls())
 
-root <- Sys.getenv("PBWPFVC_RESULTS_ROOT", here("results"))
+# The sites: every folder under the root, except All sites/, with an attrition log (the
+# anonymised labels are ranked from it; lib/pooling_sites.R), or PBWPFVC_POOL_SITES.
+source(here("code", "lib", "pooling_sites.R"))
+root <- pooling_results_root()
 if (!dir.exists(root)) stop("results root not found: ", root)
+sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "pooled_biotrauma")$folder
+if (!length(sites)) stop("pooled_biotrauma: no site folder under ", root, " holds cross_sectional/attrition_log_<site>.csv")
 out_dir <- file.path(root, "All sites"); dir.create(out_dir, showWarnings = FALSE)
-sites <- setdiff(list.dirs(root, recursive = FALSE, full.names = FALSE), "All sites")
-sites <- sites[!startsWith(sites, ".")]
-message("Sites: ", paste(sites, collapse = ", "))
 # Site labels: "Site A", "Site B", ... by cohort size, largest first, from each site's
 # attrition log. Every table is aliased as it is read (read_family), so no real site
-# name enters a pool, a figure or a written table; a site without an attrition log
-# stops the script.
+# name enters a pool, a figure or a written table; a folder without an attrition log
+# is skipped and named (lib/pooling_sites.R).
 source(here("utils", "site_anonymization.R"))
 source(here("code", "lib", "biotrauma_grid.R"))   # RHAT_GATE, CHANNELS, fit_convergence()
 alias_tbl <- build_site_aliases(file.path(root, sites))

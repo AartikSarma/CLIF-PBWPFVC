@@ -25,16 +25,20 @@
 # inch over 60; race-specific GLI-2012 FVC (rspiro::pred_GLI, White = 1, Black = 2).
 # Colours: viridis for age (continuous), Okabe-Ito for sex, race and sites.
 #
-# Usage: PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_displays.R
-#   (one subfolder per site holding its final/ tables; output to <root>/All sites/)
+# Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
+#        PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_displays.R
+#   (one subfolder per site holding its returned results; output to <root>/All sites/)
 # =============================================================================
 suppressPackageStartupMessages({ library(tidyverse); library(here); library(patchwork); library(rspiro) })
 
-root <- Sys.getenv("PBWPFVC_RESULTS_ROOT", here("results"))
+# The sites: every folder under the root, except All sites/, with an attrition log (the
+# anonymised labels are ranked from it; lib/pooling_sites.R), or PBWPFVC_POOL_SITES.
+source(here("code", "lib", "pooling_sites.R"))
+root <- pooling_results_root()
 if (!dir.exists(root)) stop("results root not found: ", root)
+sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "pooled_displays")$folder
+if (!length(sites)) stop("pooled_displays: no site folder under ", root, " holds cross_sectional/attrition_log_<site>.csv")
 out_dir <- file.path(root, "All sites"); dir.create(out_dir, showWarnings = FALSE)
-sites <- setdiff(list.dirs(root, recursive = FALSE, full.names = FALSE), "All sites")
-sites <- sites[!startsWith(sites, ".")]
 source(here("utils", "site_anonymization.R"))
 site_aliases <- build_site_aliases(file.path(root, sites))
 print_site_alias_key(site_aliases)
