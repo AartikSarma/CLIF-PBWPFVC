@@ -98,7 +98,7 @@ volume and TLC are sensitivity analyses (`--sensitivity`).
 | VT/PFVC against VT/PBW, as in the original paper (PMC12313249): Table 1, mortality, AIC, E-values, CONSORT | `03_vt_pfvc_vs_vt_pbw.R` | `cross_sectional/`, `ungated/cross_sectional/` |
 | Outcomes: mortality on log PBW + log PFVC | `04_outcomes.R` | `surrogate/` |
 | Mechanics: compliance, elastance, calibration, tidal volume chosen on pressure support | `05_mechanics.R` | `surrogate/` |
-| Injury biomarkers: platelet and creatinine slopes and AKI, with the negative control | `06_injury_slopes.R` | `surrogate/` |
+| Injury biomarkers: platelet, creatinine, vasopressor and OSI slopes and AKI, with the negative control | `06_injury_slopes.R` | `surrogate/` |
 | Injury biomarkers day by day on controlled-mode days: VT/PBW x log PBW/PFVC | `07_injury_lag.R` | `surrogate/` |
 | Injury biomarkers with informative dropout: one joint model per marker | `08_injury_joint_model.R` (runs `joint_model/`) | `injury/` |
 
@@ -222,7 +222,7 @@ The `--` separates uvr's options from the runner's.
 | `cohorts` | `01_build_cohorts.R`; cached, so a current cohort is skipped | minutes to an hour |
 | `size`, `vt`, `outcomes`, `mechanics` | `02`-`05` | minutes |
 | `injury_slopes`, `injury_lag` | `06`, `07` (`--workers N` fits at a time) | minutes |
-| `joint_model` | `08`: four joint-model fits (platelets and creatinine, adjusted and unadjusted) | one to three hours |
+| `joint_model` | `08`: eight joint-model fits (platelets, creatinine, any vasopressor and OSI, adjusted and unadjusted); fits on disk are reused | one to three hours per round of `PAR` fits |
 | `supplement` | `supplement/`, with `--supplement` or by name | minutes |
 
 If a step fails the runner stops and names it. `--rebuild` rebuilds the cohorts even
@@ -231,10 +231,13 @@ when they are current.
 ### Joint models
 
 `08_injury_joint_model.R` fits one joint model per marker (JMbayes2) in the ventilated
-cohort, day 0 at the index, over 7 days: platelets, and creatinine with dialysis
+cohort, day 0 at the index, over 7 days: platelets; creatinine with dialysis
 (continuous or intermittent) as a third competing cause and ESRD censored at day 0;
-each adjusted (age spline, sex, race) and unadjusted. Fits on disk with the same chain
-settings are reused, so a rerun after a failure costs only what failed. It runs four
+any vasopressor (norepinephrine-equivalent dose > 0 that day, a logistic mixed model);
+and the oxygen saturation index (100 x mean airway pressure x FiO2 / SpO2); each
+adjusted (age spline, sex, race) and unadjusted. `MARKERS` picks them (default
+`platelets,creatinine,any_pressor,osi`). Fits on disk are reused, so a rerun after a
+failure, or after a marker is added, costs only the fits not yet on disk. It runs four
 fits at a time (`PAR=4`); one 7-day fit at a 7,000-patient site needs about 15-25 GB,
 so four at once can need 60-100 GB: lower `PAR` on a smaller machine. `ITER` and
 `BURNIN` set the chain length; `FIGURE=1` draws the figure;

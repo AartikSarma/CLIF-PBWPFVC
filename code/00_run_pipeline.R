@@ -26,8 +26,9 @@
 #   outcomes       04_outcomes.R             mortality on log PBW + log PFVC (final/surrogate/)
 #   mechanics      05_mechanics.R            compliance, elastance, calibration, tidal volume
 #                                            chosen on pressure support (final/surrogate/)
-#   injury_slopes  06_injury_slopes.R        platelet and creatinine slopes and AKI, with the
-#                                            no-support control as negative control, both arms
+#   injury_slopes  06_injury_slopes.R        platelet, creatinine, vasopressor and OSI slopes and
+#                                            AKI, with the no-support control as negative control
+#                                            (not for OSI, which needs a ventilator), both arms
 #                                            on the ICU-admission clock (final/surrogate/)
 #   injury_lag     07_injury_lag.R           the same markers day by day on controlled-mode
 #                                            days: VT/PBW x log PBW/PFVC (final/surrogate/)
@@ -46,8 +47,9 @@
 #                    GitHub rspiro pinned in uvr.lock). PFVC alone by default.
 #   --supplement     run the supplement stage and the supplement blocks inside 02 and 03
 #                    (PBWPFVC_SUPPLEMENT=1)
-#   --markers m1,m2  the injury markers for 06 and 07 (default platelets,creatinine,aki;
-#                    07 skips aki)
+#   --markers m1,m2  the injury markers for 06 and 07 (default
+#                    platelets,creatinine,pressor_any,osi,aki; 07 skips aki; co2 and
+#                    compliance can be added). The joint models' markers: MARKERS (08)
 #   --workers N      model fits of 06 and 07 in N separate R processes
 #                    (default min(4, physical cores - 1))
 #   --rebuild        rebuild the cohorts even when they are current (--force too)
@@ -119,7 +121,7 @@ parse_pipeline_args <- function(args) {
              thread_limit = "PBWPFVC_THREAD_LIMIT")
   flags <- c("analysis_only", "rebuild", "force", "plan", "sensitivity", "supplement")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--stages ", paste(ALL_STAGES, collapse = ","), "|all] ",
-                  "[--sensitivity] [--supplement] [--markers platelets,creatinine,aki] [--workers N] ",
+                  "[--sensitivity] [--supplement] [--markers platelets,creatinine,pressor_any,osi,aki] [--workers N] ",
                   "[--rebuild] [--plan] [--analysis_only] [--thread_limit datatable,omp,blas|all|none] ",
                   "[--site_name NAME] [--site_path DIR] [--file_type parquet|csv|fst]")
   out <- list(); i <- 1L
