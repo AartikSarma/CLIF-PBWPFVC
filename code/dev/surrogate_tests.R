@@ -78,11 +78,20 @@ vp <- dc[dc$cohort == "vent", ] %>% filter(!is.na(psv_vt)) %>% mutate(log_psv = 
 p <- fit_two_size(vp, "log_psv", "pfvc", "none", "psv_ps + psv_peep")
 check(near(p$b1, 0.4) && near(p$b2, 0.6), "site C: b1 = titration share (0.4), b2 = 1 - 0.4")
 
-message("3. Refusals, E-values, masking, reproducibility")
+message("3. Refusals, lambda left after adjustment, masking, reproducibility")
 check(inherits(try(adjustment_terms("sex_height"), silent = TRUE), "try-error"), "sex + height adjustment is refused")
 check(inherits(try(adjustment_terms("all"), silent = TRUE), "try-error"), "all-inputs adjustment is refused")
-check(near(evalue_rr(2), 2 + sqrt(2)) && near(evalue_rr(0.5), 2 + sqrt(2)), "E-value of RR 2 (and 1/2) is 2 + sqrt(2)")
-check(evalue_with_ci(1.5, 0.9, 2.5)$e_ci == 1, "E-value of a CI crossing 1 is 1")
+set.seed(11)
+dl <- tibble(age = runif(400, 20, 85), female = rbinom(400, 1, 0.5), height_cm = rnorm(400, 170, 9),
+             race3 = factor(sample(c("White", "Black", "Other"), 400, TRUE), levels = c("White", "Black", "Other")),
+             pbw = 50 + 0.91 * (height_cm - 152.4) - 4.5 * female) %>%
+  mutate(log_pbw = log(pbw), alt_size = pbw * exp(0.004 * (age - 50)), y = rnorm(400))
+l0 <- fit_two_size(dl, "y", "alt_size", "none"); la <- fit_two_size(dl, "y", "alt_size", "age")
+check(near(l0$lambda_sd, sd(log(dl$pbw / dl$alt_size))) && near(l0$share_lambda_left, l0$lambda_resid_sd / l0$lambda_sd),
+      "lambda left: raw SD and share are reported")
+check(l0$share_lambda_left > 0.9 && la$lambda_resid_sd < 1e-6 && la$lambda_resid_sd < IDENTIFIABLE_SD,
+      "lambda left: a lambda made of age alone has none left after the age spline")
+check(!any(grepl("^e_|^rr_", names(l0))), "no E-value columns")
 check(identical(mask_small(c(0, 3, 10, NA)), c("0", "<10", "10", NA)), "counts 1-9 are masked")
 mx <- mask_export(tibble(grouping = "g", n = c(4, 25), lambda_mean = c(0.1, 0.2), deaths_n = c(3, 40)), group_estimates = "lambda_mean")
 check(identical(mx$n, c("<10", "25")) && is.na(mx$lambda_mean[1]) && mx$lambda_mean[2] == 0.2 && identical(mx$deaths_n, c("<10", "40")),
@@ -94,15 +103,7 @@ check(identical(a1$crs, a2$crs) && identical(a1$deceased, a2$deceased), "the sam
 check(identical(make_site(base, "synth_B", 3)$hospitalization_id, make_site(base, "synth_B", 3)$hospitalization_id), "site resampling is reproducible")
 check(!any(make_site(base, "synth_B", 3)$hospitalization_id %in% base$hospitalization_id), "synthetic sites carry new ids")
 
-message("4. E-values agree with the EValue package")
-ev <- EValue::evalues.OLS(est = 0.3, se = 0.1, sd = 1.2, delta = 0.1)
-r <- approx_rr(0.3, 0.1, 0.1, "gaussian", 1.2); e <- evalue_with_ci(r[["rr"]], r[["lo"]], r[["hi"]])
-check(near(e$e_est, ev["E-values", "point"]) && near(e$e_ci, ev["E-values", "lower"]), "continuous outcome: evalues.OLS")
-ev2 <- EValue::evalues.OR(est = exp(0.5), lo = exp(0.5 - 1.96 * 0.2), hi = exp(0.5 + 1.96 * 0.2), rare = FALSE)
-r2 <- approx_rr(0.5, 0.2, 1, "binomial"); e2 <- evalue_with_ci(r2[["rr"]], r2[["lo"]], r2[["hi"]])
-check(near(e2$e_est, ev2["E-values", "point"]) && near(e2$e_ci, ev2["E-values", "lower"]), "common binary outcome: evalues.OR(rare = FALSE)")
-
-message("5. Pooling three identical sites returns the site estimate")
+message("4. Pooling three identical sites returns the site estimate")
 fe <- metafor::rma(yi = rep(0.8, 3), sei = rep(0.1, 3), method = "EE")
 check(near(as.numeric(fe$b), 0.8) && near(fe$se, 0.1 / sqrt(3)), "common effect of three identical estimates")
 

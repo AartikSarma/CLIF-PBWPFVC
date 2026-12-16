@@ -76,7 +76,7 @@ if (WORKERS > 1) {
   on.exit(parallel::stopCluster(cl), add = TRUE)
   parallel::clusterEvalQ(cl, { Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1"); suppressPackageStartupMessages({ library(dplyr); library(splines) }); NULL })
   parallel::clusterExport(cl, c("natives", "one_rep", "plant", "SITE_SPECS", "PLANT_DEFAULTS", "SURROGATE_SIZES", "SENSITIVITY_SIZES", "SURROGATE_ADJUSTMENTS",
-                                "REFUSED_ADJUSTMENTS", "adjustment_terms", "fit_two_size", "approx_rr", "evalue_with_ci", "evalue_rr",
+                                "REFUSED_ADJUSTMENTS", "adjustment_terms", "fit_two_size", "approx_rr",
                                 "round10", "z", "IDENTIFIABLE_SD", "size_ok", "fit_head_to_head", "h2h_verdict", "alt_pairs"))
   out <- parallel::parLapplyLB(cl, jobs, one_rep)
 } else out <- lapply(jobs, one_rep)
