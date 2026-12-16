@@ -26,7 +26,6 @@ cohort_tab <- d_all %>% group_by(cohort) %>% summarise(
 write_out(cohort_tab, "cohort")
 
 # ---- T2/T3 distribution and identifiability (no outcome) -------------------------
-if ("distribution" %in% blocks) {
   dv <- vent %>% mutate(
     height_band = cut(height_cm, c(-Inf, 160, 170, 180, Inf), labels = c("<160", "160-169", "170-179", ">=180"), right = FALSE),
     age_band = cut(age, c(-Inf, 40, 60, 70, 80, Inf), labels = c("18-39", "40-59", "60-69", "70-79", "80-89"), right = FALSE),
@@ -74,7 +73,6 @@ if ("distribution" %in% blocks) {
          title = "The same PBW dose is a different share of predicted lung size in each subgroup") +
     theme_bw(base_size = 10) + theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom")
   save_fig(p2, "fig2_dose_by_subgroup", 12, 6)
-}
 
 # ---- T9 dosing rule (supplement) ----------------------------------------------------
 if (identical(Sys.getenv("PBWPFVC_SUPPLEMENT"), "1")) {
