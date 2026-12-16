@@ -124,3 +124,14 @@ pooling_report_sites <- function(found, what) {
   if (nrow(skipped)) message("  skipped:\n    ", paste(sprintf("%s: %s", skipped$folder, skipped$reason), collapse = "\n    "))
   invisible(used)
 }
+
+# Counts in a site's tables are masked for export (lib/masking.R): 1 to threshold - 1
+# reads "<threshold", so a count column read back from a CSV can be text.
+# masked_count() gives the count as a number, a masked cell as NA;
+# masked_cap() gives the most a masked cell can hold (threshold - 1), else NA.
+masked_count <- function(x) suppressWarnings(as.numeric(x))
+masked_cap <- function(x) {
+  x <- as.character(x)
+  cap <- suppressWarnings(as.numeric(sub("^<\\s*", "", x[grepl("^<", x)])) - 1)
+  out <- rep(NA_real_, length(x)); out[grepl("^<", x)] <- cap; out
+}

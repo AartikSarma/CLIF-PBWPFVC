@@ -272,7 +272,10 @@ Optional overrides: `PBWPFVC_POOL_SITES=folderA,folderB` pools only those folder
 still be run alone and finds its sites the same way. The scripts read only the block
 they pool (`cross_sectional/`, `surrogate/` or `injury/`) and never `controls/`, so a
 control cohort cannot enter a pool of the ventilated cohort. The joint models are
-pooled from each site's cached fit tables and are never refitted here.
+pooled from each site's cached fit tables and are never refitted here. Counts a site
+masked (`<10`) are read as text: the pooled VT/PFVC histograms count a masked bin as 0
+and give the share over the target as a range, and a site group too small to release
+its moments is left out of the pooled variance decomposition.
 `pooled_estimates.R` is kept local and gitignored.
 
 ### Archive
