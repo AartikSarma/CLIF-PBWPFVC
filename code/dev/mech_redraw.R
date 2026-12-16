@@ -18,7 +18,8 @@
 # Usage: Rscript code/dev/mech_redraw.R <intermediate root> <out.csv>
 #        env MR_DRAWS (default 1000), MR_CORES (4), MR_MODE=concord (refit on the 20
 #        pipeline draws of each world instead of redrawing), MR_MODE=confmech (age and
-#        race act on compliance directly; no size effect)
+#        race act on compliance directly; no size effect); MR_LIMITS=0 drops the row-level
+#        quality limits in confmech mode (default 1 keeps them)
 # Every number this writes is synthetic.
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(arrow); library(splines); library(parallel) })
@@ -29,6 +30,7 @@ iroot <- args[1]; out <- args[2]
 R1 <- as.integer(Sys.getenv("MR_DRAWS", "1000"))
 CORES <- as.integer(Sys.getenv("MR_CORES", "4"))
 MODE <- Sys.getenv("MR_MODE", "redraw")
+LIMITS <- Sys.getenv("MR_LIMITS", "1") != "0"
 C0 <- 34.2; V0 <- 446  # native medians (make_planted_core.R log)
 B <- c(null = 0, small = 0.5, large = 1, confnull = 0)
 
@@ -99,9 +101,9 @@ if (MODE == "confmech") {
     dp <- vc$tidal_volume_set / crs_t * exp(rnorm(nrow(vc), 0, 0.03))
     plat <- round(pmin(vc$peep_set + pmax(dp, 1), 60), 1)
     dpo <- plat - vc$peep_set; crs_new <- vc$tidal_volume_set / dpo
-    ok <- dpo >= 5 & dpo <= 40 & crs_new >= 5 & crs_new <= 150 & plat >= 5 & plat <= 100
+    ok <- dpo > 0 & (!LIMITS | (dpo >= 5 & dpo <= 40 & crs_new >= 5 & crs_new <= 150 & plat >= 5 & plat <= 100))
     d <- vc[ok, ] %>% mutate(log_crs = log(crs_new[ok]))
-    data.frame(draw = r, model = c("pipeline", "age_race"), rbind(fit(f_crs, d), fit(f_adj, d)), truth = 0, row.names = NULL)
+    data.frame(draw = r, limits = LIMITS, model = c("pipeline", "age_race"), rbind(fit(f_crs, d), fit(f_adj, d)), truth = 0, row.names = NULL)
   }, mc.cores = CORES)
   write.csv(bind_rows(res), out, row.names = FALSE); quit(save = "no")
 }
