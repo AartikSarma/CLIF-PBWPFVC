@@ -20,12 +20,12 @@
 #           pooled row, and a REML + Knapp-Hartung estimate is added as a
 #           sensitivity from k = 3. A failed random-effects fit is reported in
 #           re_status, never silently replaced.
-#   gate    one gate, on the lung-size terms (20_biotrauma_grid.R): a site's fit enters
+#   gate    one gate, on the lung-size terms (lib/biotrauma_grid.R): a site's fit enters
 #           a pool only if the R-hat of its size level and divergence is at or below
 #           1.1. The level contrasts use the rhat_gate column of the site's own table
-#           (the size gate, 23_biotrauma_report.R); the longitudinal terms use the
+#           (the size gate, joint_model/report.R); the longitudinal terms use the
 #           fit's size gate computed from its estimates; the difference-in-differences
-#           uses both_converged, the size gate in both arms (27_control_comparison.R).
+#           uses both_converged, the size gate in both arms (the former 27_control_comparison.R).
 #           A site left out is named, and drawn hollow in the level-contrast forest.
 #           The hazard-link convergence is reported by each site (hazard_rhat) and read
 #           with the longitudinal-only comparison. The association hazard ratios are
@@ -81,7 +81,7 @@ message("Sites: ", paste(sites, collapse = ", "))
 # name enters a pool, a figure or a written table; a site without an attrition log
 # stops the script.
 source(here("utils", "site_anonymization.R"))
-source(here("code", "20_biotrauma_grid.R"))   # RHAT_GATE, CHANNELS, fit_convergence()
+source(here("code", "lib", "biotrauma_grid.R"))   # RHAT_GATE, CHANNELS, fit_convergence()
 alias_tbl <- build_site_aliases(file.path(root, sites))
 print_site_alias_key(alias_tbl)
 anon <- function(x) anonymize_site(x, alias_tbl$aliases)
@@ -225,7 +225,7 @@ pool_one <- function(d) {
          sites = paste(d$site, collapse = ";"), site_estimates = paste(signif(d$estimate, 4), collapse = ";"))
 }
 pool_by <- function(d, ...) d %>% group_by(...) %>% group_modify(~ pool_one(.x)) %>% ungroup()
-# A joint-model table is named jm_{table}_{arm tag}{form_}{panel}_{site}.csv (22_biotrauma_fit.R),
+# A joint-model table is named jm_{table}_{arm tag}{form_}{panel}_{site}.csv (joint_model/fit.R),
 # where the arm tag is, in this order: rrtcause_ (creatinine's dialysis-as-third-cause
 # fit), day0_ (the ICU-day-0 arm of the ventilated-vs-control comparison), sevstd_
 # (severity standardised), sf<lo>to<hi>_ (an index SF band: the hypoxemic control), nolag_ (no previous-day SF
@@ -314,7 +314,7 @@ if (nrow(lc)) {
     mutate(scale = marker_scale(marker))
 }
 
-# --- 2. association hazard ratios (22_biotrauma_fit.R), pooled without an rhat gate
+# --- 2. association hazard ratios (joint_model/fit.R), pooled without an rhat gate
 ah <- read_family("^jm_association_hr_.*\\.csv$")
 if (nrow(ah)) {
   ah <- ah %>% mutate(estimate = log_hr, se = (log_hr_hi - log_hr_lo) / 3.92,
@@ -337,7 +337,7 @@ if (nrow(es)) {
            CHANNELS, paste0(CHANNELS, ":vent_day")))
   es <- es %>% mutate(arm_tag = jm_arm(file, "jm_estimates"),
                       form = jm_form(file, "jm_estimates", "disc"), panel_h = jm_panel(file, "jm_estimates"))
-  # the fit's lung-size gate (20_biotrauma_grid.R), one per site, arm and fit, from its
+  # the fit's lung-size gate (lib/biotrauma_grid.R), one per site, arm and fit, from its
   # full estimates table before the key terms are picked out
   es_gate <- es %>% group_by(form) %>%
     group_modify(~ fit_convergence(.x, .y$form, by = c("site", "file", "marker", "model", "adjustment"))) %>% ungroup()
@@ -398,7 +398,7 @@ if (!is.null(did) && nrow(did))
     mutate(scale = paste0("ventilated minus no-support divergence, ", marker_scale(marker), " per day"))
 
 # --- 5. the same difference against the hypoxemic control (index-day SF < 315,
-#        27_control_comparison.R, jm_hypoxemic_control_did_*): the arms then differ in
+#        the former 27_control_comparison.R, jm_hypoxemic_control_did_*): the arms then differ in
 #        ventilation and not in hypoxemia. Its own file family, so it never mixes with
 #        figure 4's DiD; drawn as the pooled figure's third column.
 hdid_all <- read_did("^jm_hypoxemic_control_did_.*\\.csv$", "jm_hypoxemic_control_did",
@@ -424,7 +424,7 @@ if (nrow(lmec)) {
     mutate(scale = paste0("divergence by lung size, longitudinal submodel alone, ", marker_scale(marker), " per day"))
 }
 
-# --- 6. the height fingerprint (28_height_fingerprint.R): the rate per log unit of
+# --- 6. the height fingerprint (the former 28_height_fingerprint.R): the rate per log unit of
 #        PBW/PFVC moved by height within sex, beside the whole ratio's rate (the
 #        predicted value), and the difference in differences against the no-support
 #        control. Log units of the ratio are the same at every site, so nothing is

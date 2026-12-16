@@ -1,7 +1,7 @@
 # =============================================================================
 # Find which library or call crashes R on the Mac (the "caught segfault ...
-# address 0x8, cause 'invalid permissions'" in 01, 03, causal_triangulation.R and
-# supplement/xsec_vt_reduction_timing.R), and which thread limit stops it
+# address 0x8, cause 'invalid permissions'" in the cohort scripts, causal_triangulation.R and
+# the former supplement/xsec_vt_reduction_timing.R), and which thread limit stops it
 # =============================================================================
 #
 # Every crash so far has been in a script that uses data.table alongside arrow, and
@@ -40,9 +40,10 @@
 # joins; the two in one process in both orders; repeated read + group + gc (allocator
 # stress); dplyr/purrr on arrow data; fst and collapse; BLAS, glm with splines, glmnet,
 # ranger, glmmTMB, nlme and a tiny JMbayes2 fit; a ggplot PDF; forked workers (mclapply,
-# as 22_biotrauma_fit.R's placebo fits use) and PSOCK workers (as
-# supplement/parallel_common.R uses), each after arrow and data.table have started their
-# threads; and a replica of supplement/xsec_vt_reduction_timing.R's reads, data.table
+# as joint_model/fit.R's placebo fits use) and PSOCK workers (as
+# lib/parallel_common.R uses), each after arrow and data.table have started their
+# threads; and a replica of the former xsec_vt_reduction_timing.R's reads (removed Dec 2026;
+# the replica keeps the load pattern that crashed), data.table
 # steps and models on the synthetic data.
 #
 # Usage (from the repository root, in a terminal WITHOUT the single-thread export line):
@@ -50,7 +51,7 @@
 #   uvr run code/tools/crash_probe.R -- --all_profiles        every step under every profile
 #   uvr run code/tools/crash_probe.R -- --steps arrow_then_datatable,vt_reduction_replica
 #   uvr run code/tools/crash_probe.R -- --list
-#   uvr run code/tools/crash_probe.R -- --script supplement/xsec_vt_reduction_timing.R
+#   uvr run code/tools/crash_probe.R -- --script 06_injury_slopes.R
 #       reruns that repository script ON THE SITE'S REAL DATA (config/config.json) under
 #       each profile in turn and reports which finish (--profiles datatable1,omp1 picks
 #       some). It takes the script's own run time per profile and writes its usual outputs.
@@ -84,8 +85,8 @@ has_flag <- function(name) any(args == paste0("--", name))
 if (has_flag("real")) {
   suppressPackageStartupMessages({ library(tidyverse); library(arrow); library(here) })
   source("utils/config.R")
-  source(here::here("code", "20_biotrauma_grid.R"))
-  source(here::here("code", "supplement", "causal_common.R"))
+  source(here::here("code", "lib", "biotrauma_grid.R"))
+  source(here::here("code", "lib", "causal_common.R"))
   reps <- as.integer(Sys.getenv("PBWPFVC_PROBE_REPS", "5"))
   step <- function(what) { message(format(Sys.time(), "%H:%M:%S"), "  ", what); flush(stderr()) }
   step(paste0("arrow CPU threads ", arrow::cpu_count(), ", I/O threads ", arrow::io_thread_count(),
@@ -331,7 +332,7 @@ bad <- vapply(r, inherits, logical(1), "try-error")
 if (any(bad)) stop("a forked worker failed: ", r[[which(bad)[1]]])
 ')
 
-add_step("fork_after_threads", "forked workers (mclapply, as 22_biotrauma_fit.R) after arrow and data.table ran threads", '
+add_step("fork_after_threads", "forked workers (mclapply, as joint_model/fit.R) after arrow and data.table ran threads", '
 need("arrow", "data.table"); quiet_library("arrow"); quiet_library("data.table")
 f <- file.path(DATA, "tp_fork.parquet"); write_parquet(readRDS(file.path(DATA, "timepoints.rds")), f)
 d <- as.data.table(read_parquet(f)); setorder(d, hospitalization_id, recorded_dttm)
@@ -348,9 +349,9 @@ for (r in seq_len(REPS)) { say("pass ", r)
 }
 ')
 
-add_step("psock_after_threads", "PSOCK workers (as supplement/parallel_common.R) after arrow and data.table ran threads", '
+add_step("psock_after_threads", "PSOCK workers (as lib/parallel_common.R) after arrow and data.table ran threads", '
 need("arrow", "data.table"); quiet_library("arrow"); quiet_library("data.table")
-source(file.path("code", "supplement", "parallel_common.R"))
+source(file.path("code", "lib", "parallel_common.R"))
 f <- file.path(DATA, "tp_psock.parquet"); write_parquet(readRDS(file.path(DATA, "timepoints.rds")), f)
 d <- as.data.table(read_parquet(f)); setorder(d, hospitalization_id, recorded_dttm)
 cl <- start_pbwpfvc_cluster(4, packages = c("arrow", "data.table"), exports = "f")
@@ -365,11 +366,11 @@ parallel::stopCluster(cl)
 say("data.table threads in each worker: ", res[[1]][["threads"]])
 ')
 
-add_step("vt_reduction_replica", "supplement/xsec_vt_reduction_timing.R\'s reads, data.table steps and models", '
+add_step("vt_reduction_replica", "the former xsec_vt_reduction_timing.R\'s reads, data.table steps and models", '
 need("arrow", "data.table", "tidyverse")
 suppressPackageStartupMessages({ library(tidyverse); library(arrow); library(splines); library(data.table) })
 output_dir <- DATA
-source(file.path("code", "20_biotrauma_grid.R"))   # sourced by the script before it reads
+source(file.path("code", "lib", "biotrauma_grid.R"))   # sourced by the script before it reads
 write_parquet(readRDS(file.path(DATA, "patients.rds")), file.path(DATA, "analysis_ungated_index.parquet"))
 write_parquet(readRDS(file.path(DATA, "timepoints.rds")), file.path(DATA, "analysis_all_eligible_timepoints.parquet"))
 for (r in seq_len(REPS)) { say("pass ", r, ": read the patients")
@@ -669,7 +670,7 @@ if (!length(crash_steps)) {
   cat("No step crashed with the launched settings (", launched_desc, ").\n", sep = "")
   cat("If the pipeline still crashes, raise the load (PBWPFVC_PROBE_SCALE=5 PBWPFVC_PROBE_REPS=6), or replay the\n",
       "crashing script on the real data, also as the runner starts it (site and user startup files):\n",
-      "  uvr run code/tools/crash_probe.R -- --script supplement/xsec_vt_reduction_timing.R --modes probe,runner\n",
+      "  uvr run code/tools/crash_probe.R -- --script 06_injury_slopes.R --modes probe,runner\n",
       "A crash only in runner mode points at a startup file; on macOS, check that no package links another\n",
       "R's libomp (MACHINE, below; the runner stops on this itself).\n", sep = "")
 } else {
@@ -687,8 +688,8 @@ if (!length(crash_steps)) {
         "model fits still run in parallel worker processes.\n", sep = "")
   } else cat("No thread limit stopped it, so it is probably not threading. Send this output.\n")
   if ("fork_after_threads" %in% crash_steps && !"psock_after_threads" %in% crash_steps)
-    cat("Forked workers crash and PSOCK workers do not: 22_biotrauma_fit.R's placebo fits use mclapply (fork)\n",
-        "and should move to PSOCK workers (supplement/parallel_common.R).\n", sep = "")
+    cat("Forked workers crash and PSOCK workers do not: joint_model/fit.R's placebo fits use mclapply (fork)\n",
+        "and should move to PSOCK workers (lib/parallel_common.R).\n", sep = "")
 }
 
 # =============================================================================

@@ -12,67 +12,42 @@ cell-suppressed results (n >= 10) designed to be pooled across the consortium.
 
 ## What the code does
 
-The per-site pipeline is five R scripts run in order by `code/00_run_pipeline.R`,
-which first installs the packages pinned in `uvr.lock`, then runs 01 -> 05 each as a clean
-subprocess. Cross-cohort pooling (`code/pooling/pooled_estimates.R`) is a separate step run
-centrally by the coordinator after every site returns its results — it is not part
-of the per-site runner.
+The per-site pipeline is one cohort-building script and one script per comparison, run
+in order by `code/00_run_pipeline.R`, which first installs the packages pinned in
+`uvr.lock` and then runs each as a clean subprocess. PFVC (GLI 2012) is the only
+estimate of lung size by default; PFVC at age 25, alveolar volume and TLC are
+sensitivity analyses (`--sensitivity`). Every exported table is masked the same way
+(counts from 1 to 9 read `<10`).
 
-- **01 — Cohort identification.** Loads the eight required CLIF tables; selects
-  the index hospitalization for adults who received invasive ventilation with a
-  set tidal volume in the ICU; extracts height (with imputation), weight, SpO2,
-  MAP, the SOFA labs, vasopressors, and GCS; runs the respiratory-support
-  waterfall; starts the attrition log.
-- **02 — Quality checks.** Applies the `outlier-thresholds/` limits to labs,
-  vitals, heights, and the waterfall, writing cleaned tables plus per-variable
-  summary statistics.
-- **03 — Variable derivation.** Computes the core quantities — PBW (Devine),
-  PFVC (GLI-2012 via `rspiro`), VT/PBW, VT/PFVC, the **PBW/PFVC** ratio, driving
-  pressure, compliance, elastance (and `ers_pbw` / `ers_pfvc`), SOFA, SF/PF
-  ratios, VFD-28, and survival times — and builds the cross-sectional and
-  longitudinal analysis datasets plus the federated PBW:PFVC distribution (fixed
-  bins, n >= 10 suppression).
-- **04 — Analysis (the main results).** Table 1 (stratified by PBW/PFVC tercile);
-  logistic mortality regressions across the exposure specifications;
-  linear models for the mechanics outcomes — elastance,
-  compliance, driving pressure, normalized elastance (Ers×PBW, Ers×PFVC),
-  mechanical power, and normalized mechanical power (MP/PBW, MP/PFVC) — each
-  regressed across the exposure specifications;
-  **28-day VFDs modeled as a competing-risks outcome** (extubation vs death, via
-  Fine–Gray subdistribution models, per Yehya & Harhay 2019) rather than a
-  continuous value; an AIC / evidence-ratio comparison; 60-day survival (Cox +
-  Kaplan-Meier by PBW/PFVC tercile); demographic-bias models (each metric vs
-  demographics); the predicted-FVC-vs-predicted-body-weight model (regressing
-  PFVC on PBW plus age, sex, and race to show that PBW alone does not capture
-  predicted lung size); conditional-bias diagnostic plots; and the unified
-  long-format effect-estimate table that feeds the cross-cohort step. Every
-  exposure-to-outcome model (mortality, mechanics, 28-day VFD, 60-day survival) is
-  reported both **demographic-adjusted** (+ age/sex/race) and **unadjusted**
-  (demographics dropped, illness severity retained), tagged by an `adjustment`
-  column in the long table.
-- **05 — Normalization analysis.** A systematic PBW-vs-PFVC comparison of the
-  physiologic injury metrics whose landmark papers use PBW or no size reference —
-  Goligher's normalized elastance (Ers x PBW), Gattinoni's MP/PBW, and Amato's
-  driving pressure. It reports the physiologic **discordance** between the PBW- and
-  PFVC-normalized metrics and injury-tertile **reclassification** (with direct
-  age-interaction tests), the **prognostic head-to-head** with a form-vs-physiology
-  decomposition, an **encompassing test** of whether PFVC adds information PBW
-  misses, and age/lung-size **interaction ladders**. Every model is reported
-  demographic-adjusted and unadjusted; a `dp <= 0` QC filter and centered
-  predictors control collinearity. Writes per-site `norm_*` outputs.
-- **Cross-cohort aggregation (`code/pooling/pooled_estimates.R`, run centrally).**
-  Site-agnostic and run by the coordinator after every site returns its `final/`
-  folder — not part of the per-site runner, and kept out of the repository. It
-  discovers every site's `regression_results_long_*.csv` (script 04) and
-  `norm_*.csv` (script 05) under a results root (one subfolder per site, each site's
-  `final/` renamed to the site name; root set via `PBWPFVC_RESULTS_ROOT`),
-  stacks/pools them, and renders forest plots (one per analysis + a combined PDF),
-  the adjusted-vs-unadjusted comparison forest, covariate forests, pooled evidence
-  ratios and E-values, the pooled normalization summaries, and pooled consort and
-  PBW:PFVC distribution figures. Pooled outputs are written to an `All sites/`
-  subfolder of the results root (excluded from discovery on re-run).
+- **01 — Build the cohorts.** The ventilated cohort (hypoxemic, VT/PBW 6–8 mL/kg at
+  the index), the same rule without the VT/PBW band (ungated), the hypoxemic
+  never-intubated control, and the per-patient table the size analyses read. Cached:
+  a current cohort is not rebuilt.
+- **02 — PBW against predicted FVC.** Where PBW over- or understates predicted lung
+  size, by age, sex, race and height, and whether the two can be told apart.
+- **03 — VT/PFVC against VT/PBW**, as in the original paper: Table 1, mortality,
+  AIC, E-values, CONSORT, on the gated and the ungated cohort.
+- **04 — Outcomes.** Mortality on log PBW + log PFVC, benchmarked against VT/PBW.
+- **05 — Mechanics.** Compliance, normalised elastance, calibration, and the tidal
+  volume patients choose on minimal pressure support.
+- **06 — Injury-marker slopes.** Platelet and creatinine slopes and AKI, with the
+  hypoxemic never-intubated control as negative control, both arms counted from ICU
+  admission.
+- **07 — Injury markers day by day** on controlled-mode days: does VT/PBW act
+  differently when PBW is large relative to predicted FVC?
+- **08 — Joint models.** One per marker, so that death, extubation and dialysis
+  (informative dropout) do not bias the slopes.
+
+Supplementary analyses (`code/supplement/`) run with `--supplement`. Cross-site
+pooling (`code/pooling/`) is run centrally by the coordinator after every site returns
+its results; it is not part of the per-site runner. [`code/README.md`](code/README.md)
+lists every script and the files it writes.
 
 ## What the output files are
+
+> This section predates the December 2026 restructure; the file names it lists for
+> `intermediate/` still hold, but the per-script list of `final/` files is in
+> [`code/README.md`](code/README.md).
 
 Per-site output lands under `output/<site_name>_output/`. The whole `output/` tree
 is gitignored — only aggregated, n >= 10-suppressed results are written. Pooled
