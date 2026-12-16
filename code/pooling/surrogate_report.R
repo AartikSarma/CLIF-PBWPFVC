@@ -5,12 +5,18 @@
 # folders of surrogate_pool.R and, if present, surrogate_recovery.R's summary. Small
 # counts (1-9) are masked in every table it displays.
 #
+# Usage (real sites): uvr run code/pooling/run_pooling.R runs this after surrogate_pool.R.
+#        Alone: PBWPFVC_RESULTS_ROOT=<root> uvr run code/pooling/surrogate_report.R
+# The sites are every folder under the root, except All sites/, whose surrogate/ holds a
+# surrogate_cohort_ table (lib/pooling_sites.R), and the pooled labels every folder under
+# All sites/surrogate/ with a surrogate_pooled_<label>.csv. Both lists can be overridden:
+# PBWPFVC_REPORT_SITES (else PBWPFVC_POOL_SITES) and PBWPFVC_REPORT_POOLS (none: no pooled
+# tables). A block no site returned (the supplement's dosing rule, say) is left out.
 # Usage (synthetic): PBWPFVC_RESULTS_ROOT=<root> PBWPFVC_REPORT_SITES=synth_A_pfvc,synth_B_pfvc,synth_C_pfvc \
 #        PBWPFVC_REPORT_NATIVE=synth_A_native,synth_B_native,synth_C_native PBWPFVC_REPORT_POOLS=pfvc,native \
 #        PBWPFVC_REPORT_TRUTHS=pfvc,pfvc_age25,pva,ptlc uvr run code/pooling/surrogate_report.R
-# For real sites set PBWPFVC_REPORT_SITES to the sites and PBWPFVC_REPORT_POOLS to the pooled
-# label; leave NATIVE and TRUTHS empty. PBWPFVC_REPORT_TRUTHS names the pooled labels of the
-# planted worlds (one per truth) for the truth-by-truth section. Output:
+# PBWPFVC_REPORT_TRUTHS names the pooled labels of the planted worlds (one per truth) for the
+# truth-by-truth section; leave NATIVE and TRUTHS empty for real sites. Output:
 # <root>/All sites/surrogate/report/.
 # A file named by PBWPFVC_REPORT_READING (markdown) is inserted as the "Reading" section.
 # =============================================================================
@@ -19,20 +25,38 @@
 if (!nzchar(Sys.getenv("PBWPFVC_SIZES"))) Sys.setenv(PBWPFVC_SIZES = "all")
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(purrr); library(readr) })
 source(file.path("code", "lib", "surrogate_common.R"))
-root <- Sys.getenv("PBWPFVC_RESULTS_ROOT", "results")
-sp <- function(v, default) { x <- Sys.getenv(v, default); if (nzchar(x)) strsplit(x, ",")[[1]] else character() }
-sites <- sp("PBWPFVC_REPORT_SITES", "synth_A,synth_B,synth_C")
-natives <- sp("PBWPFVC_REPORT_NATIVE", "")
-pools <- sp("PBWPFVC_REPORT_POOLS", "")
-truths <- sp("PBWPFVC_REPORT_TRUTHS", "")
+source(file.path("code", "lib", "pooling_sites.R"))
+root <- pooling_results_root()
+sp <- pooling_env_list
+site_override <- if (length(sp("PBWPFVC_REPORT_SITES"))) sp("PBWPFVC_REPORT_SITES") else sp("PBWPFVC_POOL_SITES")
+found <- pooling_report_sites(pooling_sites(root, "surrogate", site_override), "surrogate_report")
+sites <- found$folder
+if (!length(sites)) stop("surrogate_report: no site folder under ", root, " holds surrogate/surrogate_cohort_<site>.csv")
+natives <- sp("PBWPFVC_REPORT_NATIVE")
+file_site <- setNames(found$site, found$folder)   # the site name in each folder's file names
+if (length(natives)) { nf <- pooling_sites(root, "surrogate", natives); file_site <- c(file_site, setNames(nf$site, nf$folder)) }
+site_of <- function(s) if (!is.na(s) && s %in% names(file_site)) file_site[[s]] else s
+truths <- sp("PBWPFVC_REPORT_TRUTHS")
+pool_root <- file.path(root, "All sites", "surrogate")
+pools <- sp("PBWPFVC_REPORT_POOLS")
+if (identical(pools, "none")) pools <- character() else if (!length(pools)) {
+  pools <- list.dirs(pool_root, recursive = FALSE, full.names = FALSE)
+  pools <- setdiff(pools[file.exists(file.path(pool_root, pools, paste0("surrogate_pooled_", pools, ".csv")))], truths)
+}
+absent <- pools[!file.exists(file.path(pool_root, pools, paste0("surrogate_pooled_", pools, ".csv")))]
+if (length(absent)) message("surrogate_report: no pooled tables for ", paste(absent, collapse = ", "), " under ", pool_root, " (run surrogate_pool.R first); left out")
+pools <- setdiff(pools, absent)
+message("surrogate_report: pooled label(s): ", if (length(pools)) paste(pools, collapse = ", ") else "none (no pooled tables)")
 reading <- Sys.getenv("PBWPFVC_REPORT_READING", "")
 out_dir <- file.path(root, "All sites", "surrogate", "report"); dir.create(file.path(out_dir, "figures"), recursive = TRUE, showWarnings = FALSE)
 
-rd <- function(s, block) { f <- file.path(root, s, "surrogate", paste0("surrogate_", block, "_", s, ".csv"))
+rd <- function(s, block) { f <- file.path(root, s, "surrogate", paste0("surrogate_", block, "_", site_of(s), ".csv"))
   if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(site = s, across(matches(COUNT_COLUMNS), as.character)) else NULL }
-rds <- function(ss, block) bind_rows(lapply(ss, rd, block = block))
+# NULL when no site returned the block (an optional table, such as the supplement's dosing
+# rule), so its section is left out rather than built from an empty table with no columns
+rds <- function(ss, block) { x <- bind_rows(lapply(ss, rd, block = block)); if (nrow(x)) x else NULL }
 fig <- function(s, name) {
-  src <- file.path(root, s, "surrogate", paste0("surrogate_", name, "_", s, ".png"))
+  src <- file.path(root, s, "surrogate", paste0("surrogate_", name, "_", site_of(s), ".png"))
   if (!file.exists(src)) return(NULL)
   dst <- file.path(out_dir, "figures", basename(src)); file.copy(src, dst, overwrite = TRUE); file.path("figures", basename(src))
 }

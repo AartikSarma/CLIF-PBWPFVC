@@ -137,11 +137,15 @@ additive mortality risks) on both cohorts, and `supplement/xsec_vtpbw_gate_colli
   models), `cohort_cache.R` (is a cached cohort from the current CLIF tables).
 - `joint_model/`: the panel, fit, report and figure scripts that `08` runs.
 - `supplement/`: the supplementary analyses above.
-- `pooling/`: the coordinator's cross-site pooling, never run at a site:
+- `pooling/`: the coordinator's cross-site pooling, never run at a site.
+  `run_pooling.R` is the one command: it finds every site folder under the results root
+  (`lib/pooling_sites.R`), says which it used and skipped, and runs, in order,
   `surrogate_pool.R` then `surrogate_report.R` for the size, outcome, mechanics and slope
   tables; `pooled_biotrauma.R` for the joint models (per 0.1 log units of PFVC, from each
   site's SD in `jm_scale_`); `pooled_displays.R` for the figures drawn from formulas and
-  `dose_` tables. Each reads its settings from environment variables; see its header.
+  `dose_` tables. Each also runs alone; optional overrides are in its header.
+  `pooled_abstract_figure.R` is not run: it reads a `VT/PBW + PBW/PFVC` model and a
+  Compliance analysis from `regression_results_long_` that `03` no longer writes.
 - `dev/`: development, simulation and synthetic-data scripts (the causal suite, the
   injury and surrogate simulations and recovery checks, `injury_jm.R` for joint models
   with the other sizes, `manuscript_tables.R`) and their protocols; `dev/tools/` holds

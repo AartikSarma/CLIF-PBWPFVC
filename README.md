@@ -249,13 +249,30 @@ Every exposure-to-outcome estimate is reported both **demographic-adjusted**
 
 ### Cross-site pooling (run centrally)
 
-Pooling is **not** part of the per-site pipeline. The study coordinator runs the
-scripts in `code/pooling/` after every site has returned its `final/` folder. They
-expect a results root with one subfolder per site (each site's `final/` renamed to
-the site name), by default the local `results/` folder, and write to an `All sites/`
-subfolder there. Override the root with `PBWPFVC_RESULTS_ROOT`. Each script reads
-only the block subfolder it pools (`cross_sectional/`, `surrogate/` or `injury/`) and never
-`controls/`, so a control cohort cannot enter a pool of the ventilated cohort. `pooled_biotrauma.R` is in the repository;
+Pooling is **not** part of the per-site pipeline. Once sites have returned their
+results folders, the study coordinator puts each one under one results root (one
+folder per site, any folder name) and runs one command:
+
+```
+uvr run code/pooling/run_pooling.R
+```
+
+The root is `PBWPFVC_RESULTS_ROOT` if set, else `results_directory` in
+`config/config.json`, else `results/`. Every folder under it except `All sites/` is
+checked, and the command prints which sites each step uses, which folders it skipped
+and why (no `surrogate/` folder, a block one folder too deep, a missing table). It then
+runs `surrogate_pool.R` (needs two or more sites), `surrogate_report.R`,
+`pooled_biotrauma.R` and `pooled_displays.R` in that order and writes to `All sites/`.
+The site name is read from each folder's file names, so renaming a folder is safe.
+Adding a twelfth site means adding its folder; nothing is listed by hand.
+
+Optional overrides: `PBWPFVC_POOL_SITES=folderA,folderB` pools only those folders,
+`PBWPFVC_POOL_LABEL` names the pooled set (default `all`), and
+`PBWPFVC_POOL_STEPS=surrogate_report,displays` runs only those steps. Each script can
+still be run alone and finds its sites the same way. The scripts read only the block
+they pool (`cross_sectional/`, `surrogate/` or `injury/`) and never `controls/`, so a
+control cohort cannot enter a pool of the ventilated cohort. The joint models are
+pooled from each site's cached fit tables and are never refitted here.
 `pooled_estimates.R` is kept local and gitignored.
 
 ### Archive
