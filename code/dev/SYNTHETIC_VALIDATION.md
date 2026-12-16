@@ -82,6 +82,17 @@ mimic a true effect across outcomes.
   cluster ids, the 02 distribution block, the joint-model merge on write, and masking of text
   count columns.
 
+## Decisions for the core (December 16, 2026)
+
+- **Severity-only AIC row in 03 stays.** Script 03 reports the VT/PFVC against VT/PBW comparison
+  both fully adjusted and adjusted for SOFA and S/F only. The severity-only row is read beside the
+  adjusted one, because under age and race confounding of death it favored VT/PFVC in every
+  synthetic redraw.
+- **No joint adjustment for age and race in the core.** The pipeline adjusts for one demographic
+  at a time. Joint adjustment was tested only in the development redraws, where it removed
+  additive confounding of death but cost most of the power and failed under sex- or
+  height-linked effects.
+
 ## Limits
 
 - Recovery tests whether the code computes what it claims, not whether the models suit real

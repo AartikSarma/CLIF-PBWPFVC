@@ -16,6 +16,9 @@ source(file.path("code", "lib", "surrogate_setup.R"))
 # ---- T7 mortality ------------------------------------------------------------------
 {
   base_mort <- "log_vt + zlsf"
+  # Demographics enter one at a time (grid_fit). Joint adjustment for age and race is left out
+  # of the core on purpose (decided 2026-12-16): it removes most of the PBW/PFVC contrast, and
+  # in the synthetic test it cut small-effect detection from 80% to 11% (code/dev/SYNTHETIC_VALIDATION.md).
   mv <- grid_fit(vent, "deceased", base_mort, family = "binomial", label = "ventilated only")
   # The ventilated vs control difference-in-differences death model was dropped
   # (2026-12-12): death is read in the ventilated cohort only, as supporting evidence.
