@@ -284,7 +284,10 @@ if (!is.null(mortality_models)) aic_results[["Mortality"]] <- aic_row(mortality_
 # differ only by height's share of lambda, and the adjusted AIC has little to tell
 # them apart with: in the planted synthetic test (dev/make_planted_core.R) a large
 # death effect of log(VT/PFVC) gave an adjusted delta AIC of +0.9 (no preference),
-# and the severity-only comparison preferred VT/PFVC. Both are reported.
+# and the severity-only comparison preferred VT/PFVC. Both are reported; the severity-only
+# row is kept in the core (decided 2026-12-16). Read it beside the adjusted row: when age
+# and race alone drove death, it favored VT/PFVC in every synthetic redraw, so on its own
+# it cannot tell a lung-size effect from demographic risk.
 if (!is.null(mortality_models))
   aic_results[["Mortality, SOFA + SF only"]] <- aic_row(map(exposure_specs, ~ glm(
     as.formula(paste("deceased ~", .x, "+", model_covariates(.x, adjusted = FALSE))),
