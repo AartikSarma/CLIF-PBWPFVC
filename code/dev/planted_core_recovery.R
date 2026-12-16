@@ -85,7 +85,8 @@ res <- map_dfr(names(worlds), function(w) {
                                      distinct(model_spec, adjustment, term, .keep_all = TRUE),
     row(w, paste0("03 ", model_spec, " (", adjustment, ")"), paste0("log OR per unit: ", term),
         ifelse(term == "vtpbw" & model_spec == "VT/PFVC + VT/PBW", 0, NA_real_), log(estimate), std_error, n_obs))
-  jm <- bind_rows(rd(w, "injury", "jm_estimates_pfvc_7d"), rd(w, "injury", "jm_estimates_rrtcause_pfvc_7d"))
+  jm <- bind_rows(lapply(list(rd(w, "injury", "jm_estimates_pfvc_7d"), rd(w, "injury", "jm_estimates_rrtcause_pfvc_7d")),
+                         function(x) if (is.null(x)) NULL else mutate(x, across(any_of(c("n_deaths", "n_extubations", "n_rrt", "n_obs", "n_patients")), as.character))))
   if (!nrow(jm)) jm <- NULL
   if (!is.null(jm)) { cc <- jm_projection(w)
     out$jm <- with(jm %>% filter(block == "longitudinal", term == "log_pfvc_sd:vent_day"), {
