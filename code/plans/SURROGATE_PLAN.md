@@ -98,13 +98,13 @@ is under 0.02 (2%) is shown greyed and not interpreted.
       death ~ vent × (b1·log PBW + b2·log alt) + vent × ns(age, 4) + race + sex + z(log S/F)
 
   with severity standardised within cohort. The estimand is the vent interaction.
-- E-values are given per 0.1 log units of λ and per residual SD:
-  - continuous outcomes: RR ≈ exp(0.91·d);
-  - death (common outcome): RR ≈ √OR;
-  - each with the E-value for the CI limit nearer the null.
-- Every E-value is printed beside a benchmark: the observed RR per SD of each
-  omitted demographic. Here the exposure is an exact function of measured
-  confounders, so a bare E-value misleads.
+- No E-values (changed 2026-12-16). λ is an exact function of age, sex, height
+  and race, all measured, so there is no unmeasured confounder for an E-value
+  to bound. Each fit instead reports the residual SD of λ after log PBW and the
+  adjustment, and the share of λ's unadjusted SD that is left: how much of the
+  contrast each adjustment leaves to read γ from.
+- The observed RR per SD of each demographic is still printed (Table 6b), for
+  scale.
 
 **C5. Negative-control outcomes.**
 - Index creatinine and platelets on λ. Their exponent on size should be 0.

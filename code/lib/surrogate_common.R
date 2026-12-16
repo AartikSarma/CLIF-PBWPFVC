@@ -87,21 +87,14 @@ add_severity <- function(d) {
   d %>% mutate(zlsf = { v <- log(sf_ratio); v[is.na(v)] <- mean(v, na.rm = TRUE); z(v) })
 }
 
-# ---- E-values (VanderWeele & Ding 2017) ----------------------------------------
-evalue_rr <- function(rr) {
-  rr <- ifelse(rr < 1, 1 / rr, rr)
-  rr + sqrt(rr * (rr - 1))
-}
-# rr, lo, hi on the risk-ratio scale; E-value of the estimate and of the CI limit
-# nearer the null (1 if the interval crosses 1).
-evalue_with_ci <- function(rr, lo, hi) {
-  e_est <- evalue_rr(rr)
-  crosses <- lo <= 1 & hi >= 1
-  near <- ifelse(rr >= 1, lo, hi)
-  e_ci <- ifelse(crosses, 1, evalue_rr(near))
-  list(e_est = e_est, e_ci = e_ci)
-}
-# Convert a coefficient (per unit of the exposure contrast) to an approximate RR.
+# ---- Why no E-values (2026-12-16) ------------------------------------------------
+# lambda = log(PBW / PFVC) is an exact function of measured age, sex, height and race,
+# so there is no unmeasured confounder for an E-value to bound. What limits the reading
+# is how much of lambda is left after each adjustment: every fit reports the residual
+# SD of lambda (given log PBW and the adjustment) and the share of lambda's own SD that
+# it keeps (lambda_resid_sd, share_lambda_left).
+# Convert a coefficient (per unit of the exposure contrast) to an approximate RR
+# (the demographic benchmarks below).
 #   gaussian: d = coef * delta / sigma, RR ~ exp(0.91 d)   (VanderWeele 2017, continuous outcomes)
 #   binomial: OR = exp(coef * delta), RR ~ sqrt(OR)        (common outcome, > 15%)
 approx_rr <- function(coef, se, delta, family, sigma = NA_real_) {
@@ -118,7 +111,8 @@ approx_rr <- function(coef, se, delta, family, sigma = NA_real_) {
 # outcome: column name; base: covariate string; family: "gaussian" or "binomial".
 # expect_b2: the value of b2 expected if alt is the true size (tested beside b2 = 0).
 # Returns one row: b1, b2 and their SEs, gamma = -b2 (lambda at fixed PBW), the tests,
-# the E-values for 0.1 log units and for one residual SD of lambda, and n.
+# the SD of lambda in the sample, its residual SD after log PBW and the adjustment, the
+# share of it left, and n.
 fit_two_size <- function(d, outcome, alt, adj = "none", base = "", family = "gaussian",
                          expect_b2 = NA_real_, min_n = 30) {
   adj_t <- adjustment_terms(adj)
@@ -132,9 +126,9 @@ fit_two_size <- function(d, outcome, alt, adj = "none", base = "", family = "gau
   out <- tibble(outcome = outcome, alt = alt, adjustment = adj, n = nrow(dd))
   na_row <- mutate(out, b1 = NA_real_, se_b1 = NA_real_, b2 = NA_real_, se_b2 = NA_real_, cov_b1b2 = NA_real_,
                    p_b1_zero = NA_real_, p_b2_zero = NA_real_, p_b2_expected = NA_real_, p_ratio_only = NA_real_,
-                   sum_b = NA_real_, gamma = NA_real_, se_gamma = NA_real_, lambda_resid_sd = NA_real_,
-                   sigma = NA_real_, n_events = NA_real_,
-                   rr_01 = NA_real_, e_01 = NA_real_, e_01_ci = NA_real_, rr_sd = NA_real_, e_sd = NA_real_, e_sd_ci = NA_real_)
+                   sum_b = NA_real_, gamma = NA_real_, se_gamma = NA_real_,
+                   lambda_sd = NA_real_, lambda_resid_sd = NA_real_, share_lambda_left = NA_real_,
+                   sigma = NA_real_, n_events = NA_real_)
   if (nrow(dd) < min_n) return(na_row)
   fit <- tryCatch(if (family == "gaussian") stats::lm(f, data = dd) else
                     suppressWarnings(stats::glm(f, data = dd, family = stats::binomial())),
@@ -151,25 +145,24 @@ fit_two_size <- function(d, outcome, alt, adj = "none", base = "", family = "gau
   # residual SD of lambda given the adjustment and log PBW: the variation gamma is read from
   adj_rhs <- paste(c("log_pbw", if (nzchar(adj_t)) adj_t), collapse = " + ")
   lam_sd <- stats::sd(stats::resid(stats::lm(stats::as.formula(paste("lambda ~", adj_rhs)), data = dd)))
+  lam_sd0 <- stats::sd(dd$lambda)
   gamma <- -b[[2]]; se_g <- se[[2]]
-  e01 <- approx_rr(gamma, se_g, 0.1, family, sigma); esd <- approx_rr(gamma, se_g, lam_sd, family, sigma)
-  ev01 <- evalue_with_ci(e01[["rr"]], e01[["lo"]], e01[["hi"]]); evsd <- evalue_with_ci(esd[["rr"]], esd[["lo"]], esd[["hi"]])
   mutate(out,
          b1 = b[[1]], se_b1 = se[[1]], b2 = b[[2]], se_b2 = se[[2]], cov_b1b2 = Vb[1, 2],
          p_b1_zero = pt2(b[[1]] / se[[1]]),
          p_b2_zero = pt2(b[[2]] / se[[2]]),
          p_b2_expected = if (is.na(expect_b2)) NA_real_ else pt2((b[[2]] - expect_b2) / se[[2]]),
          p_ratio_only = pt2(sum_b / se_sum),
-         sum_b = sum_b, gamma = gamma, se_gamma = se_g, lambda_resid_sd = lam_sd, sigma = sigma,
-         n_events = if (family == "binomial") sum(dd[[outcome]] == 1) else NA_real_,
-         rr_01 = e01[["rr"]], e_01 = ev01$e_est, e_01_ci = ev01$e_ci,
-         rr_sd = esd[["rr"]], e_sd = evsd$e_est, e_sd_ci = evsd$e_ci)
+         sum_b = sum_b, gamma = gamma, se_gamma = se_g,
+         lambda_sd = lam_sd0, lambda_resid_sd = lam_sd, share_lambda_left = lam_sd / lam_sd0, sigma = sigma,
+         n_events = if (family == "binomial") sum(dd[[outcome]] == 1) else NA_real_)
 }
 
-# The observed benchmark beside every E-value: the approximate RR per SD of each
-# demographic input (age, height) or for each group (female, Black) on the same
-# outcome and base covariates, without the sizes. Since lambda is an exact function of
-# these, an unmeasured confounder needs only an association of this order to matter.
+# The observed benchmark: the approximate RR per SD of each demographic input (age,
+# height) or for each group (female, Black) on the same outcome and base covariates,
+# without the sizes. lambda is an exact function of these inputs, so this says how
+# strongly the measured confounders themselves move the outcome; the adjusted rows
+# say whether holding each one moves gamma.
 demographic_benchmark <- function(d, outcome, base = "", family = "gaussian") {
   terms <- c(age = "z(age)", height = "z(height_cm)", female = "female", black = "I(race3 == 'Black')")
   purrr::map_dfr(names(terms), function(nm) {

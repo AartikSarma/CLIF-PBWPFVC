@@ -28,14 +28,15 @@
 # Index markers (T8): log creatinine and log platelets at the index, in both arms.
 # gamma = -b2 is the effect of lambda = log(PBW / alt) at a fixed PBW. Reported per 0.1
 # log units of lambda, in the direction of injury (a falling platelet count and a
-# falling compliance count as injury), with an E-value:
-#   slopes  standardised by the SD of the patients' own slopes, RR ~ exp(0.91 d)
-#   AKI     HR per 0.1, RR ~ sqrt(HR) (AKI is not rare)
+# falling compliance count as injury), with the residual SD of lambda given log PBW and
+# the adjustment, over the patients the fit reads, and the share of lambda's SD left.
+# No E-values (2026-12-16): lambda is a fixed function of age, sex, height and race,
+# all measured, so there is no unmeasured confounder for one to bound.
 # No joint model: these slopes ignore informative dropout (extubation and death), which
 # in simulation shrinks the size of the effect by about 15-20%; read them as detection.
 #
 # Outputs (final/surrogate/, masked when written: counts under min_cell_size read "<10"):
-#   injury_quick_<site>.csv          every coefficient, E-values, n (arm says which clock)
+#   injury_quick_<site>.csv          every coefficient, residual SD of lambda, n (arm says which clock)
 #   injury_quick_panels_<site>.csv   patients and measurements per marker and arm
 #   surrogate_negative_control_<site>.csv   T8 index creatinine and platelets, both arms
 #   injury_quick_fig_<site>.png      the forest plot, in the style of the mortality figure
@@ -50,7 +51,7 @@ suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(purrr);
 source("utils/config.R")
 source(here::here("code", "lib", "biotrauma_grid.R"))
 source(here::here("code", "lib", "causal_common.R"))
-source(here::here("code", "lib", "surrogate_common.R"))   # masking, E-values
+source(here::here("code", "lib", "surrogate_common.R"))   # masking, IDENTIFIABLE_SD
 source(here::here("code", "lib", "injury_common.R"))
 source(here::here("code", "lib", "parallel_common.R"))
 
@@ -85,21 +86,43 @@ slope_sd <- function(panel) {
   stats::sd(s$b)
 }
 
+# The SD of lambda (ldisc = log PBW - log alt) left after log PBW and the adjustment, over
+# one patient per row: the variation gamma is read from. The terms are the designs' own
+# (causal_common.R's causal_designs, "free" inputs).
+ADJ_TERM <- c(none = "", age = "splines::ns(age10, 4)", sex = "sex_category", race = "race_category",
+              height = "splines::ns(height_cm, 3)")
+lambda_left <- function(pats, adj) {
+  na <- tibble(lambda_sd = NA_real_, lambda_resid_sd = NA_real_, share_lambda_left = NA_real_)
+  if ("id" %in% names(pats)) pats <- pats[!duplicated(pats$id), , drop = FALSE]
+  f <- stats::as.formula(paste("ldisc ~", paste(c("lpbw", if (nzchar(ADJ_TERM[[adj]])) ADJ_TERM[[adj]]), collapse = " + ")))
+  pats <- pats[stats::complete.cases(as.data.frame(pats)[, all.vars(f), drop = FALSE]), , drop = FALSE]
+  if (nrow(pats) < 10) return(na)
+  r <- tryCatch(stats::resid(stats::lm(f, data = pats)), error = function(e) NULL)
+  if (is.null(r)) return(na)
+  s0 <- stats::sd(pats$ldisc)
+  tibble(lambda_sd = s0, lambda_resid_sd = stats::sd(r), share_lambda_left = stats::sd(r) / s0)
+}
+
 # one job per marker and alternative size: every adjustment design for that pair
 fit_slopes <- function(job) {
   pa <- with_alt(job$patients, job$a)
+  on_ids <- unique(job$panel$id[job$panel$phase == "on"])
   dplyr::bind_rows(lapply(seq_len(nrow(job$designs)), function(i) {
     f <- fit_twoterm(job$designs[i, ], pa, job$panel, "gaussian")
-    dplyr::transmute(f, marker = job$m, arm = job$designs$arm[i], alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
-      b1, se_b1, b2, se_b2, gamma = -job$sign * b2, se_gamma = se_b2, scale = "slope of log marker per day", sigma = job$sigma)
+    adj <- job$adj[[job$designs$design[i]]]
+    left <- lambda_left(pa[pa$id %in% on_ids & pa$arm %in% job$designs$arms[[i]], , drop = FALSE], adj)
+    dplyr::bind_cols(dplyr::transmute(f, marker = job$m, arm = job$designs$arm[i], alt = job$a, adjustment = adj, n = n_patients,
+      b1, se_b1, b2, se_b2, gamma = -job$sign * b2, se_gamma = se_b2, scale = "slope of log marker per day", sigma = job$sigma), left)
   }))
 }
 fit_aki <- function(job) {
   st <- with_alt(job$states, job$a)
   dplyr::bind_rows(lapply(seq_len(nrow(job$designs)), function(i) {
     f <- fit_aki_twoterm(job$designs[i, ], st, "injury")
-    dplyr::transmute(f, marker = "aki", arm = "ventilated", alt = job$a, adjustment = job$adj[[job$designs$design[i]]], n = n_patients,
-      n_events, b1, se_b1, b2, se_b2, gamma = -b2, se_gamma = se_b2, scale = "log hazard of AKI", sigma = NA_real_)
+    adj <- job$adj[[job$designs$design[i]]]
+    left <- lambda_left(st[st$arm %in% job$designs$arms[[i]] & st$eligible %in% TRUE, , drop = FALSE], adj)   # the patients the AKI fit reads
+    dplyr::bind_cols(dplyr::transmute(f, marker = "aki", arm = "ventilated", alt = job$a, adjustment = adj, n = n_patients,
+      n_events, b1, se_b1, b2, se_b2, gamma = -b2, se_gamma = se_b2, scale = "log hazard of AKI", sigma = NA_real_), left)
   }))
 }
 
@@ -152,7 +175,7 @@ if ("aki" %in% markers) {
 # the fits, in separate R processes; each worker loads the same helpers
 workers <- min(pbwpfvc_workers(), length(jobs))
 t0 <- Sys.time()
-cl <- start_pbwpfvc_cluster(workers, c("dplyr", "tidyr", "purrr", "arrow"), c("fit_slopes", "fit_aki"))
+cl <- start_pbwpfvc_cluster(workers, c("dplyr", "tidyr", "purrr", "arrow"), c("fit_slopes", "fit_aki", "lambda_left", "ADJ_TERM"))
 if (!is.null(cl)) parallel::clusterEvalQ(cl, {
   suppressMessages({ source("utils/config.R"); source(here::here("code", "lib", "biotrauma_grid.R"))
     source(here::here("code", "lib", "causal_common.R")); source(here::here("code", "lib", "surrogate_common.R"))
@@ -161,14 +184,7 @@ rows <- tryCatch(pbwpfvc_map(cl, jobs, function(job) if (job$kind == "aki") fit_
                  finally = if (!is.null(cl)) parallel::stopCluster(cl))
 message("  ", length(jobs), " fit sets on ", workers, " worker(s) in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
 
-res <- bind_rows(rows)
-ev <- purrr::pmap_dfr(res, function(gamma, se_gamma, sigma, marker, ...) {
-  if (!is.finite(gamma) || !is.finite(se_gamma)) return(tibble(rr_01 = NA_real_, e_01 = NA_real_, e_01_ci = NA_real_))
-  r <- if (marker == "aki") approx_rr(gamma, se_gamma, 0.1, "binomial") else approx_rr(gamma, se_gamma, 0.1, "gaussian", sigma)
-  e <- evalue_with_ci(r[["rr"]], r[["lo"]], r[["hi"]])
-  tibble(rr_01 = r[["rr"]], e_01 = e$e_est, e_01_ci = e$e_ci)
-})
-res <- bind_cols(res, ev) %>% mutate(effect_01 = 0.1 * gamma, lo_01 = 0.1 * (gamma - 1.96 * se_gamma), hi_01 = 0.1 * (gamma + 1.96 * se_gamma),
+res <- bind_rows(rows) %>% mutate(effect_01 = 0.1 * gamma, lo_01 = 0.1 * (gamma - 1.96 * se_gamma), hi_01 = 0.1 * (gamma + 1.96 * se_gamma),
                                      p_gamma = 2 * stats::pnorm(-abs(gamma / se_gamma)))
 write_out(res, "")
 write_out(bind_rows(panels), "_panels")
@@ -187,14 +203,17 @@ pd <- pd0 %>%
          # AKI on the hazard-ratio scale, the slopes as the change in the daily slope (x 100: % per day)
          est = ifelse(marker_key == "aki", exp(effect_01), 100 * effect_01),
          lo = ifelse(marker_key == "aki", exp(lo_01), 100 * lo_01), hi = ifelse(marker_key == "aki", exp(hi_01), 100 * hi_01),
-         ref = ifelse(marker_key == "aki", 1, 0), lab = sprintf("E=%.2f (CI %.2f)", e_01, e_01_ci))
-p <- ggplot(pd, aes(x = est, y = adjustment, xmin = lo, xmax = hi)) +
+         ref = ifelse(marker_key == "aki", 1, 0),
+         lab = ifelse(is.finite(lambda_resid_sd), sprintf("SD lambda %.3f (%.0f%% left)", lambda_resid_sd, 100 * share_lambda_left), ""),
+         identifiable = !is.finite(lambda_resid_sd) | lambda_resid_sd >= IDENTIFIABLE_SD)
+p <- ggplot(pd, aes(x = est, y = adjustment, xmin = lo, xmax = hi, alpha = identifiable)) +
   geom_vline(aes(xintercept = ref), colour = "grey50") + geom_pointrange(size = 0.25) +
   geom_text(aes(label = lab), vjust = -0.8, size = 2.2) +
+  scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.3), guide = "none") +
   facet_grid(alt ~ marker, scales = "free_x") +   # each marker its own x scale
   labs(x = "per 0.1 log units of lambda at a fixed PBW, toward injury (95% CI). Markers: change in the daily slope of the log marker (% per day). AKI: hazard ratio",
        y = "adjustment", title = "Organ injury: does PBW's error against predicted FVC predict injury? (no joint model)",
-       subtitle = paste("Ventilated patients, on the ventilator to day 7. Right of the line = more injury where PBW over-states this size. E-value for the point estimate (and CI).",
+       subtitle = paste("Ventilated patients, on the ventilator to day 7. Right of the line = more injury where PBW over-states this size. Label: residual SD of lambda given log PBW and the adjustment, and the share of its unadjusted SD left (greyed below 0.02).",
                         "ICU-clock columns: both arms from ICU admission; the never-intubated hypoxemic control has no tidal volume, so no strain (gamma should be 0).", sep = "\n")) +
   theme_bw(base_size = 9)
 ggsave(file.path(out_dir, paste0("injury_quick_fig_", site, ".png")), p, width = 21, height = 11, dpi = 150)

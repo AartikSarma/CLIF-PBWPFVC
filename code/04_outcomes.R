@@ -4,8 +4,8 @@
 # Reads analysis_surrogate.parquet (01_build_cohorts.R). Ventilated patients only.
 #
 # Outputs (final/surrogate/, masked):
-#   surrogate_mortality_<site>.csv     T7 death, with E-values
-#   surrogate_benchmark_<site>.csv     T7b the observed demographic RRs beside the E-values
+#   surrogate_mortality_<site>.csv     T7 death, with the SD of lambda left after each adjustment
+#   surrogate_benchmark_<site>.csv     T7b the observed demographic RRs on death and compliance
 #   surrogate_fig7_mortality_<site>.png
 #   surrogate_headtohead_<site>.csv    T7c every pair of sizes in one model (sensitivity: PBWPFVC_SIZES)
 # =============================================================================
@@ -32,14 +32,18 @@ source(file.path("code", "lib", "surrogate_setup.R"))
   p5 <- mort %>% filter(!is.na(gamma)) %>%
     mutate(alt = factor(size_label(alt), levels = size_label(alts)), adjustment = factor(adjustment, levels = rev(adjs)),
            or01 = exp(0.1 * gamma), lo = exp(0.1 * (gamma - 1.96 * se_gamma)), hi = exp(0.1 * (gamma + 1.96 * se_gamma)),
-           lab = sprintf("E=%.2f (CI %.2f)", e_01, e_01_ci), identifiable = lambda_resid_sd >= IDENTIFIABLE_SD) %>%
+           lab = sprintf("SD lambda %.3f (%.0f%% left)", lambda_resid_sd, 100 * share_lambda_left),
+           identifiable = lambda_resid_sd >= IDENTIFIABLE_SD) %>%
     ggplot(aes(x = or01, y = adjustment, xmin = lo, xmax = hi, alpha = identifiable)) +
     geom_vline(xintercept = 1, colour = "grey50") + geom_pointrange(size = 0.25) +
     geom_text(aes(label = lab), vjust = -0.8, size = 2.3) +
     scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.3), guide = "none") +
     facet_grid(model ~ alt) + scale_x_log10() +
-    labs(x = "odds ratio of death per 0.1 log units of lambda at a fixed PBW (95% CI); E-value for RR ~ sqrt(OR)", y = "adjustment",
-         title = "Mortality (ventilated only; supporting): does PBW's error against each size predict death?") + theme_bw(base_size = 9)
+    labs(x = "odds ratio of death per 0.1 log units of lambda at a fixed PBW (95% CI)", y = "adjustment",
+         title = "Mortality (ventilated only; supporting): does PBW's error against each size predict death?",
+         subtitle = paste0("Label: residual SD of lambda given log PBW and the adjustment (log units), and the share of its unadjusted SD left. ",
+                           "Lambda is a fixed function of age, sex, height and race, so no E-value; greyed below ", IDENTIFIABLE_SD, ".")) +
+    theme_bw(base_size = 9)
   save_fig(p5, "fig7_mortality", 14, 4.5)
 }
 
