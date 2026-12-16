@@ -158,7 +158,8 @@ cl_terms <- function(f, d, terms) {
   fit <- tryCatch(stats::lm(f, data = d), error = function(e) NULL)
   if (is.null(fit)) return(na)
   X <- stats::model.matrix(fit); keep <- !is.na(stats::coef(fit)); X <- X[, keep, drop = FALSE]
-  cl <- d$id[as.integer(rownames(X))]
+  # rows by name, not position: on a subset (the band model) the row names are the parent's row numbers
+  cl <- d$id[match(rownames(X), rownames(d))]
   bread <- tryCatch(solve(crossprod(X)), error = function(e) NULL); if (is.null(bread)) return(na)
   u <- rowsum(X * stats::resid(fit), cl); G <- nrow(u)
   V <- bread %*% crossprod(u) %*% bread * G / max(G - 1, 1)
@@ -172,6 +173,20 @@ COV <- "y_prev + peep + fio2 + dayf + sofa_z + sf_z + log_pbw"
 NO_YPREV <- identical(Sys.getenv("PBWPFVC_LAG_NO_YPREV"), "1")
 # development check only: the daily mean of the marker instead of the worst value (PBWPFVC_LAG_DAILY_MEAN=1)
 DAILY_MEAN <- identical(Sys.getenv("PBWPFVC_LAG_DAILY_MEAN"), "1")
+# development checks only (off at sites; PBWPFVC_LAG_CHECKS=1): the band model with CR2 small-sample SEs
+# (clubSandwich), with and without Satterthwaite degrees of freedom, and the no-VT/PBW model with the
+# index VT/PBW added, to test whether its bias is the omitted index dose
+LAG_CHECKS <- identical(Sys.getenv("PBWPFVC_LAG_CHECKS"), "1")
+cr2_terms <- function(f, d, term) {
+  na <- tibble(term = term, est = NA_real_, se = NA_real_, n = NA_integer_, n_patients = NA_integer_)
+  fit <- tryCatch(stats::lm(f, data = d), error = function(e) NULL); if (is.null(fit)) return(list(na, na))
+  used <- match(rownames(stats::model.matrix(fit)), rownames(d))
+  ct <- tryCatch(clubSandwich::coef_test(fit, vcov = "CR2", cluster = d$id[used], test = "Satterthwaite"), error = function(e) NULL)
+  if (is.null(ct) || !term %in% ct$Coef) return(list(na, na))
+  r <- ct[ct$Coef == term, ]
+  base <- tibble(term = term, est = r$beta, se = r$SE, n = length(used), n_patients = length(unique(d$id[used])))
+  list(base, dplyr::mutate(base, se = se * stats::qt(0.975, r$df_Satt) / stats::qnorm(0.975)))
+}
 
 # every model for one marker, lag and alternative size
 fit_job <- function(job) {
@@ -186,6 +201,12 @@ fit_job <- function(job) {
                                d, c("s", "lambda", "s:lambda")), "main, no previous level", adj)
     if (NO_YPREV) add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", sub("y_prev + ", "", COV, fixed = TRUE), ADJ[[adj]])),
                                d, "lambda"), "no VT/PBW, no previous level", adj)
+  }
+  if (isTRUE(job$checks)) {
+    fb <- stats::as.formula(paste("dy_inj ~ lambda +", COV))
+    r2 <- cr2_terms(fb, d[d$in_band, , drop = FALSE], "lambda")
+    add(r2[[1]], "6 mL/kg band, CR2", "none"); add(r2[[2]], "6 mL/kg band, CR2 + Satterthwaite df", "none")
+    add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda + log_ivtpbw +", COV)), d, "lambda"), "no VT/PBW, + index VT/PBW", "none")
   }
   add(cl_terms(stats::as.formula("dy_inj ~ s + s:lambda + peep + fio2 + dayf + factor(id)"), d, c("s", "s:lambda")), "within patient", "none")
   dplyr::bind_rows(out)
@@ -204,6 +225,9 @@ for (m in MARKERS) {
   base <- daily %>% filter(is.finite(dy)) %>%
     left_join(vp %>% select(id, pbw, all_of(names(ALTS)), sofa_z, sf_z, age10, sex_category, race_category, height_cm), by = "id") %>%
     mutate(log_pbw = log(pbw))
+  if (LAG_CHECKS) base <- base %>% left_join(arrow::read_parquet(file.path(config$intermediate_site, "analysis_cross_sectional_ungated.parquet"),
+                                                                 col_select = c("hospitalization_id", "vtpbw")) %>%
+                                               transmute(id = hospitalization_id, log_ivtpbw = log(vtpbw)), by = "id")
   for (L in LAGS) {
     d0 <- base %>% inner_join(ctl %>% mutate(day = day + L), by = c("id", "day")) %>%
       filter(is.finite(s), is.finite(peep), is.finite(fio2)) %>% mutate(dayf = factor(day), dy_inj = 100 * sign * dy)
@@ -211,9 +235,9 @@ for (m in MARKERS) {
     for (a in names(ALTS)) {
       d <- d0 %>% filter(is.finite(.data[[a]])) %>% mutate(lambda_raw = log(pbw / .data[[a]]))
       d$lambda <- d$lambda_raw - stats::median(d$lambda_raw)
-      jobs[[length(jobs) + 1]] <- list(m = m, L = L, a = a,
+      jobs[[length(jobs) + 1]] <- list(m = m, L = L, a = a, checks = LAG_CHECKS,
         d = as.data.frame(d %>% select(id, dy_inj, s, lambda, in_band, y_prev, peep, fio2, dayf, sofa_z, sf_z, log_pbw,
-                                       age10, sex_category, race_category, height_cm)))
+                                       age10, sex_category, race_category, height_cm, any_of("log_ivtpbw"))))
     }
   }
   # trajectories: change from day 0 by lambda tertile, in patients on a controlled mode on day 0
@@ -233,7 +257,7 @@ for (m in MARKERS) {
 # the model fits: one job per marker, lag and alternative, in separate R processes
 workers <- min(pbwpfvc_workers(), length(jobs))
 t0 <- Sys.time()
-cl <- start_pbwpfvc_cluster(workers, c("dplyr", "purrr", "tibble"), c("cl_terms", "ADJ", "COV", "NO_YPREV"))
+cl <- start_pbwpfvc_cluster(workers, c("dplyr", "purrr", "tibble"), c("cl_terms", "cr2_terms", "ADJ", "COV", "NO_YPREV"))
 res <- tryCatch(pbwpfvc_map(cl, jobs, fit_job), finally = if (!is.null(cl)) parallel::stopCluster(cl))
 message("  ", length(jobs), " model sets fitted on ", workers, " worker(s) in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
 
