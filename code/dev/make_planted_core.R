@@ -55,10 +55,13 @@ WORKSPACE <- dirname(dirname(config$intermediate_directory))
 ROOT <- Sys.getenv("PBWPFVC_PLANT_ROOT", file.path(WORKSPACE, paste0("synth_clif_core_x", K, "_v2.1")))
 WORLDS <- strsplit(Sys.getenv("PBWPFVC_PLANT_WORLDS", "null,small,large"), ",")[[1]]
 SEED <- as.integer(Sys.getenv("PBWPFVC_PLANT_SEED", "20261216"))
+# age and black: direct effects on death (log-odds per year of age above the mean; Black vs other), no strain effect.
+# confnull is a confounded null: death depends on age and race, which also move PBW/PFVC, but not on strain.
 MAGNITUDE <- list(
-  null  = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0),
-  small = c(theta = 1, b_crs = 0.5, b_psv = 0.5, beta = 0.05),
-  large = c(theta = 3, b_crs = 1,   b_psv = 1,   beta = 0.15))
+  null     = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0,    age = 0,    black = 0),
+  small    = c(theta = 1, b_crs = 0.5, b_psv = 0.5, beta = 0.05, age = 0,    black = 0),
+  large    = c(theta = 3, b_crs = 1,   b_psv = 1,   beta = 0.15, age = 0,    black = 0),
+  confnull = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0,    age = 0.03, black = 0.4))
 stopifnot(all(WORLDS %in% names(MAGNITUDE)))
 MARKERS <- c(platelet_count = -1, creatinine = 1)          # lab_category -> direction of injury
 ID_COLS <- c("patient_id", "hospitalization_id", "hospitalization_joined_id", "organism_id")
@@ -93,10 +96,11 @@ centre <- function(x) x - mean(x, na.rm = TRUE)
 
 # the planted hospitalizations: ungated ventilated cohort with PBW, PFVC and an index VT
 xs <- read_parquet(file.path(config$intermediate_site, "analysis_cross_sectional_ungated.parquet")) %>%
-  select(hospitalization_id, patient_id, pbw, pfvc, vtpbw, peep_set, discharge_dttm) %>%
+  select(hospitalization_id, patient_id, pbw, pfvc, vtpbw, peep_set, discharge_dttm, age_at_admission, race_category) %>%
   filter(is.finite(pbw), is.finite(pfvc), is.finite(vtpbw), vtpbw > 0) %>%
   mutate(vt = vtpbw * pbw, s = centre(log(vt / pfvc)), lpfvc_c = centre(log(pfvc)),
-         lambda = centre(log(pbw / pfvc)), lpbw = log(pbw))
+         lambda = centre(log(pbw / pfvc)), lpbw = log(pbw),
+         age_c = centre(age_at_admission), black = as.numeric(dplyr::coalesce(toupper(race_category) == "BLACK", FALSE)))
 message("plant: ", nrow(xs), " ventilated hospitalizations (ungated cohort) in the base clone")
 
 # labs use the causal patient table (t0 = start of ventilation)
@@ -149,7 +153,7 @@ for (w in WORLDS) {
   m <- MAGNITUDE[[w]]
   wd <- file.path(ROOT, w); dir.create(wd, recursive = TRUE, showWarnings = FALSE)
   # 1 death
-  lp <- qlogis(p0) + m[["theta"]] * xs$s
+  lp <- qlogis(p0) + m[["theta"]] * xs$s + m[["age"]] * xs$age_c + m[["black"]] * (xs$black - mean(xs$black))
   died <- rbinom(nrow(xs), 1, plogis(lp))
   dmap <- tibble(hospitalization_id = xs$hospitalization_id, died = died)
   h <- hosp %>% left_join(dmap, by = "hospitalization_id") %>%

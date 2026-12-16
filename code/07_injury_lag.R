@@ -167,6 +167,11 @@ cl_terms <- function(f, d, terms) {
 }
 SCALE <- c(s = 0.1, lambda = 0.1, `s:lambda` = 0.01)
 COV <- "y_prev + peep + fio2 + dayf + sofa_z + sf_z + log_pbw"
+# development check only (off at sites): the main model without the previous day's level, to see whether
+# adjusting for y_prev biases the size terms through regression to the mean (PBWPFVC_LAG_NO_YPREV=1)
+NO_YPREV <- identical(Sys.getenv("PBWPFVC_LAG_NO_YPREV"), "1")
+# development check only: the daily mean of the marker instead of the worst value (PBWPFVC_LAG_DAILY_MEAN=1)
+DAILY_MEAN <- identical(Sys.getenv("PBWPFVC_LAG_DAILY_MEAN"), "1")
 
 # every model for one marker, lag and alternative size
 fit_job <- function(job) {
@@ -177,6 +182,10 @@ fit_job <- function(job) {
     add(cl_terms(stats::as.formula(paste("dy_inj ~ s * lambda +", COV, ADJ[[adj]])), d, c("s", "lambda", "s:lambda")), "main", adj)
     add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", COV, ADJ[[adj]])), d, "lambda"), "no VT/PBW", adj)
     add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", COV, ADJ[[adj]])), d[d$in_band, , drop = FALSE], "lambda"), "6 mL/kg band", adj)
+    if (NO_YPREV) add(cl_terms(stats::as.formula(paste("dy_inj ~ s * lambda +", sub("y_prev + ", "", COV, fixed = TRUE), ADJ[[adj]])),
+                               d, c("s", "lambda", "s:lambda")), "main, no previous level", adj)
+    if (NO_YPREV) add(cl_terms(stats::as.formula(paste("dy_inj ~ lambda +", sub("y_prev + ", "", COV, fixed = TRUE), ADJ[[adj]])),
+                               d, "lambda"), "no VT/PBW, no previous level", adj)
   }
   add(cl_terms(stats::as.formula("dy_inj ~ s + s:lambda + peep + fio2 + dayf + factor(id)"), d, c("s", "s:lambda")), "within patient", "none")
   dplyr::bind_rows(out)
@@ -189,7 +198,7 @@ for (m in MARKERS) {
   panel <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m)), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
   if (is.null(panel) || !nrow(panel)) next
   daily <- panel %>% filter(phase == "on", id %in% vp$id, is.finite(y)) %>% mutate(day = floor(t)) %>% filter(day %in% DAYS) %>%
-    group_by(id, day) %>% summarise(y = if (sign > 0) max(y) else min(y), .groups = "drop") %>%
+    group_by(id, day) %>% summarise(y = if (DAILY_MEAN) mean(y) else if (sign > 0) max(y) else min(y), .groups = "drop") %>%
     arrange(id, day) %>% group_by(id) %>%
     mutate(ok = lag(day) == day - 1, dy = ifelse(ok, y - lag(y), NA_real_), y_prev = ifelse(ok, lag(y), NA_real_)) %>% ungroup()
   base <- daily %>% filter(is.finite(dy)) %>%
@@ -224,7 +233,7 @@ for (m in MARKERS) {
 # the model fits: one job per marker, lag and alternative, in separate R processes
 workers <- min(pbwpfvc_workers(), length(jobs))
 t0 <- Sys.time()
-cl <- start_pbwpfvc_cluster(workers, c("dplyr", "purrr", "tibble"), c("cl_terms", "ADJ", "COV"))
+cl <- start_pbwpfvc_cluster(workers, c("dplyr", "purrr", "tibble"), c("cl_terms", "ADJ", "COV", "NO_YPREV"))
 res <- tryCatch(pbwpfvc_map(cl, jobs, fit_job), finally = if (!is.null(cl)) parallel::stopCluster(cl))
 message("  ", length(jobs), " model sets fitted on ", workers, " worker(s) in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
 

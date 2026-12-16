@@ -37,9 +37,11 @@ jm_projection <- function(w) {
   c(unadjusted = cz, adjusted = cz)
 }
 SUFFIX <- Sys.getenv("PBWPFVC_RECOVERY_SUFFIX", "")  # replicate worlds: "_r1", ...
-worlds <- c(null = 0, small = 1, large = 2)
 truth <- list(null = c(theta = 0, b_crs = 0, b_psv = 0, beta = 0), small = c(theta = 1, b_crs = 0.5, b_psv = 0.5, beta = 0.05),
-              large = c(theta = 3, b_crs = 1, b_psv = 1, beta = 0.15))
+              large = c(theta = 3, b_crs = 1, b_psv = 1, beta = 0.15),
+              confnull = c(theta = 0, b_crs = 0, b_psv = 0, beta = 0))  # confnull: age and race act on death directly
+worlds <- setNames(seq_along(truth) - 1, names(truth))
+worlds <- worlds[file.exists(file.path(root, paste0("synthetic_core_", names(worlds), SUFFIX)))]
 rd <- function(w, sub, name) {
   p <- file.path(root, paste0("synthetic_core_", w, SUFFIX), sub, paste0(name, "_synthetic_core_", w, SUFFIX, ".csv"))
   if (file.exists(p)) suppressWarnings(read_csv(p, show_col_types = FALSE, col_types = cols(.default = "c"))) %>% type_convert(col_types = cols()) else NULL
