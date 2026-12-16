@@ -115,9 +115,9 @@ Rscript -e 'install.packages("https://github.com/thlytras/rspiro/archive/8d22e84
 | `03_vt_pfvc_vs_vt_pbw.R` | `vt` | VT/PFVC against VT/PBW as in the original paper: Table 1, mortality (VT/PFVC, VT/PBW, both), AIC, E-values, CONSORT, the delivered-dose distribution; with `--supplement`, Fine-Gray for ventilator-free days and the saturated model | `table1_`, `regression_results_long_`, `aic_comparison_all_`, `evalues_`, `consort_diagram_`, `size_`, `dose_` |
 | `04_outcomes.R` | `outcomes` | Mortality on log PBW + log PFVC (T7), the benchmark against VT/PBW (T7b); the head-to-head between sizes (T7c) only with `--sensitivity` | `surrogate_*_` |
 | `05_mechanics.R` | `mechanics` | Compliance and its coupling (T4), normalised elastance (T6), calibration, the tidal volume chosen on minimal pressure support (T5) | `surrogate_*_` |
-| `06_injury_slopes.R` | `injury_slopes` | Platelet, creatinine, any-vasopressor and OSI slopes on the ventilator and AKI, on log PBW + log PFVC, unadjusted and adjusted, with the residual SD of λ left after each adjustment; the hypoxemic never-intubated control as negative control (platelets, creatinine, vasopressor; OSI has no control), both arms on the ICU-admission clock (control index within 6 h of ICU admission, and 24 h as a sensitivity; `PBWPFVC_CONTROL_INDEX_WINDOW_H`); the index markers (T8) | `injury_quick_`, `surrogate_negative_control_` |
+| `06_injury_slopes.R` | `injury_slopes` | Platelet, creatinine, vasopressor-dose (any vasopressor as a sensitivity) and OSI slopes on the ventilator and AKI, on log PBW + log PFVC, unadjusted and adjusted, with the residual SD of λ left after each adjustment; the hypoxemic never-intubated control as negative control (platelets, creatinine, vasopressor; OSI has no control), both arms on the ICU-admission clock (control index within 6 h of ICU admission, and 24 h as a sensitivity; `PBWPFVC_CONTROL_INDEX_WINDOW_H`); the index markers (T8) | `injury_quick_`, `surrogate_negative_control_` |
 | `07_injury_lag.R` | `injury_lag` | The change in each daily marker 1-3 days later on controlled-mode days: log VT/PBW, log PBW/PFVC and their interaction, with collider sensitivities | `injury_lag_` |
-| `08_injury_joint_model.R` | `joint_model` | One joint model per marker (platelets; creatinine with dialysis as a third cause; any vasopressor; OSI; `MARKERS`), adjusted and unadjusted, ventilated cohort, index clock: runs `joint_model/panel.R`, `fit.R`, `report.R` (and `figures.R` with `FIGURE=1`) | `jm_panel_summary_`, `jm_manifest_`, `jm_estimates_`, `jm_scale_`, `jm_level_contrast_`, `jm_movement_`, `jm_lme_check_`, `jm_association_hr_` |
+| `08_injury_joint_model.R` | `joint_model` | One joint model per marker (platelets; creatinine with dialysis as a third cause; vasopressor dose; OSI; any vasopressor optional; `MARKERS`), adjusted and unadjusted, ventilated cohort, index clock: runs `joint_model/panel.R`, `fit.R`, `report.R` (and `figures.R` with `FIGURE=1`) | `jm_panel_summary_`, `jm_manifest_`, `jm_estimates_`, `jm_scale_`, `jm_level_contrast_`, `jm_movement_`, `jm_lme_check_`, `jm_association_hr_` |
 
 The runner's `supplement` stage (off by default; `--supplement` or by name) runs
 `supplement/xsec_crs_channels.R` (does measured compliance scale like PFVC or PBW, input
@@ -142,7 +142,9 @@ additive mortality risks) on both cohorts, and `supplement/xsec_vtpbw_gate_colli
   (`lib/pooling_sites.R`), says which it used and skipped, and runs, in order,
   `surrogate_pool.R` then `surrogate_report.R` for the size, outcome, mechanics and slope
   tables; `pooled_biotrauma.R` for the joint models (per 0.1 log units of PFVC, from each
-  site's SD in `jm_scale_`); `pooled_displays.R` for the figures drawn from formulas and
+  site's SD in `jm_scale_`); `pooled_injury.R` for the 06 slopes (each arm, and the
+  ventilated-minus-control contrast on the ICU clock) and the 07 day-by-day changes;
+  `pooled_displays.R` for the figures drawn from formulas and
   `dose_` tables. Each also runs alone; optional overrides are in its header.
   `pooled_abstract_figure.R` is not run: it reads a `VT/PBW + PBW/PFVC` model and a
   Compliance analysis from `regression_results_long_` that `03` no longer writes.

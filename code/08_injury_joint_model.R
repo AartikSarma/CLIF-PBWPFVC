@@ -3,7 +3,7 @@
 # PBW vs PFVC Replication Using CLIF Data
 # =============================================================================
 # Does a larger PBW relative to predicted FVC (log PBW/PFVC), at the same VT/PBW, go with
-# platelets, creatinine, vasopressor use and OSI that worsen faster over the first 7
+# platelets, creatinine, vasopressor dose and OSI that worsen faster over the first 7
 # days of ventilation, once informative dropout (death, extubation, and dialysis for
 # creatinine) is modelled?
 # One joint model per marker (JMbayes2), each fitted adjusted (age spline, sex, race)
@@ -12,9 +12,16 @@
 # intermittent) as a third competing cause, ESRD censored at day 0.
 # The markers (joint_model/panel.R builds each day's value; joint_model/fit.R models it):
 #   platelets, creatinine  the day's worst lab (log)
-#   any_pressor   any vasopressor that day (norepinephrine-equivalent peak > 0, from the
-#                 cohort's ne_equiv_admin.parquet, which reads CLIF medication_admin_continuous
-#                 norepinephrine, epinephrine, dopamine, phenylephrine and vasopressin): a
+#   pressor_dose  the day's highest norepinephrine-equivalent rate (mcg/kg/min of actual
+#                 weight), log scale, on the days a pressor runs (from the cohort's
+#                 ne_equiv_admin.parquet, which reads CLIF medication_admin_continuous
+#                 med_category, med_dose, med_dose_unit and mar_action_category:
+#                 norepinephrine and epinephrine 1, dopamine 1/100, phenylephrine 1/10,
+#                 vasopressin 2.5 per unit/min). Days off pressors are not in this model,
+#                 so its trajectory is that of patients still on one. The dose is per kg
+#                 of actual weight, which follows height, so read its size terms beside
+#                 any_pressor's, which have no weight in them.
+#   any_pressor   (MARKERS only, a sensitivity) any vasopressor that day (peak > 0): a
 #                 logistic mixed model (GLMMadaptive), its estimate on the log-odds scale
 #   osi           the day's highest OSI, 100 x mean airway pressure x FiO2 / SpO2 (SpO2
 #                 clamped 80-97, the last FiO2 within 4 h, the nearest mean airway pressure
@@ -44,8 +51,8 @@
 # Knobs (environment): ITER BURNIN CHAINS THIN (5000 / 1000 / 3 / 5), PAR (fits at a
 #   time, 4; a 7-day fit at a 7,000-patient site needs about 15-25 GB, so four at once
 #   can need 60-100 GB: lower PAR on a smaller machine), FIGURE (0),
-#   MARKERS (platelets,creatinine,any_pressor,osi: any of these, in any order; also
-#   pressor_dose, the dose on the days a pressor runs, the hurdle's second part).
+#   MARKERS (platelets,creatinine,pressor_dose,osi: any of these, in any order; also
+#   any_pressor, the hurdle's on/off part, two more fits).
 # Usage: uvr run code/08_injury_joint_model.R   [-- --dry-run]
 # =============================================================================
 
@@ -62,7 +69,7 @@ THIN   <- knob("THIN", "5");    PAR    <- knob("PAR", "4")
 FIGURE <- knob("FIGURE", "0") == "1"
 DRY <- "--dry-run" %in% commandArgs(trailingOnly = TRUE)
 JM_MARKERS <- c("platelets", "creatinine", "any_pressor", "osi", "pressor_dose")
-MARKERS <- unique(trimws(strsplit(knob("MARKERS", "platelets,creatinine,any_pressor,osi"), ",")[[1]]))
+MARKERS <- unique(trimws(strsplit(knob("MARKERS", "platelets,creatinine,pressor_dose,osi"), ",")[[1]]))
 if (!length(MARKERS) || !all(MARKERS %in% JM_MARKERS))
   stop("[08] MARKERS: unknown marker(s) ", paste(setdiff(MARKERS, JM_MARKERS), collapse = ", "),
        "; choose from ", paste(JM_MARKERS, collapse = ", "))

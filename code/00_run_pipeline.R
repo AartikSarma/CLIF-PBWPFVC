@@ -48,7 +48,7 @@
 #   --supplement     run the supplement stage and the supplement blocks inside 02 and 03
 #                    (PBWPFVC_SUPPLEMENT=1)
 #   --markers m1,m2  the injury markers for 06 and 07 (default
-#                    platelets,creatinine,pressor_any,osi,aki; 07 skips aki; co2 and
+#                    platelets,creatinine,pressor_dose,pressor_any,osi,aki; 07 skips aki; co2 and
 #                    compliance can be added). The joint models' markers: MARKERS (08)
 #   --workers N      model fits of 06 and 07 in N separate R processes
 #                    (default min(4, physical cores - 1))
@@ -121,7 +121,7 @@ parse_pipeline_args <- function(args) {
              thread_limit = "PBWPFVC_THREAD_LIMIT")
   flags <- c("analysis_only", "rebuild", "force", "plan", "sensitivity", "supplement")
   usage <- paste0("Usage: uvr run code/00_run_pipeline.R -- [--stages ", paste(ALL_STAGES, collapse = ","), "|all] ",
-                  "[--sensitivity] [--supplement] [--markers platelets,creatinine,pressor_any,osi,aki] [--workers N] ",
+                  "[--sensitivity] [--supplement] [--markers platelets,creatinine,pressor_dose,pressor_any,osi,aki] [--workers N] ",
                   "[--rebuild] [--plan] [--analysis_only] [--thread_limit datatable,omp,blas|all|none] ",
                   "[--site_name NAME] [--site_path DIR] [--file_type parquet|csv|fst]")
   out <- list(); i <- 1L

@@ -21,8 +21,11 @@
 #                       relative to the predicted lung size.
 #   Outcome (day d)     dy = change in the day's worst log marker from day d-1
 #                       (platelets min, creatinine, OSI and CO2 clearance max, compliance min;
-#                       any vasopressor: 1 if any 6 h bin that day had a vasopressor, so dy is
-#                       a start (+1) or a stop (-1) of vasopressors).
+#                       vasopressor dose: the day's highest norepinephrine-equivalent rate in
+#                       mcg/kg/min, 0 on a day with none, so dy is the change in dose, not
+#                       in its log, and keeps the days on and off;
+#                       any vasopressor, the sensitivity: 1 if any 6 h bin that day had a
+#                       vasopressor, so dy is a start (+1) or a stop (-1) of vasopressors).
 #   Covariates          the marker's level on day d-1, PEEP and FiO2 on day d-L, day since
 #                       intubation (factor), baseline SOFA and SF, log PBW [+ adjustment].
 #                       Standard errors clustered by patient. One model per lag L = 1, 2, 3.
@@ -48,8 +51,9 @@
 # The trajectories are of patients still ventilated: later days are a selected group.
 #
 # Scales: the outcome is the % change in the marker per day, toward injury (falling
-# platelets and compliance count as injury); for any vasopressor, the change in the
-# probability of being on one, in percentage points per day (the units column says which).
+# platelets and compliance count as injury); for the vasopressor dose, the change in
+# mcg/kg/min per day; for any vasopressor, the change in the probability of being on
+# one, in percentage points per day (the units column says which).
 #   lambda, s     per 0.1 log units (0.1 in s is about +10% VT, ~0.6 mL/kg at 6)
 #   s:lambda      the change in the per-0.1 VT/PBW effect between patients 0.1 apart in lambda
 #
@@ -62,8 +66,8 @@
 #   injury_lag_fig1b_adjustment_<site>.png           main model by adjustment
 #   injury_lag_fig2_trajectories_<site>.png
 # Settings: PBWPFVC_INJURY_MARKERS (the runner's --markers; default
-#   platelets,creatinine,pressor_any,osi; or any of
-#   platelets,creatinine,pressor_any,osi,co2,compliance). Vasopressor and OSI as defined
+#   platelets,creatinine,pressor_dose,pressor_any,osi; or any of
+#   platelets,creatinine,pressor_dose,pressor_any,osi,co2,compliance). Vasopressor and OSI as defined
 #   in 06_injury_slopes.R (lib/causal_common.R).
 #   PBWPFVC_WORKERS (the runner's --workers): model fits in that many separate R
 #   processes (parallel_common.R); default min(4, physical cores - 1)
@@ -85,15 +89,19 @@ out_dir <- final_dir_for("surrogate")
 min_cell <- site_min_cell(config)
 write_out <- function(x, name)
   write_masked_csv(x %>% mutate(site = site, .before = 1), file.path(out_dir, paste0("injury_lag", name, "_", site, ".csv")), min_cell)
-ALL_MARKERS <- c("platelets", "creatinine", "pressor_any", "osi", "co2", "compliance")
+ALL_MARKERS <- c("platelets", "creatinine", "pressor_dose", "pressor_any", "osi", "co2", "compliance")
 # AKI is an event, not a daily marker: the runner's marker list may carry it for 06,
 # and it is skipped here.
-MARKERS <- setdiff(trimws(strsplit(Sys.getenv("PBWPFVC_INJURY_MARKERS", "platelets,creatinine,pressor_any,osi"), ",")[[1]]), "aki")
+MARKERS <- setdiff(trimws(strsplit(Sys.getenv("PBWPFVC_INJURY_MARKERS", "platelets,creatinine,pressor_dose,pressor_any,osi"), ",")[[1]]), "aki")
 if (!all(MARKERS %in% ALL_MARKERS)) stop("07_injury_lag.R: unknown marker(s) ", paste(setdiff(MARKERS, ALL_MARKERS), collapse = ", "),
                                          "; choose from ", paste(ALL_MARKERS, collapse = ", "))
 LABELS <- c(platelets = "Platelets (fall)", creatinine = "Creatinine (rise)", osi = "OSI (rise)",
-            pressor_any = "Any vasopressor (start)", co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)")
-UNITS <- function(m) ifelse(m == "pressor_any", "percentage points per day", "% change per day")
+            pressor_dose = "Vasopressor dose (rise)", pressor_any = "Any vasopressor (start; sensitivity)", co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)")
+UNITS <- function(m) dplyr::case_when(m == "pressor_any" ~ "percentage points per day",
+                                      m == "pressor_dose" ~ "mcg/kg/min NE-equivalent per day", TRUE ~ "% change per day")
+# the factor from a daily change to the reported unit: x 100 for a log change (%) and a
+# 0/1 indicator (percentage points), x 1 for the dose (already mcg/kg/min)
+UNIT_MULT <- function(m) if (m == "pressor_dose") 1 else 100
 ALL_ALTS <- c(pfvc = "PFVC (GLI 2012)", pfvc_age25 = "PFVC at age 25", pva = "Alveolar volume (GLI 2017)",
               ptlc = "TLC (GLI 2021)")   # FRC dropped (2026-12-10): it rises with age
 ALTS <- ALL_ALTS[active_size_names(names(ALL_ALTS))]   # PFVC alone unless PBWPFVC_SIZES (lib/sizes.R)
@@ -236,7 +244,7 @@ for (m in MARKERS) {
                                                transmute(id = hospitalization_id, log_ivtpbw = log(vtpbw)), by = "id")
   for (L in LAGS) {
     d0 <- base %>% inner_join(ctl %>% mutate(day = day + L), by = c("id", "day")) %>%
-      filter(is.finite(s), is.finite(peep), is.finite(fio2)) %>% mutate(dayf = factor(day), dy_inj = 100 * sign * dy)
+      filter(is.finite(s), is.finite(peep), is.finite(fio2)) %>% mutate(dayf = factor(day), dy_inj = UNIT_MULT(m) * sign * dy)
     if (nrow(d0) < 50) next
     for (a in names(ALTS)) {
       d <- d0 %>% filter(is.finite(.data[[a]])) %>% mutate(lambda_raw = log(pbw / .data[[a]]))
@@ -254,7 +262,7 @@ for (m in MARKERS) {
     x <- dd %>% filter(is.finite(.data[[a]])) %>% mutate(lambda = log(pbw / .data[[a]]))
     tert <- x %>% distinct(id, lambda) %>% mutate(tertile = dplyr::ntile(lambda, 3)) %>% select(id, tertile)
     traj[[length(traj) + 1]] <- x %>% inner_join(tert, by = "id") %>% group_by(day, tertile) %>%
-      summarise(n = n_distinct(id), mean_change = 100 * sign * mean(y - y0), se = 100 * stats::sd(y - y0) / sqrt(n()), .groups = "drop") %>%
+      summarise(n = n_distinct(id), mean_change = UNIT_MULT(m) * sign * mean(y - y0), se = UNIT_MULT(m) * stats::sd(y - y0) / sqrt(n()), .groups = "drop") %>%
       mutate(marker = m, alt = a, .before = 1) %>% mutate(units = UNITS(m))
   }
   message("  ", m, ": ", sum(is.finite(daily$dy)), " daily changes, prepared in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs"))), " s")
@@ -286,7 +294,7 @@ p1 <- ggplot(pd, aes(x = lag + dodge(alt), y = est, ymin = lo, ymax = hi, colour
   geom_hline(yintercept = 0, colour = "grey50") + geom_line(linewidth = 0.4) + geom_pointrange(size = 0.15) +
   facet_grid(marker ~ panel, scales = "free_y") + scale_colour_manual(values = cols) + scale_x_continuous(breaks = LAGS) +
   labs(x = "lag (days from the exposure day to the change in the marker)",
-       y = "% change in the marker per day, toward injury (95% CI); any vasopressor: percentage points", colour = "lambda = log(PBW / ...)",
+       y = "% change in the marker per day, toward injury (95% CI); vasopressor dose: mcg/kg/min; any vasopressor: percentage points", colour = "lambda = log(PBW / ...)",
        title = "Controlled ventilation: does VT set by PBW act differently when PBW is large relative to predicted lung size? (no joint model; preliminary)",
        subtitle = paste0("Unadjusted (adjustments: fig1b and the table). lambda and VT/PBW per 0.1 log units; VT/PBW x lambda: change in the VT/PBW effect per 0.1 lambda.\n",
                          "Controlled-mode exposure days only; prior-day marker level, PEEP, FiO2, day, baseline SOFA/SF, log PBW adjusted. ",
@@ -301,7 +309,7 @@ pb <- res %>% filter(model == "main", term %in% c("lambda", "s:lambda"), is.fini
 p1b <- ggplot(pb, aes(x = lag + dodge(alt), y = est, ymin = lo, ymax = hi, colour = alt_l)) +
   geom_hline(yintercept = 0, colour = "grey50") + geom_line(linewidth = 0.4) + geom_pointrange(size = 0.15) +
   facet_grid(marker + term ~ adjustment, scales = "free_y") + scale_colour_manual(values = cols) + scale_x_continuous(breaks = LAGS) +
-  labs(x = "lag (days)", y = "% change in the marker per day, toward injury (95% CI); any vasopressor: percentage points", colour = NULL,
+  labs(x = "lag (days)", y = "% change in the marker per day, toward injury (95% CI); vasopressor dose: mcg/kg/min; any vasopressor: percentage points", colour = NULL,
        title = "Main model by adjustment (columns): lambda at 6 mL/kg and the VT/PBW x lambda interaction (preliminary)") +
   theme_bw(base_size = 8) + theme(legend.position = "bottom")
 ggsave(file.path(out_dir, paste0("injury_lag_fig1b_adjustment_", site, ".png")), p1b, width = 14, height = 16, dpi = 150)
@@ -315,7 +323,7 @@ p2 <- ggplot(tp, aes(day, mean_change, colour = tertile, fill = tertile)) +
   geom_line() + geom_point(size = 0.8) + facet_grid(marker ~ alt, scales = "free_y") +
   scale_colour_manual(values = c(low = "#0072B2", middle = "grey45", high = "#D55E00"), aesthetics = c("colour", "fill")) +
   scale_x_continuous(breaks = DAYS) +
-  labs(x = "day since intubation", y = "change in the log marker from day 0, toward injury (%; any vasopressor: percentage points), mean (95% CI)",
+  labs(x = "day since intubation", y = "change in the log marker from day 0, toward injury (%; vasopressor dose: mcg/kg/min; any vasopressor: percentage points), mean (95% CI)",
        colour = "lambda tertile\n(PBW / size)", fill = "lambda tertile\n(PBW / size)",
        title = "Marker trajectories by tertile of lambda = log(PBW / size), patients on a controlled mode on day 0 (no adjustment; preliminary)",
        subtitle = "High tertile = PBW largest relative to the predicted lung size. Survivors on the ventilator only: later days are a selected group.") +
