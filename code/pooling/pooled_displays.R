@@ -34,6 +34,7 @@ suppressPackageStartupMessages({ library(tidyverse); library(here); library(patc
 # The sites: every folder under the root, except All sites/, with an attrition log (the
 # anonymised labels are ranked from it; lib/pooling_sites.R), or PBWPFVC_POOL_SITES.
 source(here("code", "lib", "pooling_sites.R"))
+source(here("code", "lib", "masking.R"))
 root <- pooling_results_root()
 if (!dir.exists(root)) stop("results root not found: ", root)
 sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "pooled_displays")$folder
@@ -60,7 +61,10 @@ read_sites <- function(prefix) {
     if (length(files) > 1)
       stop("site folder ", s, " holds ", length(files), " ", prefix, "*.csv tables; expected one. Remove the stale copy:\n  ",
            paste(files, collapse = "\n  "))
-    read_csv(files, show_col_types = FALSE) %>% mutate(site = anonymize_site(s, site_aliases$aliases))
+    # counts can be masked text ("<10") at one site and numbers at another, so they are
+    # read as text and turned into numbers where they are used (masked_count())
+    read_csv(files, show_col_types = FALSE) %>%
+      mutate(across(any_of(c("n", "count")), as.character), site = anonymize_site(s, site_aliases$aliases))
   })
 }
 devine_pbw <- function(height_cm, sex) if_else(sex == "Male", 50, 45.5) + 2.3 * (height_cm / 2.54 - 60)
@@ -117,18 +121,35 @@ ggsave(file.path(out_dir, "claim2_height_channel.pdf"), fig_height, width = 7, h
 dose_hist <- read_sites("dose_vtpfvc_histograms_")
 dose_moments <- read_sites("dose_variance_decomposition_")
 if (nrow(dose_hist) && nrow(dose_moments)) {
+  # A site's bin under the cell size (1 to 9 patients by default) is masked ("<10"). The curves count a masked bin as 0
+  # (only the counts the sites released); the table beside them also gives the most the
+  # masked bins could hold, so the share over the target is reported as a range.
+  dose_hist <- dose_hist %>% mutate(cap = masked_cap(count), count = masked_count(count))
+  masked_bins <- sum(!is.na(dose_hist$cap))
+  if (masked_bins) message("Figure 2: ", masked_bins, " masked histogram bin(s) (under the cell size) counted as 0 in the curves")
   pooled_hist <- dose_hist %>% group_by(group_type, group_value, bin_left, bin_right) %>%
-    summarise(count = sum(count), .groups = "drop") %>%
+    summarise(masked_bins = sum(!is.na(cap)), masked_max = sum(cap, na.rm = TRUE),
+              count = sum(count, na.rm = TRUE), .groups = "drop") %>%
     group_by(group_type, group_value) %>%
     mutate(n = sum(count), share = count / n, mid = (bin_left + bin_right) / 2) %>% ungroup()
-  over_target <- pooled_hist %>% group_by(group_type, group_value, n) %>%
-    summarise(pct_over_target = 100 * sum(count[bin_left >= VTPFVC_TARGET]) / first(n),
-              median = mid[which(cumsum(count) >= first(n) / 2)[1]], .groups = "drop")
-  write_csv(over_target, file.path(out_dir, "figure2a_vtpfvc_by_group.csv"))
+  # Each masked bin holds 1 to (cell size - 1) patients; the range puts the masked bins over the
+  # target at their fewest and those under it at their most, then the reverse.
+  over_target <- pooled_hist %>% mutate(over = bin_left >= VTPFVC_TARGET) %>%
+    group_by(group_type, group_value, n) %>%
+    summarise(pct_over_target = 100 * sum(count[over]) / first(n),
+              pct_over_target_min = 100 * (sum(count[over]) + sum(masked_bins[over])) /
+                (first(n) + sum(masked_bins[over]) + sum(masked_max[!over])),
+              pct_over_target_max = 100 * (sum(count[over]) + sum(masked_max[over])) /
+                (first(n) + sum(masked_max[over]) + sum(masked_bins[!over])),
+              masked_bins = sum(masked_bins),
+              median = if (first(n) > 0) mid[which(cumsum(count) >= first(n) / 2)[1]] else NA_real_, .groups = "drop")
+  # the one masking rule (lib/masking.R): a pooled group under the cell size is masked too
+  write_masked_csv(over_target, file.path(out_dir, "figure2a_vtpfvc_by_group.csv"),
+                   group_estimates = c("pct_over_target", "pct_over_target_min", "pct_over_target_max", "median"))
   group_order <- c(sex = "Sex", race = "Race", age_bin = "Age (years)", height_bin = "Height (cm)")
   # one panel per grouping, each with its own legend: the groupings share no levels
   group_panel <- function(g) {
-    d <- pooled_hist %>% filter(group_type == g)
+    d <- pooled_hist %>% filter(group_type == g, n > 0)   # a group masked in every bin has no curve
     levels_in_order <- unique(d$group_value[order(suppressWarnings(as.numeric(str_extract(d$group_value, "[0-9]+"))), d$group_value)])
     ggplot(d %>% mutate(group_value = factor(group_value, levels_in_order)), aes(mid, share, colour = group_value)) +
       geom_vline(xintercept = VTPFVC_TARGET, linetype = 2, colour = "grey40") +
@@ -139,8 +160,9 @@ if (nrow(dose_hist) && nrow(dose_moments)) {
   }
   fig_2a <- wrap_plots(map(names(group_order), group_panel), nrow = 1) +
     plot_annotation(title = "A. Delivered VT/PFVC inside the 6-8 mL/kg band",
-                    subtitle = sprintf("pooled across %d site(s); dashed line: %d%% of predicted FVC",
-                                       n_distinct(dose_hist$site), VTPFVC_TARGET))
+                    subtitle = sprintf("pooled across %d site(s); dashed line: %d%% of predicted FVC%s",
+                                       n_distinct(dose_hist$site), VTPFVC_TARGET,
+                                       if (masked_bins) "; bins under the cell size at a site count as 0" else ""))
 
   # exact pooled variance and covariance from each site's moments: within-site sums of
   # squares plus the spread of the site means around the grand mean
@@ -155,6 +177,13 @@ if (nrow(dose_hist) && nrow(dose_moments)) {
     tibble(n = N, var_log_vtpfvc = total, share_clinician = var_vtpbw / total,
            share_missizing = var_ratio / total, share_covariance = 2 * cov_vr / total)
   }
+  # A group of 1 to 9 patients at a site has its n masked and its moments blanked, so it
+  # carries nothing to pool; it is left out of that group's pooled moments.
+  dose_moments <- dose_moments %>% mutate(n = masked_count(n))
+  dropped <- dose_moments %>% filter(is.na(n) | is.na(var_log_vtpbw))
+  if (nrow(dropped)) message("Figure 2B: left out ", nrow(dropped), " site group(s) under the cell size: ",
+                             paste(sprintf("%s %s=%s", dropped$site, dropped$group_type, dropped$group_value), collapse = ", "))
+  dose_moments <- dose_moments %>% filter(!is.na(n), !is.na(var_log_vtpbw))
   decomposition <- bind_rows(
     dose_moments %>% select(site, group_type, group_value, n, var_log_vtpfvc, share_clinician, share_missizing, share_covariance),
     dose_moments %>% group_by(group_type, group_value) %>% group_modify(~ pool_moments(.x)) %>% ungroup() %>%
