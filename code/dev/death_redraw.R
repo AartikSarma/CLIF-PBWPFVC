@@ -14,6 +14,8 @@
 #
 # Usage: Rscript code/dev/death_redraw.R <intermediate dir of a draw-0 world> <out.csv>
 #        env DR_DRAWS (default 1000), DR_SCALE_DRAWS (200), DR_CORES (4)
+#        DR_MODE=concord <draw-0 null dir> <out.csv>: refit on each pipeline draw (agreement check)
+#        DR_MODE=posctl: positive-control models in the nonlinear and height worlds
 # Every number this writes is synthetic.
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(arrow); library(splines); library(parallel) })
@@ -95,6 +97,67 @@ one_draw <- function(w, seed, scale = 1, firth = FALSE) {
                b_vt = NA, b_pbw = NA)
   })
   res <- rbind(out, do.call(rbind, r03)); res$deaths <- sum(dv$deceased); res$n <- nrow(dv); res
+}
+
+MODE <- Sys.getenv("DR_MODE", "redraw")
+
+# --- DR_MODE=concord: refit 03 and 04 on each pipeline draw's own frame and death, to show that
+# this script's formulas reproduce the pipeline's estimates. Draws sit beside args[1].
+if (MODE == "concord") {
+  res <- list()
+  for (w in c("null", "small", "large", "confnull")) for (r in 0:19) {
+    d <- file.path(dirname(idir), paste0("synthetic_core_", w, if (r > 0) paste0("_r", r) else ""))
+    v <- read_parquet(file.path(d, "analysis_surrogate.parquet")) %>% prepare_surrogate() %>% valid_cohort() %>%
+      add_severity() %>% filter(cohort == "vent") %>% mutate(log_vt = log(tidal_volume_set))
+    v$log_alt <- log(v$pfvc); v$lambda <- v$log_pbw - v$log_alt
+    c3 <- read_parquet(file.path(d, "analysis_cross_sectional.parquet")) %>%
+      mutate(sex_category = factor(sex_category, levels = c("Male", "Female")),
+             race_category = factor(race_category, levels = c("WHITE", "BLACK", "OTHER")),
+             age10 = age_at_admission / 10, sf10 = sf_ratio / 10)
+    for (a in c("none", "age", "sex", "height", "race")) {
+      g <- fit04(v, adj04[[a]])
+      res[[length(res) + 1]] <- data.frame(world = w, draw = r, analysis = "04", spec = a, est = g[["gamma"]], se = g[["se"]],
+                                           mean_sofa = mean(v$sofa_total, na.rm = TRUE))
+    }
+    for (k in names(cov03)) {
+      a1 <- AIC(glm(as.formula(paste("deceased ~ vtpfvc +", cov03[[k]])), data = c3, family = binomial()))
+      a2 <- AIC(glm(as.formula(paste("deceased ~ vtpbw +", cov03[[k]])), data = c3, family = binomial()))
+      res[[length(res) + 1]] <- data.frame(world = w, draw = r, analysis = "03", spec = k, est = a1 - a2, se = NA,
+                                           mean_sofa = mean(c3$sofa_total, na.rm = TRUE))
+    }
+  }
+  write.csv(do.call(rbind, res), out, row.names = FALSE)
+  quit(save = "no")
+}
+
+# --- DR_MODE=posctl: positive controls, models that contain the true demographic term
+if (MODE == "posctl") {
+  vent$h65 <- pmax(vent$age - 65, 0)
+  pc <- list(confnl = c(hinge_sex_race = "h65 + h65:female + female + race3",
+                        spline_by_sex_race = "ns(age, 4) * female + race3"),
+             confht = c(age_race_height = "age + race3 + height_cm",
+                        spline_race_height = "ns(age, 4) + race3 + ns(height_cm, 3)"))
+  pjobs <- list()
+  for (w in names(pc)) for (sc in c(1, 10)) for (r in seq_len(if (sc == 1) R1 else RS))
+    pjobs[[length(pjobs) + 1]] <- list(w = w, sc = sc, seed = 9e6 + 1e5 * sc + 1e4 * match(w, names(truth)) + r)
+  res <- mclapply(pjobs, function(j) {
+    set.seed(j$seed); x <- xs
+    if (j$sc > 1) x <- x[sample.int(nrow(x), j$sc * nrow(x), replace = TRUE), ]
+    x$deceased <- rbinom(nrow(x), 1, plogis(qlogis(p0) + lp_world(j$w, x)))
+    dv <- inner_join(x[, c("hospitalization_id", "deceased")], vent, by = "hospitalization_id", relationship = "many-to-many")
+    dv$log_alt <- log(dv$pfvc); dv$lambda <- dv$log_pbw - dv$log_alt
+    do.call(rbind, lapply(names(pc[[j$w]]), function(a) { g <- fit04(dv, pc[[j$w]][[a]])
+      data.frame(world = j$w, seed = j$seed, scale = j$sc, analysis = "04", spec = a, est = g[["gamma"]], se = g[["se"]],
+                 lambda_sd = lam_sd(dv, pc[[j$w]][[a]])) }))
+  }, mc.cores = CORES)
+  write.csv(do.call(rbind, res), out, row.names = FALSE)
+  # partial correlation of the two 03 exposures given the full adjustment (gated cohort)
+  r1 <- resid(lm(as.formula(paste("vtpfvc ~", cov03[["full"]])), data = cs))
+  r2 <- resid(lm(as.formula(paste("vtpbw ~", cov03[["full"]])), data = cs))
+  r0a <- resid(lm(as.formula(paste("vtpfvc ~", cov03[["severity"]])), data = cs))
+  r0b <- resid(lm(as.formula(paste("vtpbw ~", cov03[["severity"]])), data = cs))
+  message("03 partial correlation of VT/PFVC and VT/PBW: full ", round(cor(r1, r2), 4), "; severity only ", round(cor(r0a, r0b), 4))
+  quit(save = "no")
 }
 
 jobs <- list()
