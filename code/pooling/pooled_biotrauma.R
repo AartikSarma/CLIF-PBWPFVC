@@ -728,11 +728,19 @@ for (method in c(JM_METHOD, LME_METHOD)) {
   # panel covers, as a percentage: a log difference times 100 is a percentage
   # difference to within a point over this range, and for the yes/no marker it is
   # log-odds times 100, which the row's own strip names.
+  # Only the columns some site returned are drawn: the control contrasts
+  # (jm_control_did_*, jm_hypoxemic_control_did_*) come from control-arm joint
+  # models that the lean site run no longer fits (the control comparison is
+  # 06_injury_slopes.R's, on the ICU clock), and an empty column reads as a result.
   fd4 <- fd4 %>% filter(unit == PFVC_UNIT, marker != "sf") %>%
-    mutate(column = factor(column, levels = unname(FIG4_COLUMNS)),
+    mutate(column = factor(column, levels = intersect(unname(FIG4_COLUMNS), unique(column))),
            horizon_days = as.numeric(sub("d$", "", panel_h))) %>%
     toward_injury() %>%
     mutate(across(c(estimate, lo, hi), ~ .x * horizon_days * 100))
+  missing_cols <- setdiff(unname(FIG4_COLUMNS), levels(fd4$column))
+  if (length(missing_cols))
+    message("figure 4 pooled (", method, "): no site returned ", paste(gsub("\n", " ", missing_cols), collapse = "; "),
+            ", so ", if (length(missing_cols) > 1) "those columns are" else "that column is", " left out")
   stem <- if (method == JM_METHOD) "pooled_biotrauma_figure4" else "pooled_biotrauma_figure4_lme"
   source_note <- if (method == JM_METHOD)
     "joint models: the longitudinal trajectory linked to death and to extubation or escalation" else
@@ -751,8 +759,9 @@ for (method in c(JM_METHOD, LME_METHOD)) {
                         "dashed line = null (0)"),
       x_label = paste0("% difference by day ", max(d$horizon_days), " toward injury, per 10% smaller predicted lung (95% CI)"))
     ggsave(file.path(out_dir, paste0(stem, if (adj == "unadjusted") "_unadjusted" else "", ".pdf")),
-           # the facets keep every column level, drawn or empty, so the width follows the levels
-           p4, width = 4 + 3.7 * nlevels(d$column), height = forest_height(d), limitsize = FALSE)
+           # one panel per column some site returned, so the width follows those, with
+           # room for the subtitle when only the divergence column is drawn
+           p4, width = max(11, 4 + 3.7 * nlevels(d$column)), height = forest_height(d), limitsize = FALSE)
   }
 }
 

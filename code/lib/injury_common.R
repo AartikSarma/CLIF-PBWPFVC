@@ -36,6 +36,7 @@ INJURY_OUTCOMES <- tibble::tribble(
   ~marker,       ~sign, ~control, ~family,    ~simulate, ~label,
   "platelets",   -1,    TRUE,     "gaussian", TRUE,      "Platelets (log)",
   "creatinine",  +1,    TRUE,     "gaussian", TRUE,      "Creatinine (log)",
+  "pressor_dose", +1,   TRUE,     "poisson",  FALSE,     "Vasopressor dose (log mean, zeros kept)",
   "pressor_any", +1,    TRUE,     "gaussian", FALSE,     "Any vasopressor (linear probability)",
   "osi",         +1,    FALSE,    "gaussian", TRUE,      "Oxygen saturation index (log)",
   "co2",         +1,    FALSE,    "gaussian", TRUE,      "CO2 clearance, log(VE x PaCO2)",

@@ -13,6 +13,8 @@
 #   surrogate_pool.R     size, outcome, mechanics and slope models (needs two or more sites)
 #   surrogate_report.R   the surrogate review report (markdown + HTML)
 #   pooled_biotrauma.R   the joint models (per 0.1 log units of PFVC)
+#   pooled_injury.R      the injury slopes (06) and day-by-day changes (07), and the
+#                        slopes' ventilated-minus-control contrast
 #   pooled_displays.R    figures 1C, 2 and 3C and the ratio's height channel
 # Each step finds its own sites (lib/pooling_sites.R): every folder except All sites/
 # that holds the block it reads. This script first prints, for each step, which
@@ -25,7 +27,7 @@
 #   PBWPFVC_POOL_SITES     a comma-separated list of folders, in place of discovery
 #   PBWPFVC_POOL_LABEL     the pooled surrogate label (default all)
 #   PBWPFVC_POOL_STEPS     a comma-separated subset of: surrogate_pool, surrogate_report,
-#                          biotrauma, displays (default all four)
+#                          biotrauma, injury, displays (default all five)
 # Output: <root>/All sites/ (the surrogate report in All sites/surrogate/report/).
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(purrr) })
@@ -36,9 +38,9 @@ if (!dir.exists(root)) stop("results root not found: ", root, ". Set PBWPFVC_RES
 override <- pooling_env_list("PBWPFVC_POOL_SITES")
 label <- Sys.getenv("PBWPFVC_POOL_LABEL", "all")
 ALL_STEPS <- c(surrogate_pool = "surrogate_pool.R", surrogate_report = "surrogate_report.R",
-               biotrauma = "pooled_biotrauma.R", displays = "pooled_displays.R")
-NEED <- c(surrogate_pool = "surrogate_pool", surrogate_report = "surrogate", biotrauma = "attrition", displays = "attrition")
-MIN_SITES <- c(surrogate_pool = 2, surrogate_report = 1, biotrauma = 1, displays = 1)
+               biotrauma = "pooled_biotrauma.R", injury = "pooled_injury.R", displays = "pooled_displays.R")
+NEED <- c(surrogate_pool = "surrogate_pool", surrogate_report = "surrogate", biotrauma = "attrition", injury = "attrition", displays = "attrition")
+MIN_SITES <- c(surrogate_pool = 2, surrogate_report = 1, biotrauma = 1, injury = 1, displays = 1)
 steps <- pooling_env_list("PBWPFVC_POOL_STEPS")
 if (!length(steps)) steps <- names(ALL_STEPS)
 if (length(bad <- setdiff(steps, names(ALL_STEPS))))

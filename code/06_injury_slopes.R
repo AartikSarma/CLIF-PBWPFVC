@@ -8,16 +8,20 @@
 # Every model has the two-term form of the size comparison, with log PBW and log PFVC
 # (PFVC at 25, alveolar volume and TLC as well with PBWPFVC_SIZES), in the ventilated
 # cohort while on the ventilator, to day 7:
-#   markers   platelets, creatinine, OSI, CO2 clearance, compliance over time: the
-#             within-patient slope of the log marker per day,
+#   markers   platelets, creatinine, OSI, vasopressor dose, any vasopressor, CO2
+#             clearance, compliance over time: the within-patient slope of the log
+#             marker per day (vasopressor dose: of the log of its mean, zeros kept, a
+#             conditional Poisson quasi-likelihood; any vasopressor, the sensitivity:
+#             of the 0/1 indicator, a linear probability per day),
 #               slope = b1 log PBW + b2 log alt + g log VT (index) + SOFA + SF [+ adjustment]
 #             least squares on every measurement with a level per patient, standard
 #             errors clustered by patient (injury_common.R's fit_twoterm)
 #   AKI       KDIGO stage 2 or renal replacement in 7 days: Cox model of the AKI hazard
 #             (death without AKI censors), same terms
 # Adjustment: none, then age, sex, race and height, each alone.
-# Negative control: the platelet and creatinine slopes are fitted the same way in the
-# hypoxemic, never-intubated no-support control, without the tidal-volume term. No
+# Negative control: the platelet, creatinine and vasopressor slopes are fitted the
+# same way in the hypoxemic, never-intubated no-support control, without the
+# tidal-volume term (OSI needs a ventilator, so it has no control arm). No
 # tidal volume, so no strain: gamma should be 0 there. Both arms of this contrast run
 # on one clock, ICU admission: the ventilated ICU-day-0 patients (IMV within 6 h of
 # ICU admission) against the controls whose hypoxemic room-air / cannula index falls
@@ -41,7 +45,20 @@
 #   surrogate_negative_control_<site>.csv   T8 index creatinine and platelets, both arms
 #   injury_quick_fig_<site>.png      the forest plot, in the style of the mortality figure
 # Settings: PBWPFVC_INJURY_MARKERS (the runner's --markers) or PBWPFVC_INJURY_QUICK_MARKERS
-#   (default platelets,creatinine,aki; osi, co2 and compliance can be added; the first set wins)
+#   (default platelets,creatinine,pressor_dose,pressor_any,osi,aki; co2 and compliance can be added; the first set wins)
+#   Vasopressor dose (pressor_dose, the primary vasopressor marker): the highest
+#   norepinephrine-equivalent rate (mcg/kg/min of actual weight) charted in each
+#   PBWPFVC_CAUSAL_BIN_H (6) h bin, 0 when none was (cohort ne_equiv_admin.parquet, from
+#   CLIF medication_admin_continuous med_category, med_dose, med_dose_unit and
+#   mar_action_category: norepinephrine and epinephrine 1, dopamine 1/100, phenylephrine
+#   1/10, vasopressin 2.5 per unit/min). Its slope is a multiplicative model of the mean
+#   dose with the zeros kept (lib/causal_common.R's poisson family), so its gamma is in
+#   log units like a log marker's; patients with no vasopressor in the window carry no
+#   information and drop out. Any vasopressor (pressor_any, a sensitivity): 1 in each
+#   bin with a rate > 0, else 0. OSI: 100 x mean airway pressure x FiO2 / SpO2 (SpO2 clamped
+#   80-97, the last FiO2 within 4 h, the nearest mean airway pressure within 1 h; CLIF
+#   respiratory_support fio2_set and mean_airway_pressure_obs, vitals spo2), the log of
+#   each bin's median, on the ventilator only (lib/causal_common.R).
 #   PBWPFVC_CONTROL_INDEX_WINDOW_H: the control's index window after ICU admission (default 6)
 #   PBWPFVC_WORKERS (the runner's --workers): fits in that many separate R processes
 #   (parallel_common.R); default min(4, physical cores - 1)
@@ -61,14 +78,21 @@ out_dir <- final_dir_for("surrogate")
 min_cell <- site_min_cell(config)
 write_out <- function(x, name)
   write_masked_csv(x %>% mutate(site = site, .before = 1), file.path(out_dir, paste0("injury_quick", name, "_", site, ".csv")), min_cell)
-markers <- trimws(strsplit(Sys.getenv("PBWPFVC_INJURY_MARKERS", Sys.getenv("PBWPFVC_INJURY_QUICK_MARKERS", "platelets,creatinine,aki")), ",")[[1]])
+markers <- trimws(strsplit(Sys.getenv("PBWPFVC_INJURY_MARKERS", Sys.getenv("PBWPFVC_INJURY_QUICK_MARKERS", "platelets,creatinine,pressor_dose,pressor_any,osi,aki")), ",")[[1]])
 LABELS <- c(platelets = "Platelets (fall)", creatinine = "Creatinine (rise)", osi = "OSI (rise)",
-            co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)", aki = "AKI (KDIGO 2 / RRT)")
+            pressor_dose = "Vasopressor dose (rise)", pressor_any = "Any vasopressor (start; sensitivity)", co2 = "CO2 clearance (rise)", compliance = "Compliance (fall)", aki = "AKI (KDIGO 2 / RRT)")
 ADJ <- c(unadjusted = "none", free_age = "age", free_sex = "sex", free_race = "race", free_height = "height")
 alts <- names(INJURY_CANDIDATES)
 designs <- causal_designs(TRUE) %>% filter(design %in% names(ADJ)) %>% mutate(arm = "ventilated")   # on the ventilator
 # the same designs in the no-support control, without the dose term
-NEG_CONTROL_MARKERS <- c("platelets", "creatinine")
+NEG_CONTROL_MARKERS <- c("platelets", "creatinine", "pressor_dose", "pressor_any")
+# the scale of each marker's slope: log markers, the log mean vasopressor dose, and the
+# 0/1 vasopressor indicator
+SLOPE_SCALE <- function(m) switch(m, pressor_any = "slope of the probability of any vasopressor per day",
+                                  pressor_dose = "slope of the log mean vasopressor dose per day (zeros kept)",
+                                  "slope of log marker per day")
+# each marker's model family (lib/injury_common.R): poisson for the vasopressor dose
+SLOPE_FAMILY <- function(m) INJURY_OUTCOMES$family[INJURY_OUTCOMES$marker == m]
 designs_ctrl <- designs %>% mutate(arms = list("no support"), formula = sub(" + lv_on", "", formula, fixed = TRUE),
                                    arm = "no-support control")
 control_window_h <- suppressWarnings(as.numeric(Sys.getenv("PBWPFVC_CONTROL_INDEX_WINDOW_H", "6")))
@@ -108,11 +132,11 @@ fit_slopes <- function(job) {
   pa <- with_alt(job$patients, job$a)
   on_ids <- unique(job$panel$id[job$panel$phase == "on"])
   dplyr::bind_rows(lapply(seq_len(nrow(job$designs)), function(i) {
-    f <- fit_twoterm(job$designs[i, ], pa, job$panel, "gaussian")
+    f <- fit_twoterm(job$designs[i, ], pa, job$panel, SLOPE_FAMILY(job$m))
     adj <- job$adj[[job$designs$design[i]]]
     left <- lambda_left(pa[pa$id %in% on_ids & pa$arm %in% job$designs$arms[[i]], , drop = FALSE], adj)
     dplyr::bind_cols(dplyr::transmute(f, marker = job$m, arm = job$designs$arm[i], alt = job$a, adjustment = adj, n = n_patients,
-      b1, se_b1, b2, se_b2, gamma = -job$sign * b2, se_gamma = se_b2, scale = "slope of log marker per day", sigma = job$sigma), left)
+      b1, se_b1, b2, se_b2, gamma = -job$sign * b2, se_gamma = se_b2, scale = SLOPE_SCALE(job$m), sigma = job$sigma), left)
   }))
 }
 fit_aki <- function(job) {
@@ -127,13 +151,14 @@ fit_aki <- function(job) {
 }
 
 jobs <- list(); panels <- list()
-for (m in intersect(markers, c("platelets", "creatinine", "osi", "co2", "compliance"))) {
+for (m in intersect(markers, c("platelets", "creatinine", "pressor_dose", "pressor_any", "osi", "co2", "compliance"))) {
   panel <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m)), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
   if (is.null(panel) || !nrow(panel)) next
   sign <- INJURY_OUTCOMES$sign[INJURY_OUTCOMES$marker == m]
   vent_on <- panel$phase == "on" & panel$id %in% patients$id[patients$vent == 1]
   panels[[m]] <- tibble(marker = m, arm = "ventilated", n_patients = n_distinct(panel$id[vent_on]), n_measurements = sum(vent_on))
-  sig <- slope_sd(panel[vent_on, , drop = FALSE])
+  # the SD of the patients' slopes is of the log marker; the raw dose has none
+  sig <- if (SLOPE_FAMILY(m) == "poisson") NA_real_ else slope_sd(panel[vent_on, , drop = FALSE])
   for (a in alts) jobs[[length(jobs) + 1]] <- list(kind = "slope", m = m, a = a, sign = sign, sigma = sig, panel = panel,
                                                    patients = patients, designs = designs, adj = ADJ)
   message("  ", m, ": ", sum(vent_on), " measurements on the ventilator")
@@ -156,7 +181,7 @@ if (any(patients$vent == 0)) for (w in CONTROL_WINDOWS) {
       on <- panel$phase == "on" & panel$id %in% pw$id[pw$vent == arm_vent]
       panels[[paste(m, arm_lab)]] <- tibble(marker = m, arm = arm_lab, n_patients = n_distinct(panel$id[on]), n_measurements = sum(on))
       d <- (if (arm_vent == 1) designs else designs_ctrl) %>% mutate(arm = arm_lab)
-      sig <- slope_sd(panel[on, , drop = FALSE])
+      sig <- if (SLOPE_FAMILY(m) == "poisson") NA_real_ else slope_sd(panel[on, , drop = FALSE])
       for (a in alts) jobs[[length(jobs) + 1]] <- list(kind = "slope", m = m, a = a, sign = sign, sigma = sig, panel = panel,
                                                        patients = pw, designs = d, adj = ADJ)
     }
@@ -175,7 +200,7 @@ if ("aki" %in% markers) {
 # the fits, in separate R processes; each worker loads the same helpers
 workers <- min(pbwpfvc_workers(), length(jobs))
 t0 <- Sys.time()
-cl <- start_pbwpfvc_cluster(workers, c("dplyr", "tidyr", "purrr", "arrow"), c("fit_slopes", "fit_aki", "lambda_left", "ADJ_TERM"))
+cl <- start_pbwpfvc_cluster(workers, c("dplyr", "tidyr", "purrr", "arrow"), c("fit_slopes", "fit_aki", "lambda_left", "ADJ_TERM", "SLOPE_SCALE", "SLOPE_FAMILY"))
 if (!is.null(cl)) parallel::clusterEvalQ(cl, {
   suppressMessages({ source("utils/config.R"); source(here::here("code", "lib", "biotrauma_grid.R"))
     source(here::here("code", "lib", "causal_common.R")); source(here::here("code", "lib", "surrogate_common.R"))
@@ -211,7 +236,7 @@ p <- ggplot(pd, aes(x = est, y = adjustment, xmin = lo, xmax = hi, alpha = ident
   geom_text(aes(label = lab), vjust = -0.8, size = 2.2) +
   scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.3), guide = "none") +
   facet_grid(alt ~ marker, scales = "free_x") +   # each marker its own x scale
-  labs(x = "per 0.1 log units of lambda at a fixed PBW, toward injury (95% CI). Markers: change in the daily slope of the log marker (% per day). AKI: hazard ratio",
+  labs(x = "per 0.1 log units of lambda at a fixed PBW, toward injury (95% CI). Markers: change in the daily slope of the log marker (% per day; vasopressor dose: of its log mean); any vasopressor: of its probability (percentage points per day). AKI: hazard ratio",
        y = "adjustment", title = "Organ injury: does PBW's error against predicted FVC predict injury? (no joint model)",
        subtitle = paste("Ventilated patients, on the ventilator to day 7. Right of the line = more injury where PBW over-states this size. Label: residual SD of lambda given log PBW and the adjustment, and the share of its unadjusted SD left (greyed below 0.02).",
                         "ICU-clock columns: both arms from ICU admission; the never-intubated hypoxemic control has no tidal volume, so no strain (gamma should be 0).", sep = "\n")) +
