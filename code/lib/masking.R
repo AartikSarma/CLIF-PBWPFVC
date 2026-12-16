@@ -12,8 +12,12 @@
 MIN_CELL <- 10
 COUNT_COLUMNS <- "(^n$|_n$|^n_|^n[A-Z]|^rows$|^count$|_count$|^deaths|_deaths$|^events$|_events$|^extubations|^patients|_patients$)"
 mask_small <- function(x, threshold = MIN_CELL) {
-  if (is.character(x)) return(x)
-  ifelse(!is.na(x) & x > 0 & x < threshold, paste0("<", threshold), as.character(x))
+  # a count column can arrive as text (a table merged with rows read back from a masked
+  # CSV), so test the numbers inside it rather than its type
+  v <- suppressWarnings(as.numeric(x))
+  small <- !is.na(v) & v > 0 & v < threshold
+  if (is.numeric(x) || any(small)) { x <- as.character(x); x[small] <- paste0("<", threshold) }
+  x
 }
 # Mask count columns; where a row describes a group (subgroup rows of the distribution
 # table), blank its estimates when the group is smaller than the threshold.
@@ -23,7 +27,7 @@ mask_export <- function(x, threshold = MIN_CELL, group_estimates = character(), 
     small <- !is.na(x$n) & x$n > 0 & x$n < threshold
     for (g in intersect(group_estimates, names(x))) x[[g]][small] <- NA
   }
-  for (cn in cnt) if (is.numeric(x[[cn]])) x[[cn]] <- mask_small(x[[cn]], threshold)
+  for (cn in cnt) x[[cn]] <- mask_small(x[[cn]], threshold)
   x
 }
 # Refuse to write a table that still holds an unmasked small count.

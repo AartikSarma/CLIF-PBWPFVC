@@ -524,13 +524,19 @@ severity_anchor <- map_dfr(markers, function(mk) {
   anchor_distribution(anchor_of(with_baseline, mk$name)) %>%
     mutate(marker = mk$name, anchor = anchor_label(mk$name), .before = 1)
 }) %>% mutate(cohort = config$cohort, site = site_name)
+# Merge-on-write: a table on disk may have been masked (a count read back as "<10" is
+# text), so bind old and new rows as text and let readr re-type the columns.
+bind_as_text <- function(old, new) {
+  as_text <- function(d) dplyr::mutate(d, dplyr::across(dplyr::everything(), as.character))
+  suppressMessages(readr::type_convert(dplyr::bind_rows(as_text(old), as_text(new))))
+}
 if (nrow(severity_anchor)) {
   anchor_path <- file.path(final_dir, paste0("jm_severity_anchor_", clock_tag, h_suffix, "_", site_name, ".csv"))
   if (file.exists(anchor_path)) {   # merge on write: keep other markers' rows from earlier runs
     anchor_on_disk <- read_csv(anchor_path, show_col_types = FALSE)
     # a file without a marker column has the single-anchor layout: replace it
     if ("marker" %in% names(anchor_on_disk))
-      severity_anchor <- bind_rows(anchor_on_disk %>% filter(!marker %in% severity_anchor$marker), severity_anchor)
+      severity_anchor <- bind_as_text(anchor_on_disk %>% filter(!marker %in% severity_anchor$marker), severity_anchor)
   }
   write_csv(severity_anchor, anchor_path)
   message("Severity anchor by marker (SOFA components over the 24 h from the index, own component left out):")
@@ -885,7 +891,7 @@ if (config$cohort == "imv" && !SHAPE_ONLY) {
   if (nrow(anchor_mean)) {
     written_now <- anchor_mean$marker   # outside filter(): the file has an anchor_mean column
     if (file.exists(mean_path))
-      anchor_mean <- bind_rows(read_csv(mean_path, show_col_types = FALSE) %>% filter(!marker %in% written_now), anchor_mean)
+      anchor_mean <- bind_as_text(read_csv(mean_path, show_col_types = FALSE) %>% filter(!marker %in% written_now), anchor_mean)
     write_csv(anchor_mean, mean_path)
     message("Ventilated mean anchor among each marker's fitted patients -> ", basename(mean_path))
     print(as.data.frame(anchor_mean %>% filter(marker %in% written_now) %>% select(marker, anchor, anchor_mean, n_patients)),
@@ -1301,7 +1307,7 @@ if (SHAPE_ONLY) {
   if (!nrow(shape)) stop("no shape check succeeded")
   shape_path <- file.path(final_dir, paste0("jm_shape_", out_tag, ".csv"))
   if (file.exists(shape_path))   # merge on write, as for the joint-model tables
-    shape <- bind_rows(read_csv(shape_path, show_col_types = FALSE) %>%
+    shape <- bind_as_text(read_csv(shape_path, show_col_types = FALSE) %>%
                          anti_join(manifest %>% distinct(marker, adjustment), by = c("marker", "adjustment")),
                        shape)
   write_csv(shape, shape_path)
@@ -1310,7 +1316,7 @@ if (SHAPE_ONLY) {
     if (!nrow(placebo)) stop("PBWPFVC_JM_PLACEBO_N > 0 but no unadjusted shape check ran, so there are no placebo fits")
     placebo_path <- file.path(final_dir, paste0("jm_placebo_", out_tag, ".csv"))
     if (file.exists(placebo_path))   # merge on write: keep other markers' rows
-      placebo <- bind_rows(read_csv(placebo_path, show_col_types = FALSE) %>% filter(!marker %in% placebo$marker), placebo)
+      placebo <- bind_as_text(read_csv(placebo_path, show_col_types = FALSE) %>% filter(!marker %in% placebo$marker), placebo)
     write_csv(placebo, placebo_path)
     message("\nPlacebo formulas: the divergence's |z| for GLI's indices, and its percentile among the placebos")
     print(as.data.frame(placebo %>% filter(kind == "reference") %>%

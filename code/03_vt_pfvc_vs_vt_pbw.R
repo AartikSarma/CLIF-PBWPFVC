@@ -14,7 +14,7 @@
 #   4a  Table 1
 #   4b  the three exposure specs: VT/PFVC; VT/PBW; VT/PFVC + VT/PBW
 #   4c  logistic, in-hospital death
-#   4e  AIC: evidence ratio of each spec against VT/PBW alone
+#   4e  AIC: evidence ratio of each spec against VT/PBW alone (adjusted, and SOFA + SF only)
 #   4g  every coefficient in one long table (adjusted and unadjusted)
 #   4g2 E-values, per SD of each dose
 #   4i  CONSORT diagram (gated pass only)
@@ -279,6 +279,16 @@ aic_row <- function(models, outcome_label) {
 }
 aic_results <- list()
 if (!is.null(mortality_models)) aic_results[["Mortality"]] <- aic_row(mortality_models, "Mortality")
+# The same comparison without the demographics (SOFA + SF only). Age, sex, race and
+# height are what PFVC is computed from, so given age, sex and race VT/PFVC and VT/PBW
+# differ only by height's share of lambda, and the adjusted AIC has little to tell
+# them apart with: in the planted synthetic test (dev/make_planted_core.R) a large
+# death effect of log(VT/PFVC) gave an adjusted delta AIC of +0.9 (no preference),
+# and the severity-only comparison preferred VT/PFVC. Both are reported.
+if (!is.null(mortality_models))
+  aic_results[["Mortality, SOFA + SF only"]] <- aic_row(map(exposure_specs, ~ glm(
+    as.formula(paste("deceased ~", .x, "+", model_covariates(.x, adjusted = FALSE))),
+    data = cross_sectional, family = binomial)), "Mortality, SOFA + SF only")
 if (!is.null(vfd_cr_models)) aic_results[["28-day VFDs"]] <- aic_row(vfd_cr_models, "28-day VFDs")
 ER_FLOOR <- 0.001
 ER_CEIL  <- 1000
