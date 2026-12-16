@@ -79,7 +79,7 @@
 #
 # Placebo formulas (unadjusted models only). GLI log PFVC is one weighting of age,
 # sex, race and height; PLACEBO_N random weightings of the same inputs
-# (placebo_formulas(), 20_biotrauma_grid.R) run through every unadjusted model and
+# (placebo_formulas(), lib/biotrauma_grid.R) run through every unadjusted model and
 # design beside GLI's references (log PFVC, log PBW/PFVC, the four GLI pieces). The
 # gate's statistic is each index's inflation, |b in the design| minus |b ungated|,
 # per SD. Stated before the data: the bias grows with how hard an index pushes VT/PBW
@@ -136,11 +136,13 @@
 suppressPackageStartupMessages({ library(tidyverse); library(arrow); library(splines) })
 rm(list = ls())
 source("utils/config.R")
+source(file.path("code", "lib", "masking.R"))   # every exported table is masked (lib/masking.R)
+write_csv <- function(x, file, ...) write_masked_csv(x, file, site_min_cell(config))
 if (config$cohort != "imv") stop("The VT/PBW gate exists only in the ventilated cohort; unset PBWPFVC_COHORT")
 site_name  <- config$site_name
 output_dir <- config$output_dir
 final_dir  <- final_dir_for("supplement")
-source(here::here("code", "20_biotrauma_grid.R"))   # placebo_formulas(), placebo_references()
+source(here::here("code", "lib", "biotrauma_grid.R"))   # placebo_formulas(), placebo_references()
 
 VTPBW_BAND      <- c(6, 8)     # mL/kg, the paper's lung-protective gate (03, 3e)
 VTPBW_BIN_WIDTH <- 0.5         # mL/kg, the descriptive bins
@@ -176,7 +178,7 @@ message("=== xsec_vtpbw_gate_collider: ", site_name, ", ", nrow(ungated), " pati
 
 # Synthetic CLIF's mortality is unreliable (2 deaths in the synthetic cohort). At a
 # synthetic site only, death is drawn at 35%, independently of every exposure, one
-# draw per patient shared by both frames, as 10_panel_common.R does for survival: it
+# draw per patient shared by both frames, as lib/panel_common.R does for survival: it
 # tests the plumbing and has no effect to find. It never runs at a real site.
 if (grepl("^synthetic_clif", site_name)) {
   message("*** SYNTHETIC SITE: simulated in-hospital death (plumbing only; synthetic CLIF mortality is unreliable). ***")

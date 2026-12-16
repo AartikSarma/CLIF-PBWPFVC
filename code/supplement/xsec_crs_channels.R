@@ -11,7 +11,7 @@
 #
 # 1. Channels. GLI-2012 log PFVC is, to a small remainder, a sum of a height piece,
 #    an age curve, a sex shift and a race shift (pfvc_channels() in
-#    20_biotrauma_grid.R, each in log-PFVC units). log Crs is regressed on the four
+#    lib/biotrauma_grid.R, each in log-PFVC units). log Crs is regressed on the four
 #    pieces at once, so each coefficient is the Crs exponent through that input.
 #    Stated before the data:
 #      height, sex, race   the lung-size inputs: exponents near 1, and equal
@@ -75,7 +75,7 @@
 # PEEP holds), BMI (Crs includes the chest wall; BMI enters because the outcome is
 # a pressure-derived measure). Sample: the plateau-measured index timepoint
 # (pressures are never forward-filled). QC removes driving pressures below 5 cmH2O,
-# the floor of the LRM paper, and compliances above 150 (02_quality_checks.R), so
+# the floor of the LRM paper, and compliances above 150 (cohort/quality_checks.R), so
 # no separate driving-pressure sensitivity is fitted. A model that warns stops the
 # script.
 #
@@ -105,9 +105,11 @@ suppressPackageStartupMessages({
 
 options(width = 220)
 source("utils/config.R")
+source(file.path("code", "lib", "masking.R"))   # every exported table is masked (lib/masking.R)
+write_csv <- function(x, file, ...) write_masked_csv(x, file, site_min_cell(config))
 site_name <- config$site_name
 final_dir <- final_dir_for("supplement")
-source(here("code", "20_biotrauma_grid.R"))   # pfvc_channels(), CHANNELS, channels_equal_p()
+source(here("code", "lib", "biotrauma_grid.R"))   # pfvc_channels(), CHANNELS, channels_equal_p()
 
 # minimum patients in the analysis sample, and in each subgroup (short women, each sex):
 # the CLIF minimum-count standard
@@ -406,7 +408,7 @@ write_csv(tests, file.path(final_dir, paste0("crs_channels_tests_", site_name, "
 # =============================================================================
 # log Crs on one index plus COVARIATES (no demographics: they would absorb every
 # index), for GLI's indices, for PBW and PFVC at age 25, for PLACEBO_N random
-# weightings of the same inputs (placebo_formulas(), 20_biotrauma_grid.R), and for
+# weightings of the same inputs (placebo_formulas(), lib/biotrauma_grid.R), and for
 # the best weighting the inputs allow: the oracle index, the inputs' fitted
 # contribution in log Crs ~ inputs + COVARIATES, fitted on these same patients (so
 # slightly flattered). Each index is per SD; read by its partial R2 for log Crs:

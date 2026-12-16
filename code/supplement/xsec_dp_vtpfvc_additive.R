@@ -105,6 +105,8 @@ suppressPackageStartupMessages({
 })
 
 source("utils/config.R")
+source(file.path("code", "lib", "masking.R"))   # every exported table is masked (lib/masking.R)
+write_csv <- function(x, file, ...) write_masked_csv(x, file, site_min_cell(config))
 # An age band is drawn only with enough data for a stable estimate (not masking):
 # panel B needs this many deaths, panel D this many patients. The CLIF minimum-count
 # standard.
@@ -127,7 +129,7 @@ cross_sectional <- read_parquet(file.path(config$output_dir, paste0("analysis_cr
 
 # SYNTHETIC SITE ONLY: synthetic CLIF mortality is unreliable (a handful of deaths),
 # so death is simulated independently of every exposure (35% by day 60, time to
-# death from the index log-normal with median 9 days), as 10_panel_common.R does. The run then
+# death from the index log-normal with median 9 days), as lib/panel_common.R does. The run then
 # exercises the machinery and can show no real effect. Never runs at a real site.
 if (grepl("^synthetic_clif", site_name)) {
   message("*** SYNTHETIC SITE: simulated mortality (plumbing only; synthetic CLIF mortality is unreliable). ***")

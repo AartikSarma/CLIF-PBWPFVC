@@ -42,7 +42,7 @@ CLIF version 2.1. The following tables are required:
    - `assessment_category` = 'gcs_total' (for the SOFA neurologic component)
 8. **respiratory_support**: `hospitalization_id`, `recorded_dttm`, `device_category`, `mode_category`, `tracheostomy`, `fio2_set`, `peep_set`, `tidal_volume_set`, `tidal_volume_obs`, `resp_rate_set`, `resp_rate_obs`, `plateau_pressure_obs`, `mean_airway_pressure_obs`
 
-Figure 4 also reads three optional tables. Without them the pipeline still runs, and
+The joint models also read three optional tables. Without them the pipeline still runs, and
 the logs and panel summary say what was not available:
 
 - **crrt_therapy**: `hospitalization_id`, `recorded_dttm` (the start of continuous renal
@@ -62,11 +62,14 @@ Adult ICU encounters (age 18-89: PFVC, and so the exposure, depends on age, and 
 above 89 are withheld under HIPAA Safe Harbor) receiving invasive mechanical ventilation, with
 the height and ventilator data needed to compute PBW, PFVC, and delivered tidal
 volume. Detailed inclusion/exclusion criteria and attrition are produced by
-`01_cohort_identification.R` and logged to the cohort attrition table. The control
-cohort for figure 4 is built the same way: patients never invasively ventilated in the
-stay (`nosupport`), indexed at their first room-air or nasal-cannula row with S/F < 315
-after ICU admission and before any advanced support, with the clock starting there
-and its divergence read at the ventilated cohort's severity. A
+`cohort/identify.R` and logged to the cohort attrition table. The negative
+control is built the same way: patients never invasively ventilated in the stay
+(`nosupport`), indexed at their first room-air or nasal-cannula row with S/F < 315
+after ICU admission and before any advanced support. When the injury-marker slopes are
+compared with it (`06_injury_slopes.R`), both arms count days from ICU admission: the
+ventilated patients on IMV within 6 hours of ICU admission, and the controls whose
+hypoxemic index falls within 6 hours of it (24 hours as a sensitivity, with the counts
+of both reported). A
 noninvasive cohort (`niv`) can be built on request, but it is not a control: NIPPV
 delivers large, unlimited positive-pressure volumes.
 
@@ -83,18 +86,27 @@ delivers large, unlimited positive-pressure volumes.
 
 Lung-protective ventilation is defined as VT/PBW between 6–8 mL/kg.
 
-## The manuscript, and the scripts behind each figure
+## The analyses, one script each
 
-| Figure | Claim | Stage | Scripts |
-|---|---|---|---|
-| 1 | PBW overestimates lung size in older, shorter, female and non-white patients (replicating PMC12313249 in modern cohorts) | `cross_sectional` | `04_analysis.R` |
-| 2 | That bias tracks otherwise unexplained differences in respiratory mechanics | `cross_sectional` | `04_analysis.R`, `05_normalization_analysis.R` |
-| 3 | The bias is associated with mortality | `cross_sectional` | `04_analysis.R`, `05_normalization_analysis.R` |
-| 4 | The bias is associated with rising markers of organ injury over time, in ventilated patients and not in the control cohorts | `injury` | `20`–`29` |
+PFVC (GLI 2012) is the only estimate of lung size by default. PFVC at age 25, alveolar
+volume and TLC are sensitivity analyses (`--sensitivity`).
 
-A fifth figure, on causal inference, is not in the paper yet; its scripts are in the
-tag `pre-prune-2026-09-19`. [`code/README.md`](code/README.md) lists every script and
-what it writes, and says how to restore what was removed.
+| Comparison | Script | Results |
+|---|---|---|
+| Cohorts: ventilated (gated and ungated), the hypoxemic never-intubated control, the per-patient size table | `01_build_cohorts.R` (runs `cohort/`) | intermediates; attrition and distributions in `cross_sectional/` |
+| PBW against predicted FVC: who PBW over- or understates, identifiability | `02_size_comparison.R` | `surrogate/` |
+| VT/PFVC against VT/PBW, as in the original paper (PMC12313249): Table 1, mortality, AIC, E-values, CONSORT | `03_vt_pfvc_vs_vt_pbw.R` | `cross_sectional/`, `ungated/cross_sectional/` |
+| Outcomes: mortality on log PBW + log PFVC | `04_outcomes.R` | `surrogate/` |
+| Mechanics: compliance, elastance, calibration, tidal volume chosen on pressure support | `05_mechanics.R` | `surrogate/` |
+| Injury biomarkers: platelet and creatinine slopes and AKI, with the negative control | `06_injury_slopes.R` | `surrogate/` |
+| Injury biomarkers day by day on controlled-mode days: VT/PBW x log PBW/PFVC | `07_injury_lag.R` | `surrogate/` |
+| Injury biomarkers with informative dropout: one joint model per marker | `08_injury_joint_model.R` (runs `joint_model/`) | `injury/` |
+
+Shared code is in `code/lib/`, the supplement in `code/supplement/` (off by default),
+development and simulation scripts in `code/dev/` (never run at a site).
+[`code/README.md`](code/README.md) lists every script and what it writes. Scripts removed
+in the December 2026 trim are on `main` before that pull request; older removals are in
+the tag `pre-prune-2026-09-19`.
 
 ## Outputs
 
@@ -114,11 +126,12 @@ folder, in `../clif_workspace/<repo>/`, never inside it:
 
   | Subfolder | Holds | Written by |
   |---|---|---|
-  | `cross_sectional/` | figures 1-3 | `03`-`05` |
-  | `injury/` | figure 4 | `21`-`28` |
-  | `supplement/` | supplementary analyses | `code/supplement/` |
-  | `controls/` | the control cohorts, all in one folder; file names carry `<site>_<cohort>` | `01`-`03`, `21`-`26` under `PBWPFVC_COHORT` |
-  | `ungated/<block>/` | the same tables for the ventilated cohort without the VT/PBW 6-8 mL/kg entry band | the runners, with `PBWPFVC_VTPBW_GATE=0` |
+  | `cross_sectional/` | VT/PFVC against VT/PBW; the cohort's attrition and distributions | `03`, `cohort/derive_variables.R` |
+  | `surrogate/` | size, outcomes, mechanics and the injury-marker slopes | `02`, `04`-`07` |
+  | `injury/` | the joint models | `08` (`joint_model/`) |
+  | `supplement/` | supplementary analyses (`--supplement`) | `code/supplement/` |
+  | `controls/` | the control cohort's own tables; file names carry `<site>_<cohort>` | `cohort/` under `PBWPFVC_COHORT` |
+  | `ungated/<block>/` | the same tables for the ventilated cohort without the VT/PBW 6-8 mL/kg entry band | `03` and the supplement, with `PBWPFVC_VTPBW_GATE=0` |
 
   A script asks `utils/config.R` for its folder with `final_dir_for("<block>")`.
 
@@ -126,9 +139,12 @@ folder, in `../clif_workspace/<repo>/`, never inside it:
   aggregates that a person copied there with `release_result()`, which refuses a CSV
   with a count below `min_cell_size`. No script writes there.
 
-Re-running a stage updates the results folder in place. No patient-level data is
-written there, but counts are not masked: review every file, including counts that can
-be derived by subtraction, before releasing it. Each pipeline run writes
+Re-running a stage updates the results folder in place; the runner first clears a
+block whose writers all run, so files from older code do not travel with a return.
+No patient-level data is written there, and every table is masked the same way
+(`code/lib/masking.R`): a count from 1 to 9 reads `<10`, an estimate for a group that
+small is left blank, and the writer refuses a table that still holds such a count. Still
+review every file, including counts that can be derived by subtraction, before releasing it. Each pipeline run writes
 `run_manifest.json` (git commit, data release, R version) to the results folder.
 Folders written by earlier versions of the code (`output/<site>_output/`) hold dated,
 patient-level files inside the project folder: delete them after re-running from 01.
@@ -137,7 +153,8 @@ patient-level files inside the project folder: delete them after re-running from
 script finds its inputs by file-name prefix (`regression_results_long_`, `norm_`,
 `jm_`, `injury_`, ...). A prefix may change until the code is distributed to other
 sites, but change it together with its readers, in one commit: the pooling scripts in
-`code/pooling/`, `24_biotrauma_figures.R` and `27_control_comparison.R`. Once sites
+`code/pooling/` and `joint_model/figures.R`. The December 2026 trim kept every
+surviving file name. Once sites
 have returned `final/` folders, a renamed prefix orphans their results.
 
 ## Running the project
@@ -192,74 +209,43 @@ One entry point installs the locked packages (`uvr sync`) and runs the stages yo
 ask for, each script as a clean subprocess. From the repository root:
 
 ```bash
-uvr run code/00_run_pipeline.R                             # prep + cross_sectional (figures 1-3)
-uvr run code/00_run_pipeline.R -- --stages injury          # figure 4, with its controls
-uvr run code/00_run_pipeline.R -- --stages all
+uvr run code/00_run_pipeline.R                                   # every core stage
+uvr run code/00_run_pipeline.R -- --stages vt                    # one stage
+uvr run code/00_run_pipeline.R -- --sensitivity --supplement     # the other sizes and the supplement
+uvr run code/00_run_pipeline.R -- --plan                         # what would run, and why
 ```
 
 The `--` separates uvr's options from the runner's.
 
-| Stage | Runs | Rough cost |
+| Stage | Script | Rough cost (estimate) |
 |---|---|---|
-| `prep` | `01`–`03`: cohort, quality checks, derived variables | minutes |
-| `cross_sectional` | `04`, `05`, then the supplement's `xsec_crs_channels.R` (figure 3C), `xsec_dp_vtpfvc_additive.R` and `xsec_mortality_prediction.R` | minutes |
-| `injury` | `29_run_figure4.R`: every analysis behind figure 4 and the figure itself (see below) | a few hours |
+| `cohorts` | `01_build_cohorts.R`; cached, so a current cohort is skipped | minutes to an hour |
+| `size`, `vt`, `outcomes`, `mechanics` | `02`-`05` | minutes |
+| `injury_slopes`, `injury_lag` | `06`, `07` (`--workers N` fits at a time) | minutes |
+| `joint_model` | `08`: four joint-model fits (platelets and creatinine, adjusted and unadjusted) | one to three hours |
+| `supplement` | `supplement/`, with `--supplement` or by name | minutes |
 
-If a step fails the runner stops and names it. The default, with no `--stages`, is
-what this runner has always done, so existing site instructions still work.
+If a step fails the runner stops and names it. `--rebuild` rebuilds the cohorts even
+when they are current.
 
-### Figure 4 in one command
+### Joint models
 
-`code/29_run_figure4.R` runs everything behind figure 4 for a site and draws it:
-
-- **Markers:** platelets, creatinine, vasopressors, and the oxygen saturation
-  index, each over the first 7 days, adjusted and unadjusted. Bilirubin is drawn when
-  a liver is suspected, so its missingness is informative; `26_measurement_check.R`
-  reports that selection (`measurement_selection_`) and bilirubin is not a marker.
-  Creatinine ends at renal replacement of any kind, continuous or intermittent, which
-  is modelled as a third competing event; patients with ESRD are censored at day 0.
-  Vasopressors are a two-part outcome, reported as a pair: on/off (`any_pressor`,
-  every patient-day, in log-odds) and the dose on the days a pressor runs
-  (`pressor_dose`). Being on a pressor is itself an outcome, so the dose part is
-  conditional on it and is read only in the ventilated cohort; every comparison with
-  the controls uses the on/off part.
-- **Arms:** all ventilated patients, and the negative control, hypoxemic patients on
-  room air or nasal cannula who are never invasively ventilated.
-- **Severity:** the control is standardised, not matched. Severity cannot confound a
-  PFVC fixed by height, age, sex and race, but it could modify the divergence, so the
-  control keeps every patient, its divergence varies with the marker's severity
-  anchor, and it is read at the ventilated cohort's mean anchor. The severity x
-  divergence term tests whether sicker controls diverge faster.
-- **Clock:** every comparison with the control counts days, the 7-day follow-up and the
-  day-0 baseline from ICU admission in both arms (the ventilated patients on IMV at ICU
-  admission; the control from its hypoxemic index after ICU admission;
-  `PBWPFVC_JM_CLOCK=icu`), while the full ventilated arm,
-  the sensitivity without the lags and the channel breakdown count them from the index.
-
-It builds the control cohort when missing, reuses finished fits, carries on past a
-failed step and lists the failures at the end. With the figure it writes the
-difference-in-differences (ventilated minus control divergence), and after it the
-channel breakdown for the supplement (`CHANNEL_MARKERS`, empty skips it).
-By default it runs 46 fits (plus one channel fit) at 5,000 iterations with 1,000
-burn-in, four at a time (`PAR=4`). One 7-day fit at a 7,000-patient site needs about
-15-25 GB of memory, so four at once can need 60-100 GB: lower `PAR` on a smaller
-machine. `ITER` and `BURNIN` set the chain length.
-`uvr run code/29_run_figure4.R -- --dry-run` lists every step.
-
-```bash
-caffeinate -i nohup uvr run code/29_run_figure4.R > figure4.out 2>&1 &
-```
-
-The figure is `final/injury/biotrauma_fig_main_pfvc_7d_<site>.pdf`.
+`08_injury_joint_model.R` fits one joint model per marker (JMbayes2) in the ventilated
+cohort, day 0 at the index, over 7 days: platelets, and creatinine with dialysis
+(continuous or intermittent) as a third competing cause and ESRD censored at day 0;
+each adjusted (age spline, sex, race) and unadjusted. Fits on disk with the same chain
+settings are reused, so a rerun after a failure costs only what failed. It runs four
+fits at a time (`PAR=4`); one 7-day fit at a 7,000-patient site needs about 15-25 GB,
+so four at once can need 60-100 GB: lower `PAR` on a smaller machine. `ITER` and
+`BURNIN` set the chain length; `FIGURE=1` draws the figure;
+`uvr run code/08_injury_joint_model.R -- --dry-run` lists the steps.
 
 To run a single script while debugging, run it from the repository root, for
-example `uvr run code/04_analysis.R`. Scripts read the previous step's outputs, so
-they run in number order. Set `PBWPFVC_COHORT=nosupport` (or `niv`) to run a script
-on a control cohort.
+example `uvr run code/03_vt_pfvc_vs_vt_pbw.R`, after the cohorts are built. Set
+`PBWPFVC_COHORT=nosupport` to run a cohort script on the control cohort.
 
-Scripts 04 and 05 report every exposure-to-outcome estimate both
-**demographic-adjusted** (+ age/sex/race) and **unadjusted** (demographics dropped,
-illness severity retained).
+Every exposure-to-outcome estimate is reported both **demographic-adjusted**
+(+ age, sex, race) and **unadjusted** (demographics dropped, illness severity retained).
 
 ### Cross-site pooling (run centrally)
 
@@ -268,7 +254,7 @@ scripts in `code/pooling/` after every site has returned its `final/` folder. Th
 expect a results root with one subfolder per site (each site's `final/` renamed to
 the site name), by default the local `results/` folder, and write to an `All sites/`
 subfolder there. Override the root with `PBWPFVC_RESULTS_ROOT`. Each script reads
-only the block subfolder it pools (`cross_sectional/` or `injury/`) and never
+only the block subfolder it pools (`cross_sectional/`, `surrogate/` or `injury/`) and never
 `controls/`, so a control cohort cannot enter a pool of the ventilated cohort. `pooled_biotrauma.R` is in the repository;
 `pooled_estimates.R` is kept local and gitignored.
 
@@ -282,5 +268,5 @@ recoverable from the tag `pre-prune-2026-09-19`.
 - Never commit patient data: only reviewed aggregates in `output/final_no_phi/` belong in
   the repository. The commit checks in `.pre-commit-config.yaml` (`uv tool install
   pre-commit`, then `pre-commit install`) refuse data files and `config/config.json`.
-- Counts in the results folder are unmasked; review them before release (see above).
+- Counts in the results folder are masked (see above); review them before release all the same.
 - `config/config.json` is site-specific and is never committed.

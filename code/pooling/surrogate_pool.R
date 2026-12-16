@@ -57,7 +57,7 @@ readr::write_csv(pooled, file.path(out_dir, paste0("surrogate_pooled_", label, "
 
 # head-to-head between alternatives (amendment 1): pool each term of the pair model
 # (common effect) and read the verdict from the pooled Wald tests
-source(file.path("code", "supplement", "surrogate_common.R"))
+source(file.path("code", "lib", "surrogate_common.R"))
 h2h <- purrr::map_dfr(sites, function(s) {
   f <- file.path(root, s, "surrogate", paste0("surrogate_headtohead_", s, ".csv"))
   if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE, col_types = readr::cols(n = "c")) %>% mutate(site = s) else NULL
