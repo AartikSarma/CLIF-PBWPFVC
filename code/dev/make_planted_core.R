@@ -55,6 +55,8 @@ WORKSPACE <- dirname(dirname(config$intermediate_directory))
 ROOT <- Sys.getenv("PBWPFVC_PLANT_ROOT", file.path(WORKSPACE, paste0("synth_clif_core_x", K, "_v2.1")))
 WORLDS <- strsplit(Sys.getenv("PBWPFVC_PLANT_WORLDS", "null,small,large"), ",")[[1]]
 SEED <- as.integer(Sys.getenv("PBWPFVC_PLANT_SEED", "20261216"))
+# Noise-free labs (dev check of pseudo-true values): no own slope, no measurement error.
+NOISEFREE <- Sys.getenv("PBWPFVC_PLANT_NOISEFREE", "0") == "1"
 # age and black: direct effects on death (log-odds per year of age above the mean; Black vs other), no strain effect.
 # confnull is a confounded null: death depends on age and race, which also move PBW/PFVC, but not on strain.
 MAGNITUDE <- list(
@@ -189,12 +191,12 @@ for (w in WORLDS) {
     sg <- MARKERS[[cat]]; cr <- course[[cat]]; tp <- template[[cat]]
     b0 <- baseline[[cat]][P$id]
     b0[is.na(b0)] <- sample(baseline[[cat]], sum(is.na(b0)), replace = TRUE)
-    own <- rnorm(nrow(P), 0, cr$sd_slope)
+    own <- rnorm(nrow(P), 0, cr$sd_slope) * !NOISEFREE
     last_day <- pmin(floor(dplyr::coalesce(P$stay_end_d, 10)), 10)
     rows <- bind_rows(lapply(seq_len(nrow(P)), function(i) {
       days <- c(-runif(1, 0.5, 6) / 24, if (last_day[i] >= 1) seq_len(last_day[i]) + runif(last_day[i], -3, 3) / 24)
       vtd <- pmin(pmax(days, 0), dplyr::coalesce(P$t_off_d[i], Inf))
-      y <- b0[i] + (cr$mean_slope + own[i]) * pmax(days, 0) + sg * beta * strain[i] * vtd + rnorm(length(days), 0, cr$sd_error)
+      y <- b0[i] + (cr$mean_slope + own[i]) * pmax(days, 0) + sg * beta * strain[i] * vtd + rnorm(length(days), 0, cr$sd_error) * !NOISEFREE
       tibble(hospitalization_id = P$id[i], lab_collect_dttm = P$t0[i] + days * 86400, value = exp(y))
     }))
     drawn[[cat]] <- rows %>% mutate(lab_order_dttm = lab_collect_dttm - 20 * 60, lab_result_dttm = lab_collect_dttm + 60 * 60,

@@ -16,6 +16,7 @@
 #        env DR_DRAWS (default 1000), DR_SCALE_DRAWS (200), DR_CORES (4)
 #        DR_MODE=concord <draw-0 null dir> <out.csv>: refit on each pipeline draw (agreement check)
 #        DR_MODE=posctl: positive-control models in the nonlinear and height worlds
+#        DR_MODE=hinge: hinge-only world (no sex interaction), spline and hinge fits
 # Every number this writes is synthetic.
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(arrow); library(splines); library(parallel) })
@@ -53,9 +54,10 @@ lp_world <- function(w, x) {
     confnull = 0.03 * x$age_c + 0.4 * (x$black - mean(x$black)),
     confnl = { h <- pmax(x$age_at_admission - 65, 0); a <- 0.06 * h + 0.03 * h * x$fem
                centre(a) + 0.4 * (x$black - mean(x$black)) },
+    hinge = centre(0.06 * pmax(x$age_at_admission - 65, 0)) + 0.4 * (x$black - mean(x$black)),
     confht = -0.03 * x$ht_c + 0.02 * x$age_c + 0.4 * (x$black - mean(x$black)))
 }
-truth <- c(null = 0, small = 1, large = 3, confnull = 0, confnl = 0, confht = 0)
+truth <- c(null = 0, small = 1, large = 3, confnull = 0, confnl = 0, confht = 0, hinge = 0)
 
 adj04 <- c(none = "", age = "ns(age, 4)", sex = "female", height = "ns(height_cm, 3)", race = "race3",
            age_race = "ns(age, 4) + race3", age_race_sex = "ns(age, 4) + race3 + female")
@@ -130,13 +132,17 @@ if (MODE == "concord") {
   quit(save = "no")
 }
 
-# --- DR_MODE=posctl: positive controls, models that contain the true demographic term
-if (MODE == "posctl") {
+# --- DR_MODE=posctl: positive controls, models that contain the true demographic term.
+# DR_MODE=hinge runs only the hinge world (age hinge at 65, same slope for both sexes, plus race),
+# to see whether the spline's failure in confnl comes from the hinge or from the sex interaction.
+if (MODE %in% c("posctl", "hinge")) {
   vent$h65 <- pmax(vent$age - 65, 0)
-  pc <- list(confnl = c(hinge_sex_race = "h65 + h65:female + female + race3",
+  pc <- list(hinge = c(spline_race = "ns(age, 4) + race3", hinge_race = "h65 + race3"),
+             confnl = c(hinge_sex_race = "h65 + h65:female + female + race3",
                         spline_by_sex_race = "ns(age, 4) * female + race3"),
              confht = c(age_race_height = "age + race3 + height_cm",
                         spline_race_height = "ns(age, 4) + race3 + ns(height_cm, 3)"))
+  if (MODE == "hinge") pc <- pc["hinge"] else pc <- pc[names(pc) != "hinge"]
   pjobs <- list()
   for (w in names(pc)) for (sc in c(1, 10)) for (r in seq_len(if (sc == 1) R1 else RS))
     pjobs[[length(pjobs) + 1]] <- list(w = w, sc = sc, seed = 9e6 + 1e5 * sc + 1e4 * match(w, names(truth)) + r)
@@ -151,6 +157,7 @@ if (MODE == "posctl") {
                  lambda_sd = lam_sd(dv, pc[[j$w]][[a]])) }))
   }, mc.cores = CORES)
   write.csv(do.call(rbind, res), out, row.names = FALSE)
+  if (MODE == "hinge") quit(save = "no")
   # partial correlation of the two 03 exposures given the full adjustment (gated cohort)
   r1 <- resid(lm(as.formula(paste("vtpfvc ~", cov03[["full"]])), data = cs))
   r2 <- resid(lm(as.formula(paste("vtpbw ~", cov03[["full"]])), data = cs))
@@ -161,7 +168,7 @@ if (MODE == "posctl") {
 }
 
 jobs <- list()
-for (w in names(truth)) for (r in seq_len(R1))
+for (w in setdiff(names(truth), "hinge")) for (r in seq_len(R1))
   jobs[[length(jobs) + 1]] <- list(w = w, seed = 7e6 + 1e4 * match(w, names(truth)) + r, scale = 1,
                                    firth = w == "large" && r <= RS)
 for (sc in c(4, 10)) for (w in c("small", "large", "confnull", "confnl")) for (r in seq_len(RS))
