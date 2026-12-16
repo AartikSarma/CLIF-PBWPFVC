@@ -39,7 +39,8 @@ jm_projection <- function(w) {
 SUFFIX <- Sys.getenv("PBWPFVC_RECOVERY_SUFFIX", "")  # replicate worlds: "_r1", ...
 truth <- list(null = c(theta = 0, b_crs = 0, b_psv = 0, beta = 0), small = c(theta = 1, b_crs = 0.5, b_psv = 0.5, beta = 0.05),
               large = c(theta = 3, b_crs = 1, b_psv = 1, beta = 0.15),
-              confnull = c(theta = 0, b_crs = 0, b_psv = 0, beta = 0))  # confnull: age and race act on death directly
+              confnull = c(theta = 0, b_crs = 0, b_psv = 0, beta = 0),  # confnull: age and race act on death directly
+              confall = c(theta = 0, b_crs = 0, b_psv = 0, beta = 0))   # confall: age and race act on death, compliance and marker slopes
 worlds <- setNames(seq_along(truth) - 1, names(truth))
 worlds <- worlds[file.exists(file.path(root, paste0("synthetic_core_", names(worlds), SUFFIX)))]
 rd <- function(w, sub, name) {

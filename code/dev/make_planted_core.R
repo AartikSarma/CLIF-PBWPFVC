@@ -59,11 +59,18 @@ SEED <- as.integer(Sys.getenv("PBWPFVC_PLANT_SEED", "20261216"))
 NOISEFREE <- Sys.getenv("PBWPFVC_PLANT_NOISEFREE", "0") == "1"
 # age and black: direct effects on death (log-odds per year of age above the mean; Black vs other), no strain effect.
 # confnull is a confounded null: death depends on age and race, which also move PBW/PFVC, but not on strain.
+# confall is a shared-confounder null: age and race act on death (as in confnull), on compliance
+# (log Crs per year of age and Black vs other, the strengths of mech_redraw.R's confmech mode) and
+# on both marker slopes in the injury direction (log units per day per year of age, set so that the
+# false strain effect is about as large as the large world's), with no strain or size effect anywhere.
+Z <- c(crs_age = 0, crs_black = 0, mk_age = 0)
 MAGNITUDE <- list(
-  null     = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0,    age = 0,    black = 0),
-  small    = c(theta = 1, b_crs = 0.5, b_psv = 0.5, beta = 0.05, age = 0,    black = 0),
-  large    = c(theta = 3, b_crs = 1,   b_psv = 1,   beta = 0.15, age = 0,    black = 0),
-  confnull = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0,    age = 0.03, black = 0.4))
+  null     = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0,    age = 0,    black = 0,   Z),
+  small    = c(theta = 1, b_crs = 0.5, b_psv = 0.5, beta = 0.05, age = 0,    black = 0,   Z),
+  large    = c(theta = 3, b_crs = 1,   b_psv = 1,   beta = 0.15, age = 0,    black = 0,   Z),
+  confnull = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0,    age = 0.03, black = 0.4, Z),
+  confall  = c(theta = 0, b_crs = 0,   b_psv = 0,   beta = 0,    age = 0.03, black = 0.4,
+               crs_age = -0.005, crs_black = 0.08, mk_age = 0.0016))
 stopifnot(all(WORLDS %in% names(MAGNITUDE)))
 MARKERS <- c(platelet_count = -1, creatinine = 1)          # lab_category -> direction of injury
 ID_COLS <- c("patient_id", "hospitalization_id", "hospitalization_joined_id", "organism_id")
@@ -110,7 +117,7 @@ pats <- as.data.frame(load_causal_patients(config, vent_only = TRUE)) %>% filter
 labs <- read_parquet(file.path(base_dir, "clif_labs.parquet"))
 tz <- attr(labs$lab_collect_dttm, "tzone") %||% "UTC"
 pats$t0 <- lubridate::force_tz(pats$t0, tz)
-pats <- pats %>% inner_join(xs %>% select(id = hospitalization_id, s), by = "id")
+pats <- pats %>% inner_join(xs %>% select(id = hospitalization_id, s, age_c), by = "id")
 
 native_course <- function(cat) {
   d <- labs %>% filter(lab_category == cat, !is.na(lab_value_numeric), lab_value_numeric > 0) %>%
@@ -143,7 +150,7 @@ alive_cats <- setdiff(unique(hosp$discharge_category), c("Expired", "Hospice", N
 is_imv <- rs$device_category == IMV & rs$hospitalization_id %in% xs$hospitalization_id
 pl_rows <- which(is_imv & !is.na(rs$plateau_pressure_obs))
 ps_rows <- which(is_imv & rs$mode_category == MODE_PS & !is.na(rs$tidal_volume_obs))
-idx <- xs %>% select(hospitalization_id, vt, peep_idx = peep_set, pfvc, lpfvc_c)
+idx <- xs %>% select(hospitalization_id, vt, peep_idx = peep_set, pfvc, lpfvc_c, age_c, black) %>% mutate(black_c = centre(black))
 native_crs <- with(rs[pl_rows, ], tidal_volume_set / (plateau_pressure_obs - peep_set))
 C0 <- median(native_crs[is.finite(native_crs) & native_crs > 0], na.rm = TRUE)
 V0 <- median(rs$tidal_volume_obs[ps_rows], na.rm = TRUE)
@@ -173,7 +180,8 @@ for (w in WORLDS) {
   # 2 compliance and 3 pressure-support VT
   u_crs <- setNames(rnorm(nrow(idx), 0, 0.25), idx$hospitalization_id)
   u_psv <- setNames(rnorm(nrow(idx), 0, 0.15), idx$hospitalization_id)
-  crs_i <- setNames(C0 * exp(m[["b_crs"]] * idx$lpfvc_c) * exp(u_crs), idx$hospitalization_id)
+  crs_i <- setNames(C0 * exp(m[["b_crs"]] * idx$lpfvc_c + m[["crs_age"]] * idx$age_c + m[["crs_black"]] * idx$black_c) * exp(u_crs),
+                    idx$hospitalization_id)
   r <- rs
   hid <- r$hospitalization_id[pl_rows]
   vt_row <- dplyr::coalesce(r$tidal_volume_set[pl_rows], idx$vt[match(hid, idx$hospitalization_id)])
@@ -185,7 +193,7 @@ for (w in WORLDS) {
   r$tidal_volume_obs[ps_rows] <- round(pmin(pmax(V0 * (idx$pfvc[match(hps, idx$hospitalization_id)] / gm)^m[["b_psv"]] *
                                                    exp(u_psv[hps] + rnorm(length(ps_rows), 0, 0.08)), 120), 1400))
   # 4 labs
-  P <- pats; beta <- m[["beta"]]; strain <- P$s
+  P <- pats; beta <- m[["beta"]]; strain <- P$s; mk_conf <- m[["mk_age"]] * P$age_c
   drawn <- list(); truth <- list()
   for (cat in names(MARKERS)) {
     sg <- MARKERS[[cat]]; cr <- course[[cat]]; tp <- template[[cat]]
@@ -196,7 +204,7 @@ for (w in WORLDS) {
     rows <- bind_rows(lapply(seq_len(nrow(P)), function(i) {
       days <- c(-runif(1, 0.5, 6) / 24, if (last_day[i] >= 1) seq_len(last_day[i]) + runif(last_day[i], -3, 3) / 24)
       vtd <- pmin(pmax(days, 0), dplyr::coalesce(P$t_off_d[i], Inf))
-      y <- b0[i] + (cr$mean_slope + own[i]) * pmax(days, 0) + sg * beta * strain[i] * vtd + rnorm(length(days), 0, cr$sd_error) * !NOISEFREE
+      y <- b0[i] + (cr$mean_slope + own[i]) * pmax(days, 0) + sg * (beta * strain[i] + mk_conf[i]) * vtd + rnorm(length(days), 0, cr$sd_error) * !NOISEFREE
       tibble(hospitalization_id = P$id[i], lab_collect_dttm = P$t0[i] + days * 86400, value = exp(y))
     }))
     drawn[[cat]] <- rows %>% mutate(lab_order_dttm = lab_collect_dttm - 20 * 60, lab_result_dttm = lab_collect_dttm + 60 * 60,
