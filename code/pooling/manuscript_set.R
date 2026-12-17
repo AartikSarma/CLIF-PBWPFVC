@@ -259,6 +259,7 @@ MARKER <- c(platelets = "Platelets", creatinine = "Creatinine", pressor_dose = "
 bio_dir <- file.path(est_root, "biotrauma")
 lc <- read_pooled(bio_dir, "pooled_biotrauma_level_contrast.csv")
 lt <- read_pooled(bio_dir, "pooled_biotrauma_longitudinal_terms.csv")
+mg <- read_pooled(bio_dir, "pooled_biotrauma_mean_gap.csv")   # the injury summary (from Dec 17 site runs)
 panel_days <- function(p) suppressWarnings(as.numeric(gsub("[^0-9.]", "", as.character(p))))
 if (!is.null(lc) && nrow(lc)) {
   # the main model's daily panel (the longest), pfvc form, per 0.1 log PFVC; shown per
@@ -272,21 +273,38 @@ if (!is.null(lc) && nrow(lc)) {
            fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"))
   # Table 5: the fit Figure 4 draws (creatinine with dialysis as a competing cause where
   # returned), days 1, 3, 5 and 7, without the any-vasopressor sensitivity
-  main_fit <- lc %>% filter(marker != "any_pressor") %>% group_by(marker) %>%
+  # The injury summary, the gap averaged over days 1 to 7, where the sites returned it:
+  # Table 5's first column, and rows of Table S4
+  if (!is.null(mg) && nrow(mg)) {
+    mg <- mg %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
+      filter(model == "main", form == "pfvc", unit == "per 0.1 log PFVC") %>%
+      filter(panel_days(panel_h) == max(panel_days(panel_h), na.rm = TRUE)) %>%
+      mutate(when = if ("from_day" %in% names(.)) paste0("Mean, days ", from_day, "-", to_day) else "Mean gap",
+             est = -100 * pooled, lo_ = -100 * hi, hi_ = -100 * lo,
+             re_est = -100 * re_pooled, re_l = -100 * re_hi, re_h = -100 * re_lo,
+             marker_lab = coalesce(MARKER[marker], marker),
+             fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"))
+  } else mg <- NULL
+  primary_fit <- function(d) d %>% filter(marker != "any_pressor") %>% group_by(marker) %>%
     filter(arm_tag == if (marker[1] == "creatinine" && any(arm_tag == "rrtcause_")) "rrtcause_" else "") %>% ungroup()
+  main_fit <- primary_fit(lc)
   days <- intersect(c(1, 3, 5, 7), main_fit$day)
   if (nrow(main_fit) && length(days)) {
-    t5 <- main_fit %>% filter(day %in% days) %>%
+    t5 <- bind_rows(if (!is.null(mg)) primary_fit(mg) %>% mutate(col = when),
+                    main_fit %>% filter(day %in% days) %>% mutate(col = paste("Day", day))) %>%
       mutate(cell = paste0(ci_text(est, lo_, hi_), if_else(is.na(k), "", paste0("; k = ", k))),
              marker = factor(marker, unique(c(names(MARKER), marker))),
              adjustment = factor(adjustment, unique(c("adjusted", "unadjusted", adjustment)))) %>%
-      select(marker, marker_lab, fit, adjustment, day, cell) %>%
-      pivot_wider(names_from = day, values_from = cell, names_prefix = "Day ") %>%
+      select(marker, marker_lab, fit, adjustment, col, cell) %>%
+      pivot_wider(names_from = col, values_from = cell) %>%
       arrange(marker, adjustment) %>%
-      transmute(Marker = marker_lab, Fit = fit, Adjustment = as.character(adjustment), across(starts_with("Day ")))
+      transmute(Marker = marker_lab, Fit = fit, Adjustment = as.character(adjustment),
+                across(starts_with("Mean")), across(starts_with("Day ")))
     write_item(t5, "Table 5")
   } else note("Table 5", "no pooled joint-model contrast at days 1, 3, 5 or 7")
   s4 <- bind_rows(
+    if (!is.null(mg)) mg %>% transmute(Family = "Mean gap (joint model)", marker, Marker = marker_lab, Fit = fit,
+                                       Adjustment = adjustment, When = when, est, lo_, hi_, k, i2, re_est, re_l, re_h),
     lc %>% transmute(Family = "Level contrast (joint model)", marker, Marker = marker_lab, Fit = fit, Adjustment = adjustment,
                      When = paste("Day", day), est, lo_, hi_, k, i2, re_est, re_l, re_h),
     if (!is.null(lt) && nrow(lt)) lt %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
@@ -296,8 +314,8 @@ if (!is.null(lc) && nrow(lc)) {
                 When = if_else(grepl(":", term), "per day (lung size x day)", "at day 0 (lung size)"),
                 est = -100 * pooled, lo_ = -100 * hi, hi_ = -100 * lo, k, i2,
                 re_est = -100 * re_pooled, re_l = -100 * re_hi, re_h = -100 * re_lo)) %>%
-    mutate(marker = factor(marker, unique(c(names(MARKER), marker)))) %>%
-    arrange(Family, marker, Fit, Adjustment) %>%
+    mutate(marker = factor(marker, unique(c(names(MARKER), marker))), Family = factor(Family, unique(Family))) %>%
+    arrange(Family, marker, Fit, Adjustment) %>% mutate(Family = as.character(Family)) %>%
     transmute(Family, Marker, Fit, Adjustment, When,
               `Per 0.1 log lower PFVC x100, common effect (95% CI)` = ci_text(est, lo_, hi_), k, `I2` = i2_text(i2),
               `Random effects (95% CI)` = if_else(k >= 3, ci_text(re_est, re_l, re_h), ""))
