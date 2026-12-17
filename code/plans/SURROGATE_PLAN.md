@@ -70,7 +70,10 @@ is under 0.02 (2%) is shown greyed and not interpreted.
 - Conditioning on log VT removes mathematical coupling. Since Crs = VT/dp, a naive
   model without log VT gives PBW a spurious win at the dosing slope. The naive model
   is shown beside it as a coupling demonstration.
-- Expected if alt is true size: b2 = 1, b1 = 0.
+- The test of b2 = 1 (proportional scaling) was dropped 2026-12-17, with every other
+  test of which size fits best: mechanics differ by age and sex for reasons other
+  than lung size, so a better fit does not say which size is right. gamma = -b2 is
+  read as the association of PBW's error with compliance.
 - Sample: the ungated table, so the 6–8 mL/kg gate is not a collider.
 - Healthier-lung stratum, as a sensitivity: PEEP ≤ 8 and S/F > 315.
 
@@ -78,11 +81,13 @@ is under 0.02 (2%) is shown greyed and not interpreted.
 - The patient, not the clinician, chooses this tidal volume.
 - Model: log VT_obs ~ b1·log PBW + b2·log alt + PS level + PEEP + adjustment.
 - Sample: rows at PS ≤ 8 and PEEP ≤ 8.
-- Expected: b2 = 1, b1 = 0.
+- The test of b2 = 1 was dropped 2026-12-17 (see C1).
 - Titration trap: clinicians set PS to reach about 7 mL/kg PBW. As a check, the
   contrast is re-estimated by PS level.
 
-**C3. Normalised elastance.**
+**C3. Normalised elastance.** Dropped 2026-12-17 as uninterpretable: lung mechanics
+differ by age and sex for reasons other than lung size, so the size that leaves the
+least demographic gradient is not thereby the right one. Kept below as the record.
 - The correct size makes Ers×size least dependent on demographics.
 - For each size (PBW and the five alternatives), log(Ers×size) is regressed on age
   (per 10 y), sex, height (per 10 cm) and race, one at a time. The summary is the
@@ -198,7 +203,8 @@ the report displays.
 These were decided after the first synthetic report, which contained only synthetic
 data, and before any real-site run.
 
-1. **Direct comparison of the alternatives.** For every pair of alternatives (i, j),
+1. **Direct comparison of the alternatives.** Dropped 2026-12-17 with the other
+   tests of which size fits best (see C1); kept below as the record. For every pair of alternatives (i, j),
    an encompassing model is fitted for compliance, pressure-support VT and
    ventilated mortality:
 
@@ -242,8 +248,8 @@ data, and before any real-site run.
    files. This replaces the repository's convention, for this analysis only, of
    writing raw counts and masking later.
 
-5. **Coupling.** Accepted as proposed: normalised elastance is read beside the
-   coupling diagnostic (Table 4d).
+5. **Coupling.** Accepted as proposed: the naive compliance model is read beside the
+   coupling diagnostic (Table 4d). (Normalised elastance was dropped 2026-12-17.)
 
 ## Amendment 2: PBW is never the planted truth (2026-11-29)
 

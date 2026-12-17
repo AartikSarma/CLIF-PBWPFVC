@@ -52,9 +52,6 @@
 #   jm_hypoxemic_control_did_*  the same against the hypoxemic control (SF < 315)
 #   pfvc_age_control_channels_*, _channel_vcov_*, _contrast_*   the mortality control
 #                          contrast and its GLI channel breakdown (supplement/)
-#   crs_channels_estimates_*, crs_channels_tests_*   the compliance channels and the
-#                          compliance head-to-head (supplement/); the channel results
-#                          are drawn in All sites/pooled_biotrauma_channels.pdf
 #   fingerprint_*, fingerprint_did_*   the height fingerprint (28): the rate per log
 #                          unit of PBW/PFVC moved by height within sex, the whole
 #                          ratio's rate it is read against, and the DiD
@@ -454,8 +451,9 @@ if (nrow(fp)) {
 }
 
 # --- 7. the supplement's contrasts: the mortality control contrast and its
-#        channel breakdown (supplement/xsec_pfvc_age_control.R), and the compliance
-#        channels (supplement/xsec_crs_channels.R). Read from each site's supplement/.
+#        channel breakdown (supplement/xsec_pfvc_age_control.R). Read from each site's
+#        supplement/. The compliance channels (supplement/xsec_crs_channels.R) were
+#        removed 2026-12-17 with the other analyses that ask which size fits best.
 #   channels     each GLI piece per cohort and ventilated minus no support, per log
 #                unit of the piece: the same unit at every site, pooled as it stands.
 #                Each site reports the pieces on two exposure scales (log PFVC, and
@@ -468,9 +466,6 @@ if (nrow(fp)) {
 #   contrast     per SD of log PFVC in each site's own ventilated cohort; converted to
 #                per 0.1 log units with the site's exported SD, and kept per site SD,
 #                labelled and never pooled with converted rows, where the SD is missing
-#   compliance   Crs exponents (unitless) pooled as they stand; the head-to-head AIC
-#                differences summed across sites (AIC is additive over independent
-#                samples), with the count of sites and how many favoured each side
 SUPPLEMENT <- c("", "supplement")
 equal_test_p <- function(b, V, contrast_matrix) {
   d <- contrast_matrix %*% b
@@ -532,32 +527,9 @@ if (nrow(contrast_tbl)) {
     mutate(ratio = exp(pooled), ratio_lo = exp(lo), ratio_hi = exp(hi))
 }
 
-# each site labels its short-women subgroup with its own median female height ("women
-# shorter than 163 cm"); the subgroup is the same definition everywhere, so the label is
-# made common before pooling, or each site would pool alone
-common_short_women <- function(label) sub("women shorter than [0-9.]+ cm", "women below the median female height", label)
-crs_tbl <- read_family("^crs_channels_estimates_.*\\.csv$", SUPPLEMENT)
-if (nrow(crs_tbl)) {
-  pooled$crs_channels <- crs_tbl %>% filter(!is.na(estimate), !is.na(se)) %>%
-    mutate(model = common_short_women(model)) %>%
-    select(site, sample, model, term, estimate, se) %>%
-    pool_by(sample, model, term) %>%
-    mutate(scale = "exponent of log Crs (1 = proportional scaling)")
-  crs_tests <- read_family("^crs_channels_tests_.*\\.csv$", SUPPLEMENT)
-  if (nrow(crs_tests)) pooled$crs_channel_aic <- crs_tests %>% filter(grepl("AIC", test)) %>%
-    mutate(test = common_short_women(test)) %>%
-    group_by(sample, test) %>%
-    summarise(k = n(), summed_delta_aic = sum(statistic), sites_below_zero = sum(statistic < 0),
-              sites = paste(site, collapse = ";"), site_delta_aic = paste(round(statistic, 1), collapse = ";"),
-              .groups = "drop") %>%
-    mutate(note = "AIC differences summed across sites (additive over independent samples); below 0 favours the non-PBW exposure")
-}
-
 # --- 8. figures for the channel results: one PDF, three pages.
 #   page 1  for each GLI piece, the ventilated-minus-no-support
-#           mortality difference by site and pooled, for the three outcomes, beside the
-#           Crs exponent through the same piece (the inputs that move measured compliance
-#           are the ones strain predicts will carry a ventilator-specific association)
+#           mortality difference by site and pooled, for the three outcomes
 #   page 2  the same differences across populations (everyone, full code, hypoxemic),
 #           in-hospital death
 #   page 3  each cohort's own piece coefficients, pooled: where each difference comes from
@@ -599,29 +571,7 @@ if (exists("channels_tbl") && nrow(channels_tbl) && !is.null(pooled$age_control_
   page_1a <- forest(channel_rows(DIFFERENCE, "everyone", outcomes_main) %>% mutate(outcome = factor(outcome, outcomes_main)),
                     piece ~ outcome, "A. Ventilated minus no support, by GLI input",
                     "mortality OR (in-hospital) or cause-specific HR; below 1 = more protective under ventilation than without it")
-  # the Crs exponent through each piece, by site and pooled (supplement/xsec_crs_channels.R)
-  page_1b <- NULL
-  if (exists("crs_tbl") && nrow(crs_tbl) && !is.null(pooled$crs_channels)) {
-    crs_rows <- bind_rows(
-      crs_tbl %>% filter(sample == "all plateau-measured", model == "channels") %>%
-        transmute(piece = term, site, estimate, lo = estimate - 1.96 * se, hi = estimate + 1.96 * se, is_pooled = FALSE),
-      pooled$crs_channels %>% filter(sample == "all plateau-measured", model == "channels") %>%
-        transmute(piece = term, site = "Pooled", estimate = pooled, lo, hi, is_pooled = TRUE)) %>%
-      mutate(piece = factor(piece, levels = PIECE_ORDER),
-             site = factor(site, levels = c(sort(unique(setdiff(site, "Pooled"))), "Pooled")))
-    page_1b <- ggplot(crs_rows, aes(estimate, fct_rev(site), colour = piece, shape = is_pooled)) +
-      geom_vline(xintercept = 0, linetype = 2, colour = "grey60") +
-      geom_vline(xintercept = 1, colour = "grey30") +
-      geom_pointrange(aes(xmin = lo, xmax = hi, size = is_pooled)) +
-      scale_size_manual(values = c(`FALSE` = 0.3, `TRUE` = 0.6), guide = "none") +
-      facet_grid(piece ~ ., switch = "y") +
-      scale_colour_manual(values = PIECE_COLOURS, guide = "none") +
-      scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 18), guide = "none") +
-      labs(title = "B. Crs exponent, same input", subtitle = "1 = proportional to PFVC",
-           x = "d log Crs / d log PFVC (piece)", y = NULL) +
-      channel_theme + theme(strip.text.y.left = element_text(angle = 0), strip.placement = "outside")
-  }
-  page_1 <- if (is.null(page_1b)) page_1a else patchwork::wrap_plots(page_1a, page_1b, widths = c(3, 1))
+  page_1 <- page_1a
   populations_shown <- intersect(c("everyone", "full code at the index", "hypoxemic at the index (SF < 315)"),
                                  unique(channels_tbl$population))
   page_2 <- forest(channel_rows(DIFFERENCE, populations_shown, "in-hospital death (logistic)") %>%

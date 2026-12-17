@@ -7,7 +7,6 @@
 #   surrogate_mortality_<site>.csv     T7 death, with the SD of lambda left after each adjustment
 #   surrogate_benchmark_<site>.csv     T7b the observed demographic RRs on death and compliance
 #   surrogate_fig7_mortality_<site>.png
-#   surrogate_headtohead_<site>.csv    T7c every pair of sizes in one model (sensitivity: PBWPFVC_SIZES)
 # =============================================================================
 
 SCRIPT <- "04_outcomes"
@@ -47,17 +46,4 @@ source(file.path("code", "lib", "surrogate_setup.R"))
   save_fig(p5, "fig7_mortality", 14, 4.5)
 }
 
-# ---- T7c head-to-head between the sizes (sensitivity only: it needs two or more) ----
-if (sensitivity_sizes_on() && length(alts) >= 2) {
-  vm2 <- vent %>% filter(!is.na(crs), crs > 0) %>% mutate(log_crs = log(crs))
-  vp2 <- vent %>% filter(!is.na(psv_vt), psv_vt > 0) %>% mutate(log_psv = log(psv_vt))
-  specs <- list(
-    list(model = "compliance (given log VT)", d = vm2, y = "log_crs", base = "log_vt + peep_set + zlsf + ns(bmi, 3)", fam = "gaussian"),
-    list(model = "pressure-support VT", d = vp2, y = "log_psv", base = "psv_ps + psv_peep", fam = "gaussian"),
-    list(model = "mortality, ventilated", d = vent, y = "deceased", base = "log_vt + zlsf", fam = "binomial"))
-  h2h <- purrr::map_dfr(specs, function(sp) purrr::map_dfr(Filter(function(pr) all(pr %in% alts), alt_pairs()), function(pr) purrr::map_dfr(c("none", "age"), function(j)
-    fit_head_to_head(sp$d, sp$y, pr[1], pr[2], j, sp$base, sp$fam) %>% mutate(model = sp$model, .before = 1)))) %>%
-    mutate(site = site, .before = 1)
-  write_out(h2h, "headtohead")
-}
 message(SCRIPT, " [", site, "]: done -> ", out_dir)

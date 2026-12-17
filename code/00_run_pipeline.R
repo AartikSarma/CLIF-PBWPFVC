@@ -24,7 +24,7 @@
 #                                            (final/cross_sectional/), on the gated and then the
 #                                            ungated cohort (final/ungated/cross_sectional/)
 #   outcomes       04_outcomes.R             mortality on log PBW + log PFVC (final/surrogate/)
-#   mechanics      05_mechanics.R            compliance, elastance, calibration, tidal volume
+#   mechanics      05_mechanics.R            compliance, calibration, tidal volume
 #                                            chosen on pressure support (final/surrogate/)
 #   injury_slopes  06_injury_slopes.R        platelet, creatinine, vasopressor and OSI slopes and
 #                                            AKI, with the no-support control as negative control
@@ -34,7 +34,7 @@
 #                                            days: VT/PBW x log PBW/PFVC (final/surrogate/)
 #   joint_model    08_injury_joint_model.R   one joint model per marker for informative
 #                                            dropout (hours; final/injury/)
-#   supplement     supplement/xsec_crs_channels.R, xsec_dp_vtpfvc_additive.R (both cohorts)
+#   supplement     supplement/xsec_dp_vtpfvc_additive.R (both cohorts)
 #                  and xsec_vtpbw_gate_collider.R (final/supplement/); not run by default
 #
 # The default is every stage but the supplement. Name stages to run fewer, e.g.
@@ -240,7 +240,7 @@ message("[00] Packages synced.\n")
 # (thlytras/rspiro 8d22e84) but has no GLI lung-volume equations, so a CRAN copy in the
 # project library passes a version check and only fails mid-run, at the first
 # pred_GLIvol() call ("'pred_GLIvol' is not an exported object from 'namespace:rspiro'";
-# seen Dec 2026 in supplement/xsec_crs_channels.R). uvr before 0.4.7 caused it (Dec 2026): sync replaced
+# seen Dec 2026 in a supplement script). uvr before 0.4.7 caused it (Dec 2026): sync replaced
 # a GitHub-pinned package with a same-version Posit Package Manager binary (uvr issue #300).
 # Stop here, with the fix, rather than mid-run.
 # The core needs only pred_GLI (predicted FVC). The sensitivity sizes (alveolar volume,
@@ -305,7 +305,7 @@ if (on_mac && !identical(Sys.getenv("PBWPFVC_SKIP_OPENMP_CHECK"), "1") && nzchar
 # Each step is an R script in code/ and the gate it runs with: "1" the paper's cohort,
 # "0" the ungated one (PBWPFVC_VTPBW_GATE, set for that step only).
 step <- function(scripts, gate = "1") data.frame(script = scripts, gate = gate, stringsAsFactors = FALSE)
-SUPPLEMENT_BOTH <- c("supplement/xsec_crs_channels.R", "supplement/xsec_dp_vtpfvc_additive.R")
+SUPPLEMENT_BOTH <- c("supplement/xsec_dp_vtpfvc_additive.R")
 stage_steps <- list(
   cohorts       = step("01_build_cohorts.R"),
   size          = step("02_size_comparison.R"),
@@ -385,7 +385,7 @@ clear_before <- list(
   "02_size_comparison.R" = function()
     if (all(c("size", "outcomes", "mechanics", "injury_slopes", "injury_lag") %in% stages))
       clear_block(file.path(fr, "surrogate")),
-  "supplement/xsec_crs_channels.R" = function() clear_block(file.path(fr, c("supplement", "ungated/supplement"))))
+  "supplement/xsec_dp_vtpfvc_additive.R" = function() clear_block(file.path(fr, c("supplement", "ungated/supplement"))))
 
 # --- 3. Run ---------------------------------------------------------------------------
 # Every step gets --thread_limit's groups (THREAD_GROUPS, above; none by default). 06 and
