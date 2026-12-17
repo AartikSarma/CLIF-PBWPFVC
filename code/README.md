@@ -30,6 +30,8 @@ its readers, in one commit. The December 2026 trim kept every surviving name.
 
 **Convergence.** The joint models' estimates are gated on the lung-size terms (for the pfvc form, `log_pfvc_sd` and `log_pfvc_sd:vent_day`): a fit counts as converged when their R-hat is at most 1.1 (`RHAT_GATE`, `lib/biotrauma_grid.R`). The R-hat of the hazard links is reported beside it (`hazard_rhat`), and `jm_lme_check_` gives each estimate from the longitudinal model fitted alone.
 
+**Injury summary.** The joint model's summary is the marker difference by predicted lung size averaged over trajectory days 1 to 7 (`jm_mean_gap_`: the area under the difference-by-day curve over those days divided by their number, from the posterior draws, so its interval is exact). With the lung-size term linear in time it equals the level plus 4 times the rate, i.e. the day-4 contrast. It replaced the rate per day in panel B of the site and pooled joint-model figures and in the divergence check (December 2026); the rate stays in `jm_estimates_` and `jm_lme_check_`. A site run from before then gets the table by rerunning `--stages joint_model`, which reuses the cached fits and refits nothing.
+
 ## macOS on Apple silicon: one OpenMP runtime per R session
 
 On an Apple silicon Mac (M3 Max, macOS 26) scripts 01 and 03,
@@ -117,7 +119,7 @@ Rscript -e 'install.packages("https://github.com/thlytras/rspiro/archive/8d22e84
 | `05_mechanics.R` | `mechanics` | Compliance and its coupling (T4), calibration, the tidal volume chosen on minimal pressure support (T5) | `surrogate_*_` |
 | `06_injury_slopes.R` | `injury_slopes` | Platelet, creatinine, vasopressor-dose (any vasopressor as a sensitivity) and OSI slopes on the ventilator and AKI, on log PBW + log PFVC, unadjusted and adjusted, with the residual SD of λ left after each adjustment; the hypoxemic never-intubated control as negative control (platelets, creatinine, vasopressor; OSI has no control), both arms on the ICU-admission clock (control index within 6 h of ICU admission, and 24 h as a sensitivity; `PBWPFVC_CONTROL_INDEX_WINDOW_H`); the index markers (T8) | `injury_quick_`, `surrogate_negative_control_` |
 | `07_injury_lag.R` | `injury_lag` | The change in each daily marker 1-3 days later on controlled-mode days: log VT/PBW, log PBW/PFVC and their interaction, with collider sensitivities | `injury_lag_` |
-| `08_injury_joint_model.R` | `joint_model` | One joint model per marker (platelets; creatinine with dialysis as a third cause; vasopressor dose; OSI; any vasopressor optional; `MARKERS`), adjusted and unadjusted, ventilated cohort, index clock: runs `joint_model/panel.R`, `fit.R`, `report.R` (and `figures.R` with `FIGURE=1`) | `jm_panel_summary_`, `jm_manifest_`, `jm_estimates_`, `jm_scale_`, `jm_level_contrast_`, `jm_movement_`, `jm_lme_check_`, `jm_association_hr_` |
+| `08_injury_joint_model.R` | `joint_model` | One joint model per marker (platelets; creatinine with dialysis as a third cause; vasopressor dose; OSI; any vasopressor optional; `MARKERS`), adjusted and unadjusted, ventilated cohort, index clock: runs `joint_model/panel.R`, `fit.R`, `report.R` (and `figures.R` with `FIGURE=1`) | `jm_panel_summary_`, `jm_manifest_`, `jm_estimates_`, `jm_scale_`, `jm_level_contrast_`, `jm_mean_gap_`, `jm_movement_`, `jm_lme_check_`, `jm_association_hr_` |
 
 The runner's `supplement` stage (off by default; `--supplement` or by name) runs
 `supplement/xsec_dp_vtpfvc_additive.R` (driving pressure and VT/PFVC as

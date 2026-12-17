@@ -9,9 +9,17 @@
 #   final/jm_level_contrast_{tag}.csv   figure 4A: the marker difference per SD of
 #       log PFVC (or per log unit of each GLI piece) at each horizon, level plus
 #       divergence x time, from the joint posterior draws
+#   final/jm_mean_gap_{tag}.csv         the injury summary: the marker difference per SD
+#       of log PFVC averaged over trajectory days 1 to H (the area under the
+#       difference-by-day curve divided by its length), from the same posterior draws,
+#       so its interval is exact. Each trajectory starts on day 1 (day 0 is the
+#       baseline), so day 0 is not in the average. With the lung-size term linear in
+#       time it is the level plus the rate times the mean day (4 on a 7-day panel); it
+#       replaces the rate per day as the figures' summary (Dec 17), the rate staying in
+#       jm_estimates_ and jm_lme_check_
 #   final/jm_movement_{tag}.csv         the observed mean change from baseline by
 #       day (descriptive), read by 27 before a control's divergence
-#   final/jm_lme_check_{tag}.csv        the level and divergence terms from the joint
+#   final/jm_lme_check_{tag}.csv        the level, divergence and mean-gap terms from the joint
 #       model beside the same terms from the longitudinal submodel fitted alone (no
 #       death or extubation correction), each with its interval, and their difference:
 #       whether the hazard links move the answer (the logistic mixed model for any
@@ -161,7 +169,7 @@ beta_draws <- function(jm, lme_fit) {
   b[, ref, drop = FALSE]
 }
 assoc_rows <- list()
-level_rows <- list(); movement_rows <- list(); lme_check_rows <- list()
+level_rows <- list(); movement_rows <- list(); lme_check_rows <- list(); gap_rows <- list()
 # Horizons for the level contrast: one per day out to the run's own endpoint,
 # plus the endpoint itself when the horizon is not a whole number of days. Even
 # spacing, because the contrast is a level plus a rate times time and a reader
@@ -171,6 +179,13 @@ level_rows <- list(); movement_rows <- list(); lme_check_rows <- list()
 # marker row exists at day 0 (the day-0 value is the baseline, and each trajectory
 # starts on day 1), so read it as the model's anchor, not as data.
 LEVEL_HOURS <- sort(unique(c(0, seq(24, floor(JM_HORIZON) * 24, by = 24), JM_HORIZON * 24)))
+# The injury summary (jm_mean_gap_): the difference averaged over trajectory days 1 to
+# H, the days that hold marker rows. The average of the daily contrasts is the area
+# under the difference-by-day curve over those days divided by their number; it reads
+# whatever shape the time terms have, and with a lung-size term linear in time it is the
+# level plus the rate times the mean day. A panel shorter than a day has no such summary.
+GAP_DAYS <- seq_len(floor(JM_HORIZON + 1e-9))
+GAP_TERM <- if (length(GAP_DAYS)) sprintf("mean gap days %d-%d", min(GAP_DAYS), max(GAP_DAYS)) else NA_character_
 
 for (i in seq_len(nrow(usable))) {
   u <- usable[i, ]
@@ -240,6 +255,22 @@ for (i in seq_len(nrow(usable))) {
         hazard_rhat = u$hazard_rhat, association_rhat = u$association_rhat)
     }
   }
+  # ---- the injury summary: each draw's contrast averaged over days 1 to H, so the
+  #      interval is the posterior interval of the average itself
+  gap_exs <- intersect(c("log_pfvc_sd", "ldisc_sd", "log_pfvc25_sd", "ldisc25_sd", "vtpfvc_c", CHANNELS), colnames(draws))
+  if (length(GAP_DAYS)) for (ex in gap_exs) {
+    v <- rowMeans(sapply(GAP_DAYS * 24, function(hh) contrast_draws(ex, hh)))
+    gap_rows[[length(gap_rows) + 1L]] <- tibble(
+      marker = u$marker, model = u$model, adjustment = u$adjustment, exposure = ex,
+      summary = GAP_TERM, from_day = min(GAP_DAYS), to_day = max(GAP_DAYS),
+      estimate = mean(v), lo = quantile(v, 0.025), hi = quantile(v, 0.975),
+      p_gt0 = mean(v > 0), per_sd_marker = if (binary) NA_real_ else mean(v) / sd_log_y,
+      unit = if (ex %in% CHANNELS) "per log unit of the piece" else if (ex == "vtpfvc_c") "per point of VT/PFVC (% of predicted FVC)" else "per SD of the exposure",
+      scale = if (binary) "log-odds of any pressor" else "log marker",
+      n_patients = u$n_patients, n_deaths = u$n_deaths,
+      rhat_gate = gate_size, size_terms_rhat = u$size_terms_rhat,
+      hazard_rhat = u$hazard_rhat, association_rhat = u$association_rhat)
+  }
 
   # ---- does the death correction move the answer? The fit bundle carries the
   #      longitudinal submodel as fitted alone (nlme, before the joint model), so the
@@ -259,14 +290,27 @@ for (i in seq_len(nrow(usable))) {
     }
     for (ex in intersect(c("log_pfvc_sd", "ldisc_sd", "log_pfvc25_sd", "ldisc25_sd", "vtpfvc_c", CHANNELS), colnames(draws))) {
       rate <- intersect(c(paste0(ex, ":vent_day"), paste0("vent_day:", ex)), colnames(draws))
-      for (tm in c(ex, rate)) {
-        if (!tm %in% names(fe)) next
-        v <- draws[, tm]
+      # the mean gap over days 1 to H is the level plus the rate times the mean day
+      # (time enters the lung-size terms linearly), so for the longitudinal model alone
+      # it is that linear combination of its fixed effects, with its variance
+      gap_ok <- length(GAP_DAYS) && ex %in% names(fe) && (!length(rate) || rate[1] %in% names(fe))
+      for (tm in c(ex, rate, if (gap_ok) "gap")) {
+        if (tm == "gap") {
+          gap_terms <- c(ex, head(rate, 1))
+          w <- setNames(c(1, rep(mean(GAP_DAYS), length(gap_terms) - 1)), gap_terms)
+          v <- as.vector(draws[, names(w), drop = FALSE] %*% w)
+          lme_est <- sum(w * fe[names(w)])
+          lme_se  <- sqrt(as.numeric(t(w) %*% as.matrix(fe_v[names(w), names(w)]) %*% w))
+        } else {
+          if (!tm %in% names(fe)) next
+          v <- draws[, tm]
+          lme_est <- unname(fe[[tm]]); lme_se <- sqrt(fe_v[tm, tm])
+        }
         lme_check_rows[[length(lme_check_rows) + 1L]] <- tibble(
           marker = u$marker, model = u$model, adjustment = u$adjustment, exposure = ex,
-          term = if (tm == ex) "level" else "divergence per day",
+          term = if (tm == ex) "level" else if (tm == "gap") GAP_TERM else "divergence per day",
           jm_estimate = mean(v), jm_lo = quantile(v, 0.025), jm_hi = quantile(v, 0.975),
-          lme_estimate = unname(fe[[tm]]), lme_se = sqrt(fe_v[tm, tm]),
+          lme_estimate = lme_est, lme_se = lme_se,
           scale = if (binary) "log-odds of any pressor" else "log marker",
           lme_lo = lme_estimate - 1.96 * lme_se, lme_hi = lme_estimate + 1.96 * lme_se,
           jm_minus_lme = jm_estimate - lme_estimate,
@@ -306,6 +350,14 @@ if (nrow(level_contrast)) {
   message("--- marker difference per unit of the size exposure at each horizon (log units; ",
           "per SD for log_pfvc_sd / ldisc_sd, per log unit for the ch_* pieces; p_equal tests the four pieces equal)")
   print(as.data.frame(level_contrast %>% select(marker, adjustment, exposure, horizon_h, estimate, lo, hi, p_gt0, p_equal, n_patients, n_deaths) %>%
+                        mutate(across(where(is.numeric), ~ signif(., 3)))), row.names = FALSE)
+}
+mean_gap <- bind_rows(gap_rows) %>% mutate(grid = JM_GRID, horizon_days = JM_HORIZON, baseline_form = BASELINE_FORM, site = site_name)
+if (nrow(mean_gap)) {
+  report_write(mean_gap, "mean_gap")
+  message("--- the injury summary: the marker difference per unit of the size exposure averaged over days ",
+          min(GAP_DAYS), " to ", max(GAP_DAYS))
+  print(as.data.frame(mean_gap %>% select(marker, adjustment, exposure, estimate, lo, hi, p_gt0, rhat_gate) %>%
                         mutate(across(where(is.numeric), ~ signif(., 3)))), row.names = FALSE)
 }
 if (nrow(movement)) report_write(movement, "movement")
