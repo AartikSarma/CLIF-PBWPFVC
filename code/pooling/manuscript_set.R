@@ -71,7 +71,11 @@ read_sites <- function(sub, prefix) {
 }
 read_pooled <- function(...) {
   f <- file.path(...)
-  if (file.exists(f)) read_csv(f, show_col_types = FALSE, guess_max = 1e5) else NULL
+  if (!file.exists(f)) return(NULL)
+  d <- read_csv(f, show_col_types = FALSE, guess_max = 1e5)
+  # a horizon panel reads as a number ("24") in one table and as text ("7d") in another
+  if ("panel_h" %in% names(d)) d$panel_h <- as.character(d$panel_h)
+  d
 }
 
 # --- formatting --------------------------------------------------------------------
@@ -425,8 +429,8 @@ index <- c(
                        paste0("- `", stale, if_else(dir.exists(file.path(out_dir, stale)), "/` (folder)", "`")), "") else NULL,
   if (length(stray)) c("## Other files here", "", "Not written by the pooling; left as they are.", "",
                        paste0("- `", stray, "`"), "") else NULL)
-con <- file(file.path(out_dir, "INDEX.md"), open = "w", encoding = "UTF-8")
-writeLines(enc2utf8(index), con, useBytes = TRUE); close(con)
+# written as UTF-8 bytes, so the "\u2265" signs survive whatever the session's locale
+writeBin(charToRaw(enc2utf8(paste0(paste(index, collapse = "\n"), "\n"))), file.path(out_dir, "INDEX.md"))
 if (length(stale)) message("Files from earlier pooling runs, no longer written (delete by hand):\n  ",
                            paste(file.path(out_dir, stale), collapse = "\n  "))
 message("manuscript_set complete: ", sum(unlist(made) == "made"), " of ", nrow(MANUSCRIPT_ITEMS), " items -> ",

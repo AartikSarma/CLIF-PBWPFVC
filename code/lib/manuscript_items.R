@@ -58,7 +58,7 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   paste("Each site's models from script 03, one exposure at a time and both together. Mortality: odds ratio per",
         "1 percentage point of VT/PFVC or per 1 mL/kg of VT/PBW; ventilator-free days: difference in days per unit.",
         "Adjusted: the site's full covariate set; SOFA + S/F only: severity alone. Pooled: common-effect (inverse",
-        "variance) meta-analysis of the site estimates (log odds ratios for mortality), with I\u00b2. 95% CIs."),
+        "variance) meta-analysis of the site estimates (log odds ratios for mortality), with I2 (I-squared). 95% CIs."),
 
   "Table 4", "Main", "Table_4_PBW_error_outcomes_and_mechanics.csv", "pooling/manuscript_set.R (from surrogate/all/surrogate_pooled_all.csv)",
   "PBW's error and mortality, respiratory system compliance and spontaneous tidal volume",
@@ -135,7 +135,7 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   paste("All pooled joint-model rows for the main model, PFVC form, daily grid: the mean gap over days 1 to 7 and the level contrast by day (as Table 5,",
         "including any vasopressor, a sensitivity analysis behind vasopressor dose, and creatinine without and with",
         "dialysis as a competing cause) and the longitudinal lung-size terms. Per 0.1 log units lower PFVC at a fixed",
-        "PBW, x100. Common-effect pooled estimate (95% CI), k, I\u00b2, and the REML random-effects estimate",
+        "PBW, x100. Common-effect pooled estimate (95% CI), k, I2 (I-squared), and the REML random-effects estimate",
         "where k \u2265 3."),
 
   "Figure S4", "Supplement", "Figure_S4_injury_slopes.pdf", "pooling/pooled_injury.R",
@@ -151,12 +151,12 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   paste("Figure S4's estimates for every adjustment (none, or one of age, sex, height, race), per 0.1 log units of",
         "lambda at a fixed PBW, toward injury: the ventilated cohort, each ICU-clock arm, and the ventilated minus",
         "control contrast. Any vasopressor is a sensitivity analysis behind vasopressor dose. Common-effect pooled",
-        "estimate (95% CI), k, I\u00b2; n summed over sites."),
+        "estimate (95% CI), k, I2 (I-squared); n summed over sites."),
 
   "Table S6", "Supplement", "Table_S6_day_by_day_changes.csv", "pooling/manuscript_set.R (from estimates/injury/pooled_injury_lag.csv)",
   "Day-by-day change in each marker by PBW's error, pooled",
   paste("Script 07: each marker's change from one day to the next (lag 1-3 days) regressed on the starting VT",
-        "(s), lambda and their product, main model and without VT/PBW. Common-effect pooled estimate (95% CI), k, I\u00b2."),
+        "(s), lambda and their product, main model and without VT/PBW. Common-effect pooled estimate (95% CI), k, I2 (I-squared)."),
 
   "Table S7", "Supplement", "Table_S7_PBW_error_sensitivity_models.csv", "pooling/manuscript_set.R (from surrogate/all/surrogate_pooled_all.csv)",
   "PBW's error and the mechanics outcomes: sensitivity models",
@@ -195,7 +195,7 @@ RETIRED_POOLED_FILES <- c(
   "figure1c_dosing_grid.csv", "figure1c_dosing_grid.pdf", "claim2_height_channel.csv", "claim2_height_channel.pdf",
   "figure2a_vtpfvc_by_group.csv", "figure2b_variance_decomposition.csv", "figure2_delivered_strain.pdf",
   "pooled_biotrauma_level_contrast.csv", "pooled_biotrauma_association.csv", "pooled_biotrauma_longitudinal_terms.csv",
-  "pooled_biotrauma_divergence_lme.csv", "pooled_biotrauma_divergence_check.pdf",
+  "pooled_biotrauma_divergence_lme.csv", "pooled_biotrauma_mean_gap.csv", "pooled_biotrauma_divergence_check.pdf",
   "pooled_biotrauma_divergence_check_unadjusted.pdf", "pooled_biotrauma_level_contrast.pdf",
   "pooled_biotrauma_level_contrast_unadjusted.pdf", "pooled_biotrauma_jm_figure.pdf",
   "pooled_biotrauma_figure4.pdf", "pooled_biotrauma_figure4_unadjusted.pdf", "abstract_figure.pdf", "abstract_figure.png",
