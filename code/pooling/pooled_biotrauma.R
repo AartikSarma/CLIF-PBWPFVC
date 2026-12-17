@@ -460,7 +460,7 @@ for (nm in names(pooled)) {
 #     Until Dec 17 this figure showed the rate per day times 7; it now shows the same
 #     quantity as panel B. A site run before then has no mean-gap row in its
 #     jm_lme_check_ table and is named and left out until 08 is rerun there.
-#     Output: All sites/Figure_S3_divergence_check_longitudinal_only.pdf (adjusted, then unadjusted)
+#     Output: All sites/Figure_S2_divergence_check_longitudinal_only.pdf (adjusted, then unadjusted)
 CHECK_COLUMN <- "Ventilated cohort:\nmean difference by predicted lung size"
 # Creatinine's fit carries the arm tag rrtcause_ (dialysis a third cause), every other
 # marker's none.
@@ -511,8 +511,8 @@ if (nrow(fd_check)) {
       x_label = paste0("% mean difference over ", days, " toward injury, per 10% smaller predicted lung (95% CI)"))
     check_pages[[adj]] <- p_check; check_height <- max(check_height, forest_height(d))
   }
-  # Figure S3: one page per adjustment, adjusted first
-  save_pages(ms_path(out_dir, "Figure S3"), check_pages, width = 11, height = check_height)
+  # Figure S2: one page per adjustment, adjusted first
+  save_pages(ms_path(out_dir, "Figure S2"), check_pages, width = 11, height = check_height)
 }
 
 # --- forests: the PFVC-level contrast per marker and horizon, per site and pooled,
@@ -543,8 +543,8 @@ if (nrow(lc) && any(lc$form == "pfvc" & lc$arm_tag == "" & lc$panel_h == paste0(
     lc_pages[[adj]] <- p
     lc_width <- max(lc_width, 4 + 3.5 * n_distinct(d$horizon_h)); lc_height <- max(lc_height, forest_height(d))
   }
-  # Figure S2: one page per adjustment, adjusted first
-  save_pages(ms_path(out_dir, "Figure S2"), lc_pages, width = lc_width, height = lc_height)
+  # Figure S1: one page per adjustment, adjusted first
+  save_pages(ms_path(out_dir, "Figure S1"), lc_pages, width = lc_width, height = lc_height)
 }
 # --- the joint-model injury figure, pooled: the site figure (joint_model/figures.R,
 #     biotrauma_fig_main_*) drawn from the pooled estimates, with the same drawing

@@ -1,17 +1,13 @@
 # =============================================================================
-# Pooled displays: Figures 1, 2 and S1 (lib/manuscript_items.R names them)
+# Pooled displays: Figures 1 and 2 (lib/manuscript_items.R names them)
 # =============================================================================
-# Run centrally by the coordinator, like pooled_biotrauma.R. Two of the displays
-# need no patient data at all; Figure 2 pools tables every site returns.
+# Run centrally by the coordinator, like pooled_biotrauma.R.
+# Figure 1 needs no patient data at all; Figure 2 pools tables every site returns.
 #
 #   Figure 1   the counterfactual dosing grid (formulas only): the tidal volume
 #              6 mL/kg PBW prescribes against the volume that delivers 11% of
 #              predicted FVC (about the 75th percentile of VT/PFVC in the ARMA low
 #              tidal volume arm), by age, sex, race and height
-#   Figure S1  the ratio's height channel (formulas only): log PBW/PFVC across height
-#              by sex at a fixed age. GLI FVC is a power law in height and Devine PBW a
-#              line with an intercept, so the log ratio is an inverted U whose peak
-#              differs by sex
 #   Figure 2   delivered strain inside the 6-8 mL/kg band: the pooled VT/PFVC
 #              distribution by sex, race, age and height (dose_vtpfvc_histograms_*,
 #              04 section 4l), and the variance of log VT/PFVC split into the
@@ -91,29 +87,6 @@ fig_1c <- ggplot(dosing_grid, aes(height_cm, vtpfvc_at_6_ml_kg, colour = age, gr
        subtitle = sprintf("VT/PFVC (%% of predicted FVC) at 6 mL/kg PBW; dashed line: %d%%. Devine PBW, race-specific GLI-2012 FVC", VTPFVC_TARGET),
        x = "Height (cm)", y = "VT/PFVC at 6 mL/kg PBW (%)")
 ggsave(ms_path(out_dir, "Figure 1"), fig_1c, width = 8, height = 6)
-
-# =============================================================================
-# Figure S1: the ratio's height channel (no patient data)
-# =============================================================================
-HEIGHT_CHANNEL_AGE <- 60
-height_channel <- expand_grid(height_cm = seq(150, 200, by = 0.5), sex = c("Female", "Male"), race = "White") %>%
-  mutate(log_ratio = log(devine_pbw(height_cm, sex) / gli_fvc(HEIGHT_CHANNEL_AGE, height_cm, sex, race))) %>%
-  group_by(sex) %>%
-  mutate(log_ratio_vs_peak = log_ratio - max(log_ratio), peak_height_cm = height_cm[which.max(log_ratio)],
-         range_150_200 = max(log_ratio) - min(log_ratio)) %>% ungroup()
-write_csv(height_channel, file.path(est_dir, "figureS1_height_channel.csv"))
-message("Height channel at age ", HEIGHT_CHANNEL_AGE, ": peak ",
-        paste(distinct(height_channel, sex, peak_height_cm) %>% transmute(txt = sprintf("%s %.1f cm", sex, peak_height_cm)) %>% pull(txt), collapse = ", "),
-        "; range 150-200 cm ",
-        paste(distinct(height_channel, sex, range_150_200) %>% transmute(txt = sprintf("%s %.3f", sex, range_150_200)) %>% pull(txt), collapse = ", "))
-fig_height <- ggplot(height_channel, aes(height_cm, log_ratio_vs_peak, colour = sex)) +
-  geom_line(linewidth = 0.9) +
-  geom_vline(data = distinct(height_channel, sex, peak_height_cm), aes(xintercept = peak_height_cm, colour = sex), linetype = 3) +
-  scale_colour_manual(values = SEX_COLOURS, name = NULL) +
-  labs(title = "The ratio's height channel is small, curved and sex-reversed",
-       subtitle = sprintf("log PBW/PFVC relative to its peak, white patients aged %d; dotted: the peak", HEIGHT_CHANNEL_AGE),
-       x = "Height (cm)", y = "log PBW/PFVC minus its maximum")
-ggsave(ms_path(out_dir, "Figure S1"), fig_height, width = 7, height = 4.5)
 
 # =============================================================================
 # Figure 2: delivered strain inside the band (pooled from the sites)

@@ -106,24 +106,18 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
         "the unadjusted SD, at each site. lambda is an exact function of age, sex, height and race, so adjusting for",
         "one of them removes the part of PBW's error it carries; Table 4's adjusted rows rest on what is left."),
 
-  "Figure S1", "Supplement", "Figure_S1_height_channel.pdf", "pooling/pooled_displays.R",
-  "PBW's error across height, by sex",
-  paste("log(PBW/PFVC) relative to its maximum across height, white patients aged 60, from the formulas alone.",
-        "GLI FVC is a power law in height and Devine PBW a line with an intercept, so the log ratio is an inverted U",
-        "whose peak (dotted) differs by sex; the height channel is small next to age."),
-
   "Table S3", "Supplement", "Table_S3_E_values.csv", "pooling/manuscript_set.R (from each site's cross_sectional/evalues_)",
   "E-values for the VT/PFVC and VT/PBW mortality associations, by site",
   paste("Odds ratios per exposure SD with age entered linearly and as a spline, and the E-values for the point",
         "estimate and the CI limit nearer the null, from script 03. Site estimates; not pooled."),
 
-  "Figure S2", "Supplement", "Figure_S2_joint_model_contrast_by_horizon.pdf", "pooling/pooled_biotrauma.R",
+  "Figure S1", "Supplement", "Figure_S1_joint_model_contrast_by_horizon.pdf", "pooling/pooled_biotrauma.R",
   "Joint-model marker difference by predicted lung size at each horizon, by site and pooled",
   paste("Page 1 adjusted, page 2 unadjusted. Each site's joint-model contrast at each horizon (death before the",
         "horizon modelled), per 10% smaller predicted lung, toward injury; diamond: common-effect pooled estimate;",
         "hollow point: lung-size terms not converged (R-hat > 1.1), not pooled."),
 
-  "Figure S3", "Supplement", "Figure_S3_divergence_check_longitudinal_only.pdf", "pooling/pooled_biotrauma.R",
+  "Figure S2", "Supplement", "Figure_S2_divergence_check_longitudinal_only.pdf", "pooling/pooled_biotrauma.R",
   "Check: divergence by predicted lung size from the longitudinal submodel alone",
   paste("Page 1 adjusted, page 2 unadjusted. Each site's marker model fitted without the death and extubation parts",
         "of its joint model (no death correction): the marker difference averaged over days 1 to 7, in percent, per",
@@ -138,7 +132,7 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
         "PBW, x100. Common-effect pooled estimate (95% CI), k, I2 (I-squared), and the REML random-effects estimate",
         "where k \u2265 3."),
 
-  "Figure S4", "Supplement", "Figure_S4_injury_slopes.pdf", "pooling/pooled_injury.R",
+  "Figure S3", "Supplement", "Figure_S3_injury_slopes.pdf", "pooling/pooled_injury.R",
   "Injury slopes by PBW's error, with the no-support control as a negative control",
   paste("Change in each marker's daily slope per 0.1 log units of lambda = log(PBW/PFVC) at a fixed PBW, toward",
         "injury (script 06, unadjusted): the ventilated cohort, and the ventilated minus hypoxemic never-intubated",
@@ -148,7 +142,7 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
 
   "Table S5", "Supplement", "Table_S5_injury_slopes.csv", "pooling/manuscript_set.R (from estimates/injury/)",
   "Injury slopes by PBW's error, pooled, with the negative control",
-  paste("Figure S4's estimates for every adjustment (none, or one of age, sex, height, race), per 0.1 log units of",
+  paste("Figure S3's estimates for every adjustment (none, or one of age, sex, height, race), per 0.1 log units of",
         "lambda at a fixed PBW, toward injury: the ventilated cohort, each ICU-clock arm, and the ventilated minus",
         "control contrast. Any vasopressor is a sensitivity analysis behind vasopressor dose. Common-effect pooled",
         "estimate (95% CI), k, I2 (I-squared); n summed over sites."),

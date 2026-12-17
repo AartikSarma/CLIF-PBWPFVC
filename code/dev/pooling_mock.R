@@ -167,7 +167,7 @@ for (i in seq_along(sites)) {
   out(lag, sg, "injury_lag_")
 
   # --- 08 horizon panels (24, 72, 168 h), derived from jm_figure_mock.R's daily panel,
-  #     so the contrast-by-horizon figure (Figure S2) is drawn too
+  #     so the contrast-by-horizon figure (Figure S1) is drawn too
   inj <- file.path(root, site, "injury")
   daily <- file.path(inj, paste0("jm_level_contrast_pfvc_7d_", site, ".csv"))
   if (file.exists(daily)) for (h in c(24, 72, 168)) {
