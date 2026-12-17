@@ -3,8 +3,7 @@
 # =============================================================================
 # Sourced by joint_model/panel.R, joint_model/fit.R, joint_model/report.R,
 # joint_model/figures.R, the dev scripts and
-# pooling/pooled_biotrauma.R (and
-# by supplement/xsec_pfvc_age_control.R and
+# pooling/pooled_biotrauma.R (and by
 # tools/creatinine_positive_control.R for pfvc_channels() or h_suffix), so they
 # agree on the grid, the horizon, the output suffix and the cohort restrictions.
 #
