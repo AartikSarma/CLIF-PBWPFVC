@@ -3,8 +3,9 @@
 # =============================================================================
 # Discovers each site's aggregate biotrauma outputs under a results root that
 # holds one subfolder per site (each site's final/ renamed to the site name,
-# PBWPFVC_RESULTS_ROOT, default results/). The pooled tables and forests go to
-# the All sites/ subfolder, which is excluded from discovery.
+# PBWPFVC_RESULTS_ROOT, default results/). The pooled tables go to All sites/
+# estimates/biotrauma/ and the figures to All sites/ under their manuscript numbers
+# (Figure 4, S2, S3; lib/manuscript_items.R). All sites/ is excluded from discovery.
 #
 # How the pooling is done:
 #   units   log_pfvc_sd is standardised inside each site's own panel, so a per-SD
@@ -77,6 +78,8 @@ if (!dir.exists(root)) stop("results root not found: ", root)
 sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "pooled_biotrauma")$folder
 if (!length(sites)) stop("pooled_biotrauma: no site folder under ", root, " holds cross_sectional/attrition_log_<site>.csv")
 out_dir <- file.path(root, "All sites"); dir.create(out_dir, showWarnings = FALSE)
+source(file.path("code", "lib", "manuscript_items.R"))
+est_dir <- estimates_dir(out_dir, "biotrauma")   # the pooled tables; figures stay at the top, numbered
 # Site labels: "Site A", "Site B", ... by cohort size, largest first, from each site's
 # attrition log. Every table is aliased as it is read (read_family), so no real site
 # name enters a pool, a figure or a written table; a folder without an attrition log
@@ -443,7 +446,7 @@ if (length(leaked))
   stop("real site name(s) in pooled table(s): ",
        paste(names(leaked), map_chr(leaked, paste, collapse = ", "), sep = ": ", collapse = "; "))
 for (nm in names(pooled)) {
-  write_csv(pooled[[nm]], file.path(out_dir, paste0("pooled_biotrauma_", nm, ".csv")))
+  write_csv(pooled[[nm]], file.path(est_dir, paste0("pooled_biotrauma_", nm, ".csv")))
   message(nm, ": ", nrow(pooled[[nm]]), " pooled rows")
 }
 
@@ -451,13 +454,13 @@ for (nm in names(pooled)) {
 #     size over days 1 to 7 (the injury summary) read from each fit's longitudinal
 #     submodel alone, with no death correction, site by site and pooled; one file per
 #     adjustment. Main model, the daily panel, per 0.1 log units of PFVC.
-#     It checks the joint model's mean gap (panel B of pooled_biotrauma_jm_figure.pdf,
+#     It checks the joint model's mean gap (panel B of Figure 4,
 #     below): a fit whose joint model failed to converge still has a longitudinal
 #     submodel, so this figure fills cells the joint-model figure leaves empty.
 #     Until Dec 17 this figure showed the rate per day times 7; it now shows the same
 #     quantity as panel B. A site run before then has no mean-gap row in its
 #     jm_lme_check_ table and is named and left out until 08 is rerun there.
-#     Output: All sites/pooled_biotrauma_divergence_check{,_unadjusted}.pdf
+#     Output: All sites/Figure_S2_divergence_check_longitudinal_only.pdf (adjusted, then unadjusted)
 CHECK_COLUMN <- "Ventilated cohort:\nmean difference by predicted lung size"
 # Creatinine's fit carries the arm tag rrtcause_ (dialysis a third cause), every other
 # marker's none.
@@ -487,6 +490,7 @@ if (nrow(fd_check)) {
     mutate(column = factor(column)) %>%
     toward_injury() %>%
     mutate(across(c(estimate, lo, hi), ~ .x * 100))
+  check_pages <- list(); check_height <- 0
   for (adj in c("adjusted", "unadjusted")) {
     d <- fd_check %>% filter(adjustment == adj)
     if (!nrow(d)) next
@@ -496,7 +500,7 @@ if (nrow(fd_check)) {
                      " of ventilation, longitudinal submodel alone (", adj, ")"),
       subtitle = paste0("each site's marker model fitted without the death and extubation parts of its joint model: ",
                         "no death correction, and no R-hat to fail;",
-                        "\ncompare panel B of pooled_biotrauma_jm_figure.pdf (the same mean difference, from the joint model)",
+                        "\ncompare panel B of Figure 4 (the same mean difference, from the joint model)",
                         "\nthe marker difference averaged over ", days, ", in percent",
                         if (any(d$marker == "any_pressor")) " (log-odds x 100 for the any-vasopressor row)" else "",
                         ", 95% CI; injury upward for every marker",
@@ -505,10 +509,10 @@ if (nrow(fd_check)) {
                         "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; ",
                         "dashed line = null (0)"),
       x_label = paste0("% mean difference over ", days, " toward injury, per 10% smaller predicted lung (95% CI)"))
-    ggsave(file.path(out_dir, paste0("pooled_biotrauma_divergence_check",
-                                     if (adj == "unadjusted") "_unadjusted" else "", ".pdf")),
-           p_check, width = 11, height = forest_height(d), limitsize = FALSE)
+    check_pages[[adj]] <- p_check; check_height <- max(check_height, forest_height(d))
   }
+  # Figure S2: one page per adjustment, adjusted first
+  save_pages(ms_path(out_dir, "Figure S2"), check_pages, width = 11, height = check_height)
 }
 
 # --- forests: the PFVC-level contrast per marker and horizon, per site and pooled,
@@ -526,6 +530,7 @@ if (nrow(lc) && any(lc$form == "pfvc" & lc$arm_tag == "" & lc$panel_h == paste0(
     mutate(column = factor(paste0("Marker difference at ", horizon_h, " h"),
                            levels = paste0("Marker difference at ", sort(unique(horizon_h)), " h"))) %>%
     toward_injury()
+  lc_pages <- list(); lc_width <- 0; lc_height <- 0
   for (adj in c("adjusted", "unadjusted")) {
     d <- fd %>% filter(adjustment == adj)
     if (!nrow(d)) next
@@ -535,9 +540,11 @@ if (nrow(lc) && any(lc$form == "pfvc" & lc$arm_tag == "" & lc$panel_h == paste0(
                         "injury upward for every marker;\nblack diamond = common-effect pooled estimate; dashed line = null (0); ",
                         "any-vasopressor rows are log-odds; hollow point = the site's lung-size terms did not converge (R-hat > 1.1; not pooled)"),
       x_label = "difference toward injury per 10% smaller predicted lung (95% CI)")
-    ggsave(file.path(out_dir, paste0("pooled_biotrauma_level_contrast", if (adj == "unadjusted") "_unadjusted" else "", ".pdf")),
-           p, width = 4 + 3.5 * n_distinct(d$horizon_h), height = forest_height(d), limitsize = FALSE)
+    lc_pages[[adj]] <- p
+    lc_width <- max(lc_width, 4 + 3.5 * n_distinct(d$horizon_h)); lc_height <- max(lc_height, forest_height(d))
   }
+  # Figure S1: one page per adjustment, adjusted first
+  save_pages(ms_path(out_dir, "Figure S1"), lc_pages, width = lc_width, height = lc_height)
 }
 # --- the joint-model injury figure, pooled: the site figure (joint_model/figures.R,
 #     biotrauma_fig_main_*) drawn from the pooled estimates, with the same drawing
@@ -555,7 +562,7 @@ if (nrow(lc) && any(lc$form == "pfvc" & lc$arm_tag == "" & lc$panel_h == paste0(
 #     A site whose lung-size terms did not converge is left out of the pool, as in every
 #     pooled table, and the row's label names it. Counts are summed over the sites in
 #     the pool (a masked count, "<10", is not added, and the sum is marked "at least").
-#     Output: All sites/pooled_biotrauma_jm_figure.pdf
+#     Output: All sites/Figure_4_injury_biomarkers_joint_model.pdf
 source(here("code", "lib", "jm_main_figure.R"))
 draw_pooled_jm_figure <- function() {
   if (!nrow(lc) || is.null(pooled$level_contrast) || is.null(pooled$mean_gap)) {
@@ -634,7 +641,7 @@ draw_pooled_jm_figure <- function() {
     p_subtitle = "pooled: pnorm(estimate / SE); dotted lines at 0.025 and 0.975",
     unit_text = "per 0.1 log lower PFVC")
   fig_size <- jm_fig_size(length(pick$present), nlevels(rate$arm))
-  out <- file.path(out_dir, "pooled_biotrauma_jm_figure.pdf")
+  out <- ms_path(out_dir, "Figure 4")
   ggsave(out, p, width = fig_size[["width"]], height = fig_size[["height"]], limitsize = FALSE)
   message("pooled joint-model figure (", paste(pick$present, collapse = ", "), ") -> ", out)
 }

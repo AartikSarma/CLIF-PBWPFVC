@@ -1,17 +1,13 @@
 # =============================================================================
-# Pooled displays: figures 1C and 2, and the ratio's height channel
+# Pooled displays: Figures 1 and 2 (lib/manuscript_items.R names them)
 # =============================================================================
-# Run centrally by the coordinator, like pooled_biotrauma.R. Two of the displays
-# need no patient data at all; Figure 2 pools tables every site returns.
+# Run centrally by the coordinator, like pooled_biotrauma.R.
+# Figure 1 needs no patient data at all; Figure 2 pools tables every site returns.
 #
-#   Figure 1C  the counterfactual dosing grid (formulas only): the tidal volume
+#   Figure 1   the counterfactual dosing grid (formulas only): the tidal volume
 #              6 mL/kg PBW prescribes against the volume that delivers 11% of
 #              predicted FVC (about the 75th percentile of VT/PFVC in the ARMA low
 #              tidal volume arm), by age, sex, race and height
-#   Claim 2    the ratio's height channel (formulas only): log PBW/PFVC across height
-#              by sex at a fixed age. GLI FVC is a power law in height and Devine PBW a
-#              line with an intercept, so the log ratio is an inverted U whose peak
-#              differs by sex
 #   Figure 2   delivered strain inside the 6-8 mL/kg band: the pooled VT/PFVC
 #              distribution by sex, race, age and height (dose_vtpfvc_histograms_*,
 #              04 section 4l), and the variance of log VT/PFVC split into the
@@ -24,7 +20,8 @@
 #
 # Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
 #        PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_displays.R
-#   (one subfolder per site holding its returned results; output to <root>/All sites/)
+#   (one subfolder per site holding its returned results; figures to <root>/All sites/,
+#   their tables to <root>/All sites/estimates/displays/)
 # =============================================================================
 suppressPackageStartupMessages({ library(tidyverse); library(here); library(patchwork); library(rspiro) })
 
@@ -37,6 +34,8 @@ if (!dir.exists(root)) stop("results root not found: ", root)
 sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "pooled_displays")$folder
 if (!length(sites)) stop("pooled_displays: no site folder under ", root, " holds cross_sectional/attrition_log_<site>.csv")
 out_dir <- file.path(root, "All sites"); dir.create(out_dir, showWarnings = FALSE)
+source(file.path("code", "lib", "manuscript_items.R"))
+est_dir <- estimates_dir(out_dir, "displays")   # the tables behind Figures 1, 2 and S1
 source(here("utils", "site_anonymization.R"))
 site_aliases <- build_site_aliases(file.path(root, sites))
 print_site_alias_key(site_aliases)
@@ -70,7 +69,7 @@ gli_fvc <- function(age, height_cm, sex, race) pred_GLI(age = age, height = heig
                                                        ethnicity = if_else(race == "Black", 2, 1), param = "FVC")
 
 # =============================================================================
-# Figure 1C: the dosing grid (no patient data)
+# Figure 1: the dosing grid (no patient data)
 # =============================================================================
 dosing_grid <- expand_grid(age = seq(40, 90, by = 10), height_cm = seq(150, 200, by = 5),
                            sex = c("Female", "Male"), race = c("White", "Black")) %>%
@@ -78,39 +77,16 @@ dosing_grid <- expand_grid(age = seq(40, 90, by = 10), height_cm = seq(150, 200,
          vt_pbw_ml = 6 * pbw, vt_strain_ml = VTPFVC_TARGET / 100 * pfvc_l * 1000,
          vtpfvc_at_6_ml_kg = vt_pbw_ml / (pfvc_l * 1000) * 100,
          excess_ml = vt_pbw_ml - vt_strain_ml)
-write_csv(dosing_grid, file.path(out_dir, "figure1c_dosing_grid.csv"))
+write_csv(dosing_grid, file.path(est_dir, "figure1_dosing_grid.csv"))
 fig_1c <- ggplot(dosing_grid, aes(height_cm, vtpfvc_at_6_ml_kg, colour = age, group = age)) +
   geom_hline(yintercept = VTPFVC_TARGET, linetype = 2, colour = "grey40") +
   geom_line(linewidth = 0.8) +
   facet_grid(race ~ sex) +
   scale_colour_viridis_c(name = "Age (years)") +
-  labs(title = "C. The strain 6 mL/kg PBW delivers, by age, sex, race and height",
+  labs(title = "The strain 6 mL/kg PBW delivers, by age, sex, race and height",
        subtitle = sprintf("VT/PFVC (%% of predicted FVC) at 6 mL/kg PBW; dashed line: %d%%. Devine PBW, race-specific GLI-2012 FVC", VTPFVC_TARGET),
        x = "Height (cm)", y = "VT/PFVC at 6 mL/kg PBW (%)")
-ggsave(file.path(out_dir, "figure1c_dosing_grid.pdf"), fig_1c, width = 8, height = 6)
-
-# =============================================================================
-# Claim 2: the ratio's height channel (no patient data)
-# =============================================================================
-HEIGHT_CHANNEL_AGE <- 60
-height_channel <- expand_grid(height_cm = seq(150, 200, by = 0.5), sex = c("Female", "Male"), race = "White") %>%
-  mutate(log_ratio = log(devine_pbw(height_cm, sex) / gli_fvc(HEIGHT_CHANNEL_AGE, height_cm, sex, race))) %>%
-  group_by(sex) %>%
-  mutate(log_ratio_vs_peak = log_ratio - max(log_ratio), peak_height_cm = height_cm[which.max(log_ratio)],
-         range_150_200 = max(log_ratio) - min(log_ratio)) %>% ungroup()
-write_csv(height_channel, file.path(out_dir, "claim2_height_channel.csv"))
-message("Height channel at age ", HEIGHT_CHANNEL_AGE, ": peak ",
-        paste(distinct(height_channel, sex, peak_height_cm) %>% transmute(txt = sprintf("%s %.1f cm", sex, peak_height_cm)) %>% pull(txt), collapse = ", "),
-        "; range 150-200 cm ",
-        paste(distinct(height_channel, sex, range_150_200) %>% transmute(txt = sprintf("%s %.3f", sex, range_150_200)) %>% pull(txt), collapse = ", "))
-fig_height <- ggplot(height_channel, aes(height_cm, log_ratio_vs_peak, colour = sex)) +
-  geom_line(linewidth = 0.9) +
-  geom_vline(data = distinct(height_channel, sex, peak_height_cm), aes(xintercept = peak_height_cm, colour = sex), linetype = 3) +
-  scale_colour_manual(values = SEX_COLOURS, name = NULL) +
-  labs(title = "The ratio's height channel is small, curved and sex-reversed",
-       subtitle = sprintf("log PBW/PFVC relative to its peak, white patients aged %d; dotted: the peak", HEIGHT_CHANNEL_AGE),
-       x = "Height (cm)", y = "log PBW/PFVC minus its maximum")
-ggsave(file.path(out_dir, "claim2_height_channel.pdf"), fig_height, width = 7, height = 4.5)
+ggsave(ms_path(out_dir, "Figure 1"), fig_1c, width = 8, height = 6)
 
 # =============================================================================
 # Figure 2: delivered strain inside the band (pooled from the sites)
@@ -141,7 +117,7 @@ if (nrow(dose_hist) && nrow(dose_moments)) {
               masked_bins = sum(masked_bins),
               median = if (first(n) > 0) mid[which(cumsum(count) >= first(n) / 2)[1]] else NA_real_, .groups = "drop")
   # the one masking rule (lib/masking.R): a pooled group under the cell size is masked too
-  write_masked_csv(over_target, file.path(out_dir, "figure2a_vtpfvc_by_group.csv"),
+  write_masked_csv(over_target, file.path(est_dir, "figure2a_vtpfvc_by_group.csv"),
                    group_estimates = c("pct_over_target", "pct_over_target_min", "pct_over_target_max", "median"))
   group_order <- c(sex = "Sex", race = "Race", age_bin = "Age (years)", height_bin = "Height (cm)")
   # one panel per grouping, each with its own legend: the groupings share no levels
@@ -185,7 +161,7 @@ if (nrow(dose_hist) && nrow(dose_moments)) {
     dose_moments %>% select(site, group_type, group_value, n, var_log_vtpfvc, share_clinician, share_missizing, share_covariance),
     dose_moments %>% group_by(group_type, group_value) %>% group_modify(~ pool_moments(.x)) %>% ungroup() %>%
       mutate(site = "Pooled"))
-  write_csv(decomposition, file.path(out_dir, "figure2b_variance_decomposition.csv"))
+  write_csv(decomposition, file.path(est_dir, "figure2b_variance_decomposition.csv"))
   fig_2b <- decomposition %>% filter(group_type == "overall") %>%
     pivot_longer(starts_with("share_"), names_to = "component", values_to = "share") %>%
     mutate(component = factor(recode(component, share_missizing = "Mis-sizing (PBW/PFVC)",
@@ -202,9 +178,9 @@ if (nrow(dose_hist) && nrow(dose_moments)) {
          subtitle = "Var(log VT/PFVC) = Var(log VT/PBW) + Var(log PBW/PFVC) + 2 Cov; inside the band",
          x = "share of the variance of log VT/PFVC", y = NULL) +
     theme(legend.position = "bottom")
-  ggsave(file.path(out_dir, "figure2_delivered_strain.pdf"), wrap_elements(fig_2a) / fig_2b + plot_layout(heights = c(1.4, 1)),
+  ggsave(ms_path(out_dir, "Figure 2"), wrap_elements(fig_2a) / fig_2b + plot_layout(heights = c(1.4, 1)),
          width = 13, height = 8.5)
-  message("Figure 2 -> ", file.path(out_dir, "figure2_delivered_strain.pdf"))
+  message("Figure 2 -> ", ms_path(out_dir, "Figure 2"))
 } else message("Figure 2 skipped: no dose_vtpfvc_histograms_ or dose_variance_decomposition_ tables (04 section 4l)")
 
 message("pooled_displays complete -> ", out_dir)

@@ -268,13 +268,20 @@ checked, and the command prints which sites each step uses, which folders it ski
 and why (no `surrogate/` folder, a block one folder too deep, a missing table). It then
 runs `surrogate_pool.R` (needs two or more sites), `surrogate_report.R`,
 `pooled_biotrauma.R`, `pooled_injury.R` (the 06 slopes, their ventilated-minus-control
-contrast, and the 07 day-by-day changes) and `pooled_displays.R` in that order and writes to `All sites/`.
+contrast, and the 07 day-by-day changes), `pooled_displays.R` and `manuscript_set.R` in that
+order. `All sites/` then holds the manuscript set, numbered (`Figure_1_...pdf`,
+`Table_1_...csv`, ..., `Figure_S1_...`, `Table_S1_...`), and `INDEX.md`, which gives each
+item's title, caption-ready legend and the script that makes it, and lists any file an
+earlier run left there that no step writes now (delete those by hand). The pooled
+estimates behind the items, each site's estimate beside the pool, are in
+`All sites/estimates/`; the surrogate pool and its review report are in
+`All sites/surrogate/`. Numbers, names and legends are set in `code/lib/manuscript_items.R`.
 The site name is read from each folder's file names, so renaming a folder is safe.
 Adding a twelfth site means adding its folder; nothing is listed by hand.
 
 Optional overrides: `PBWPFVC_POOL_SITES=folderA,folderB` pools only those folders,
 `PBWPFVC_POOL_LABEL` names the pooled set (default `all`), and
-`PBWPFVC_POOL_STEPS=surrogate_report,displays` runs only those steps. Each script can
+`PBWPFVC_POOL_STEPS=surrogate_report,displays,manuscript` runs only those steps. Each script can
 still be run alone and finds its sites the same way. The scripts read only the block
 they pool (`cross_sectional/`, `surrogate/` or `injury/`) and never `controls/`, so a
 control cohort cannot enter a pool of the ventilated cohort. The joint models are

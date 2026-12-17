@@ -146,7 +146,10 @@ additive mortality risks) on both cohorts, and `supplement/xsec_vtpbw_gate_colli
   site's SD in `jm_scale_`); `pooled_injury.R` for the 06 slopes (each arm, and the
   ventilated-minus-control contrast on the ICU clock) and the 07 day-by-day changes;
   `pooled_displays.R` for the figures drawn from formulas and
-  `dose_` tables. Each also runs alone; optional overrides are in its header.
+  `dose_` tables; and last `manuscript_set.R`, which formats the numbered tables, draws
+  Figure 3 and writes `All sites/INDEX.md`. The numbered names, titles and legends of the
+  manuscript set live in `lib/manuscript_items.R`. Each also runs alone; optional
+  overrides are in its header.
   `pooled_abstract_figure.R` is not run: it reads a `VT/PBW + PBW/PFVC` model and a
   Compliance analysis from `regression_results_long_` that `03` no longer writes.
 - `dev/`: development, simulation and synthetic-data scripts (the causal suite, the

@@ -1,0 +1,196 @@
+# =============================================================================
+# The pooled manuscript set: one numbered name, title and legend per item
+# =============================================================================
+# Every figure and table the pooling writes for the paper is named here, once, so the
+# scripts that draw them, the step that formats the tables (pooling/manuscript_set.R)
+# and the index (All sites/INDEX.md) agree. To renumber or reorder, change `id` and
+# `file` here and rerun the pooling; nothing else names these files.
+#
+# Layout of <root>/All sites/:
+#   the numbered items (Figure_1_*.pdf, Table_1_*.csv, ...) and INDEX.md, at the top;
+#   estimates/   the machine-readable pooled estimates the items are drawn from
+#                (one CSV per pooled family, every site's estimate beside the pool);
+#   surrogate/   the surrogate pooling and its review report (surrogate_pool.R,
+#                surrogate_report.R).
+#
+# Usage: source(file.path("code", "lib", "manuscript_items.R"))
+#        ms_path(out_dir, "Figure 1")          # <out_dir>/Figure_1_....pdf
+#        estimates_dir(out_dir, "biotrauma")   # <out_dir>/estimates/biotrauma (created)
+# =============================================================================
+
+ESTIMATES_FOLDER <- "estimates"
+
+MANUSCRIPT_ITEMS <- tibble::tribble(
+  ~id, ~section, ~file, ~made_by, ~title, ~legend,
+
+  # ---- main --------------------------------------------------------------
+  "Table 1", "Main", "Table_1_cohort.csv", "pooling/manuscript_set.R (from each site's cross_sectional/table1_)",
+  "Characteristics of the ventilated cohort, by site and pooled",
+  paste("Patients ventilated with VT in the 6-8 mL/kg PBW band at each site (the gated cohort of script 03).",
+        "Continuous variables: median [IQR] at each site; the pooled column gives the range of the site medians, since",
+        "individual values do not leave the sites. Categorical variables: n (%); pooled counts are summed over sites.",
+        "Counts from 1 to 9 read \"<10\"; a pooled count that includes a masked cell is a lower bound (marked \u2265).",
+        "PBW, predicted body weight (Devine); PFVC, predicted FVC (GLI-2012, race-specific); VFDs, ventilator-free days."),
+
+  "Figure 1", "Main", "Figure_1_strain_at_6_mL_per_kg_PBW.pdf", "pooling/pooled_displays.R",
+  "The strain 6 mL/kg PBW delivers, by age, sex, race and height",
+  paste("VT/PFVC (% of predicted FVC) delivered by 6 mL/kg PBW, computed from the formulas alone (no patient data):",
+        "Devine PBW and race-specific GLI-2012 FVC, ages 40-90 years (colour), heights 150-200 cm, by sex (columns) and",
+        "race (rows). Dashed line: 11% of predicted FVC, about the 75th percentile of VT/PFVC in the ARMA low tidal",
+        "volume arm."),
+
+  "Table 2", "Main", "Table_2_PBW_error_by_subgroup.csv", "pooling/manuscript_set.R (from each site's surrogate/surrogate_distribution_)",
+  "PBW's error relative to predicted FVC, by subgroup",
+  paste("lambda = log(PBW/PFVC). PBW's error: lambda relative to the cohort average, in percent (positive = PBW",
+        "larger than the lung it stands for, so more strain per mL/kg). 6 mL/kg PBW as % of predicted FVC: the strain",
+        "the same PBW-scaled dose delivers. Pooled by the simple average of the site means, with the range of the site",
+        "means; n summed over sites (\u2265 where a site's count is masked). Ventilated cohort."),
+
+  "Figure 2", "Main", "Figure_2_delivered_strain.pdf", "pooling/pooled_displays.R",
+  "Delivered strain inside the 6-8 mL/kg PBW band",
+  paste("A. Pooled distribution of delivered VT/PFVC among patients ventilated at 6-8 mL/kg PBW, by sex, race, age",
+        "and height; dashed line at 11% of predicted FVC. Histogram bins under the cell size at a site count as 0.",
+        "B. Variance of log VT/PFVC split into the clinician's dose (log VT/PBW), the label's mis-sizing",
+        "(log PBW/PFVC) and twice their covariance, at each site and pooled exactly from the sites' moments."),
+
+  "Table 3", "Main", "Table_3_VT_PFVC_and_VT_PBW_outcomes.csv", "pooling/manuscript_set.R (from each site's cross_sectional/regression_results_long_)",
+  "VT/PFVC and VT/PBW with in-hospital mortality and 28-day ventilator-free days",
+  paste("Each site's models from script 03, one exposure at a time and both together. Mortality: odds ratio per",
+        "1 percentage point of VT/PFVC or per 1 mL/kg of VT/PBW; ventilator-free days: difference in days per unit.",
+        "Adjusted: the site's full covariate set; SOFA + S/F only: severity alone. Pooled: common-effect (inverse",
+        "variance) meta-analysis of the site estimates (log odds ratios for mortality), with I2 (I-squared). 95% CIs."),
+
+  "Table 4", "Main", "Table_4_PBW_error_outcomes_and_mechanics.csv", "pooling/manuscript_set.R (from surrogate/all/surrogate_pooled_all.csv)",
+  "PBW's error and mortality, respiratory system compliance and spontaneous tidal volume",
+  paste("Each outcome regressed on log PBW and log PFVC together; gamma = -b2 is the association of PBW's error,",
+        "lambda = log(PBW/PFVC), with the outcome at a fixed PBW. Shown per 0.1 log units of lambda (about 10% more",
+        "PBW per unit of predicted lung): mortality as an odds ratio; compliance (given log VT) and tidal volume on",
+        "minimal pressure support as % change. If PBW sized the lung correctly, gamma would be 0 for every outcome.",
+        "Unadjusted and adjusted for one of age, sex, height or race at a time. Pooled: common-effect meta-analysis;",
+        "k, number of sites."),
+
+  "Figure 3", "Main", "Figure_3_PBW_error_outcomes_and_mechanics.pdf", "pooling/manuscript_set.R (from each site's surrogate/ tables and surrogate_pooled_all.csv)",
+  "PBW's error and mortality and mechanics, by site and pooled",
+  paste("The unadjusted rows of Table 4 by site: association of PBW's error (per 0.1 log units of",
+        "lambda = log(PBW/PFVC), at a fixed PBW) with in-hospital mortality (odds ratio), respiratory system compliance",
+        "given log VT (% change) and tidal volume on minimal pressure support (% change). Points: site estimates;",
+        "diamond: common-effect pooled estimate; 95% CIs; dashed line: no association."),
+
+  "Figure 4", "Main", "Figure_4_injury_biomarkers_joint_model.pdf", "pooling/pooled_biotrauma.R (lib/jm_main_figure.R)",
+  "Injury biomarkers by predicted lung size, joint models, pooled",
+  paste("Joint models of each injury marker (platelets, creatinine with dialysis as a competing cause, vasopressor",
+        "dose and OSI) with death and extubation, fitted at each site over the first 7 days of ventilation; full",
+        "ventilated cohort, per 0.1 log units lower PFVC (about 10% smaller predicted lung) at a fixed PBW, toward",
+        "injury. A, pooled marker difference by day of ventilation; B, the difference averaged over days 1 to 7, by",
+        "site and pooled; C, pooled probability that the difference points toward injury. Site fits whose lung-size",
+        "terms did not converge (R-hat > 1.1) are left out and named. The any-vasopressor sensitivity analysis is in",
+        "Table S4."),
+
+  "Table 5", "Main", "Table_5_injury_biomarkers_joint_model.csv", "pooling/manuscript_set.R (from estimates/biotrauma/: pooled_biotrauma_mean_gap.csv, pooled_biotrauma_level_contrast.csv)",
+  "Injury biomarkers by predicted lung size: joint-model gap, pooled",
+  paste("The difference in each marker between patients whose PFVC is 0.1 log units lower (about 10% smaller",
+        "predicted lung) at the same PBW, from the joint models (death and extubation modelled): averaged over days",
+        "1 to 7 (the injury summary, where the sites returned it), and on days 1, 3, 5 and 7;",
+        "full ventilated cohort, main model, x100 (for a log marker, about a % difference; any vasopressor: log-odds). Lower platelets and",
+        "higher creatinine, vasopressor dose and OSI mean more injury. Pooled: common-effect meta-analysis of converged",
+        "site fits; k, sites pooled. Any vasopressor is in Table S4."),
+
+  # ---- supplement --------------------------------------------------------
+  "Table S1", "Supplement", "Table_S1_cohort_ungated.csv", "pooling/manuscript_set.R (from each site's ungated/cross_sectional/table1_)",
+  "Characteristics of the ungated ventilated cohort, by site and pooled",
+  "As Table 1, for every ventilated patient whatever the delivered VT/PBW (the cohort before the 6-8 mL/kg band).",
+
+  "Table S2", "Supplement", "Table_S2_lambda_left_after_adjustment.csv", "pooling/manuscript_set.R (from each site's surrogate/surrogate_identifiability_)",
+  "How much of PBW's error is left after each adjustment",
+  paste("SD of lambda = log(PBW/PFVC) left after log PBW and the named adjustment (log units), with its share of",
+        "the unadjusted SD, at each site. lambda is an exact function of age, sex, height and race, so adjusting for",
+        "one of them removes the part of PBW's error it carries; Table 4's adjusted rows rest on what is left."),
+
+  "Table S3", "Supplement", "Table_S3_E_values.csv", "pooling/manuscript_set.R (from each site's cross_sectional/evalues_)",
+  "E-values for the VT/PFVC and VT/PBW mortality associations, by site",
+  paste("Odds ratios per exposure SD with age entered linearly and as a spline, and the E-values for the point",
+        "estimate and the CI limit nearer the null, from script 03. Site estimates; not pooled."),
+
+  "Figure S1", "Supplement", "Figure_S1_joint_model_contrast_by_horizon.pdf", "pooling/pooled_biotrauma.R",
+  "Joint-model marker difference by predicted lung size at each horizon, by site and pooled",
+  paste("Page 1 adjusted, page 2 unadjusted. Each site's joint-model contrast at each horizon (death before the",
+        "horizon modelled), per 10% smaller predicted lung, toward injury; diamond: common-effect pooled estimate;",
+        "hollow point: lung-size terms not converged (R-hat > 1.1), not pooled."),
+
+  "Figure S2", "Supplement", "Figure_S2_divergence_check_longitudinal_only.pdf", "pooling/pooled_biotrauma.R",
+  "Check: divergence by predicted lung size from the longitudinal submodel alone",
+  paste("Page 1 adjusted, page 2 unadjusted. Each site's marker model fitted without the death and extubation parts",
+        "of its joint model (no death correction): the marker difference averaged over days 1 to 7, in percent, per",
+        "10% smaller predicted lung, toward injury; diamond: common-effect pooled estimate. A check on Figure 4B, not",
+        "a primary result."),
+
+  "Table S4", "Supplement", "Table_S4_joint_model_estimates.csv", "pooling/manuscript_set.R (from estimates/biotrauma/)",
+  "Joint-model estimates, pooled: every marker, horizon and term",
+  paste("All pooled joint-model rows for the main model, PFVC form, daily grid: the mean gap over days 1 to 7 and the level contrast by day (as Table 5,",
+        "including any vasopressor, a sensitivity analysis behind vasopressor dose, and creatinine without and with",
+        "dialysis as a competing cause) and the longitudinal lung-size terms. Per 0.1 log units lower PFVC at a fixed",
+        "PBW, x100. Common-effect pooled estimate (95% CI), k, I2 (I-squared), and the REML random-effects estimate",
+        "where k \u2265 3."),
+
+  "Figure S3", "Supplement", "Figure_S3_injury_slopes.pdf", "pooling/pooled_injury.R",
+  "Injury slopes by PBW's error, with the no-support control as a negative control",
+  paste("Change in each marker's daily slope per 0.1 log units of lambda = log(PBW/PFVC) at a fixed PBW, toward",
+        "injury (script 06, unadjusted): the ventilated cohort, and the ventilated minus hypoxemic never-intubated",
+        "patients on the same ICU-admission clock (control index within the stated window). Points: sites; diamond:",
+        "common-effect pooled estimate. Log markers and vasopressor dose: log units per day; any vasopressor",
+        "(sensitivity): probability per day."),
+
+  "Table S5", "Supplement", "Table_S5_injury_slopes.csv", "pooling/manuscript_set.R (from estimates/injury/)",
+  "Injury slopes by PBW's error, pooled, with the negative control",
+  paste("Figure S3's estimates for every adjustment (none, or one of age, sex, height, race), per 0.1 log units of",
+        "lambda at a fixed PBW, toward injury: the ventilated cohort, each ICU-clock arm, and the ventilated minus",
+        "control contrast. Any vasopressor is a sensitivity analysis behind vasopressor dose. Common-effect pooled",
+        "estimate (95% CI), k, I2 (I-squared); n summed over sites."),
+
+  "Table S6", "Supplement", "Table_S6_day_by_day_changes.csv", "pooling/manuscript_set.R (from estimates/injury/pooled_injury_lag.csv)",
+  "Day-by-day change in each marker by PBW's error, pooled",
+  paste("Script 07: each marker's change from one day to the next (lag 1-3 days) regressed on the starting VT",
+        "(s), lambda and their product, main model and without VT/PBW. Common-effect pooled estimate (95% CI), k, I2 (I-squared)."),
+
+  "Table S7", "Supplement", "Table_S7_PBW_error_sensitivity_models.csv", "pooling/manuscript_set.R (from surrogate/all/surrogate_pooled_all.csv)",
+  "PBW's error and the mechanics outcomes: sensitivity models",
+  paste("As Table 4, for the other models each site fits: compliance without conditioning on log VT (coupled),",
+        "and tidal volume restricted to pressure support of 5 cm H2O or less, and any other model returned.")
+)
+
+# The numbered item's path in the pooled folder; ext overrides the registered one.
+ms_path <- function(out_dir, id, ext = NULL) {
+  f <- MANUSCRIPT_ITEMS$file[MANUSCRIPT_ITEMS$id == id]
+  if (length(f) != 1) stop("no manuscript item ", id)
+  if (!is.null(ext)) f <- sub("\\.[a-z]+$", paste0(".", ext), f)
+  file.path(out_dir, f)
+}
+
+# The folder for one step's machine-readable pooled estimates (created).
+estimates_dir <- function(out_dir, step) {
+  d <- file.path(out_dir, ESTIMATES_FOLDER, step)
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  d
+}
+
+# Write several ggplots to one PDF, one per page (adjusted, then unadjusted, ...).
+save_pages <- function(path, plots, width, height) {
+  plots <- Filter(Negate(is.null), plots)
+  if (!length(plots)) return(invisible(NULL))
+  grDevices::pdf(path, width = width, height = height, onefile = TRUE)
+  on.exit(grDevices::dev.off())
+  for (p in plots) print(p)
+  invisible(path)
+}
+
+# Files earlier pooling runs wrote at the top of All sites/, which no step writes now.
+# The manuscript step lists any it finds, for the coordinator to delete by hand.
+RETIRED_POOLED_FILES <- c(
+  "figure1c_dosing_grid.csv", "figure1c_dosing_grid.pdf", "claim2_height_channel.csv", "claim2_height_channel.pdf",
+  "figure2a_vtpfvc_by_group.csv", "figure2b_variance_decomposition.csv", "figure2_delivered_strain.pdf",
+  "pooled_biotrauma_level_contrast.csv", "pooled_biotrauma_association.csv", "pooled_biotrauma_longitudinal_terms.csv",
+  "pooled_biotrauma_divergence_lme.csv", "pooled_biotrauma_mean_gap.csv", "pooled_biotrauma_divergence_check.pdf",
+  "pooled_biotrauma_divergence_check_unadjusted.pdf", "pooled_biotrauma_level_contrast.pdf",
+  "pooled_biotrauma_level_contrast_unadjusted.pdf", "pooled_biotrauma_jm_figure.pdf",
+  "pooled_biotrauma_figure4.pdf", "pooled_biotrauma_figure4_unadjusted.pdf", "abstract_figure.pdf", "abstract_figure.png",
+  "injury")
