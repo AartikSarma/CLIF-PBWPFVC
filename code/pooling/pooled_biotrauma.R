@@ -24,8 +24,7 @@
 #           a pool only if the R-hat of its size level and divergence is at or below
 #           1.1. The level contrasts use the rhat_gate column of the site's own table
 #           (the size gate, joint_model/report.R); the longitudinal terms use the
-#           fit's size gate computed from its estimates; the difference-in-differences
-#           uses both_converged, the size gate in both arms (the former 27_control_comparison.R).
+#           fit's size gate computed from its estimates.
 #           A site left out is named, and drawn hollow in the level-contrast forest.
 #           The hazard-link convergence is reported by each site (hazard_rhat) and read
 #           with the longitudinal-only comparison. The association hazard ratios are
@@ -47,14 +46,11 @@
 #                          current marker (value) or per unit slope
 #   jm_estimates_*         the key longitudinal terms (dose slope, dose x
 #                          discordance, dose x age) with posterior SD as SE
-#   jm_control_did_*       figure 4's difference-in-differences: the ventilated
-#                          divergence minus the no-support control's, per day
-#   jm_hypoxemic_control_did_*  the same against the hypoxemic control (SF < 315)
-#   pfvc_age_control_channels_*, _channel_vcov_*, _contrast_*   the mortality control
-#                          contrast and its GLI channel breakdown (supplement/)
-#   fingerprint_*, fingerprint_did_*   the height fingerprint (28): the rate per log
-#                          unit of PBW/PFVC moved by height within sex, the whole
-#                          ratio's rate it is read against, and the DiD
+#   jm_lme_check_*         the divergence from each fit's longitudinal submodel alone
+# Not pooled: tables from analyses removed from the site pipeline (the control-arm
+# difference-in-differences, the height fingerprint, the ventilated-vs-control
+# mortality contrast by GLI input). An older site run can still hold them; they are
+# named and ignored (section 5).
 # Joint-model tables are keyed by the panel horizon in the file tag (24h/48h/72h)
 # as well as the contrast horizon, so one site's three panels are never pooled as
 # three sites. Every pooled row carries k, I2, tau2 and the per-site estimates it
@@ -369,54 +365,11 @@ if (nrow(es)) {
     mutate(scale = marker_scale(marker))
 }
 
-# --- 4. the figure-4 causal support: the difference-in-differences against the
-#        no-support control, per SD of log PFVC per day in the ventilated cohort's
-#        units, converted by to_log_units.
-# 27 writes each difference twice: from the joint models (did_*) and from each arm's
-# longitudinal submodel fitted alone (did_lme_*, no death correction). Both arrive in
-# the ventilated cohort's units, 27 having scaled the control side by the ratio of the
-# two cohorts' SDs of log PFVC before differencing. They are pooled side by side under
-# `method`, because the longitudinal-only estimate has no R-hat to fail and so survives
-# in cells where the sampler could not fit the joint model.
+# The divergence below is read two ways, from the joint model and from its longitudinal
+# submodel fitted alone (no death correction), and pooled side by side under `estimator`.
 JM_METHOD <- "joint model"; LME_METHOD <- "longitudinal only"
-read_did <- function(pattern, family, label) {
-  raw <- read_family(pattern)
-  if (!nrow(raw)) return(NULL)
-  base <- raw %>% transmute(site, marker, adjustment, form = jm_form(file, family, "pfvc"),
-                            panel_h = jm_panel(file, family), both_converged,
-                            jm_estimate = did_estimate, jm_se = did_sd,
-                            lme_estimate = did_lme_estimate, lme_se = did_lme_sd)
-  if (any(!base$both_converged))
-    message(label, ", joint model: dropped, an arm's lung-size terms did not converge:\n  ",
-            base %>% filter(!both_converged) %>% transmute(what = paste(site, marker, adjustment)) %>%
-              pull(what) %>% paste(collapse = "\n  "))
-  bind_rows(
-    base %>% transmute(site, marker, adjustment, form, panel_h, estimator = JM_METHOD,
-                       converged = both_converged, estimate = jm_estimate, se = jm_se),
-    # the longitudinal fit either converged or errored in 23; there is no gate to apply
-    base %>% transmute(site, marker, adjustment, form, panel_h, estimator = LME_METHOD,
-                       converged = TRUE, estimate = lme_estimate, se = lme_se)) %>%
-    filter(is.finite(estimate), is.finite(se), se > 0) %>%
-    to_log_units(per_sd = TRUE, other_unit = NA_character_)
-}
-did_all <- read_did("^jm_control_did_.*\\.csv$", "jm_control_did", "difference in differences")
-did <- if (is.null(did_all)) NULL else did_all %>% filter(converged)
-if (!is.null(did) && nrow(did))
-  pooled$control_did <- pool_by(did, marker, adjustment, estimator, unit, panel_h, form) %>%
-    mutate(scale = paste0("ventilated minus no-support divergence, ", marker_scale(marker), " per day"))
 
-# --- 5. the same difference against the hypoxemic control (index-day SF < 315,
-#        the former 27_control_comparison.R, jm_hypoxemic_control_did_*): the arms then differ in
-#        ventilation and not in hypoxemia. Its own file family, so it never mixes with
-#        figure 4's DiD; drawn as the pooled figure's third column.
-hdid_all <- read_did("^jm_hypoxemic_control_did_.*\\.csv$", "jm_hypoxemic_control_did",
-                     "hypoxemic-control difference in differences")
-hdid <- if (is.null(hdid_all)) NULL else hdid_all %>% filter(converged)
-if (!is.null(hdid) && nrow(hdid))
-  pooled$hypoxemic_control_did <- pool_by(hdid, marker, adjustment, estimator, unit, panel_h, form) %>%
-    mutate(scale = paste0("ventilated minus hypoxemic no-support divergence, ", marker_scale(marker), " per day"))
-
-# --- 5b. the ventilated cohort's own divergence read the same two ways: the joint
+# --- 4. the ventilated cohort's own divergence read the same two ways: the joint
 #        model's term is pooled in section 3, and each fit's longitudinal submodel
 #        alone is in jm_lme_check_* beside it. Pooling it here lets the whole of
 #        figure 4 be drawn without a death correction anywhere in it.
@@ -432,178 +385,22 @@ if (nrow(lmec)) {
     mutate(scale = paste0("divergence by lung size, longitudinal submodel alone, ", marker_scale(marker), " per day"))
 }
 
-# --- 6. the height fingerprint (the former 28_height_fingerprint.R): the rate per log unit of
-#        PBW/PFVC moved by height within sex, beside the whole ratio's rate (the
-#        predicted value), and the difference in differences against the no-support
-#        control. Log units of the ratio are the same at every site, so nothing is
-#        converted. The pooled minimum detectable effect (80% power) says whether
-#        the pool can see the predicted value.
-MDE_Z <- 1.96 + 0.84   # two-sided 5% test with 80% power: the MDE is MDE_Z standard errors
-fp <- read_family("^fingerprint_.*\\.csv$")
-if (nrow(fp)) {
-  fp_est <- fp %>% filter(grepl("^fingerprint_[a-z]+_", file), !grepl("^fingerprint_(ladder|curves|did)_", file))
-  if (nrow(fp_est)) {
-    predicted <- fp_est %>% filter(model == "whole ratio", quantity == "rate") %>%
-      pool_by(marker, adjustment) %>% select(marker, adjustment, predicted_rate = pooled)
-    pooled$fingerprint <- pool_by(fp_est, marker, model, quantity, shared_df, adjustment) %>%
-      left_join(predicted, by = c("marker", "adjustment")) %>%
-      mutate(predicted_rate = if_else(model == "fingerprint" & quantity == "rate", predicted_rate, NA_real_),
-             mde_80 = MDE_Z * se, detectable = abs(predicted_rate) >= mde_80,
-             scale = "log marker (per day for the rate) per log unit of PBW/PFVC")
-  }
-  fp_did <- fp %>% filter(grepl("^fingerprint_did_", file))
-  if (nrow(fp_did))
-    pooled$fingerprint_did <- fp_did %>% transmute(site, marker, shared_df, adjustment, estimate = did_estimate, se = did_se) %>%
-      pool_by(marker, shared_df, adjustment) %>%
-      mutate(scale = "ventilated minus no-support fingerprint rate, log marker per day per log unit of PBW/PFVC")
-}
-
-# --- 7. the supplement's contrasts: the mortality control contrast and its
-#        channel breakdown (supplement/xsec_pfvc_age_control.R). Read from each site's
-#        supplement/. The compliance channels (supplement/xsec_crs_channels.R) were
-#        removed 2026-12-17 with the other analyses that ask which size fits best.
-#   channels     each GLI piece per cohort and ventilated minus no support, per log
-#                unit of the piece: the same unit at every site, pooled as it stands.
-#                Each site reports the pieces on two exposure scales (log PFVC, and
-#                log PBW/PFVC, the strain error), so every pool and test keys on exposure.
-#                The pooled test that the pieces' differences agree needs each site's
-#                covariance between pieces (pfvc_age_control_channel_vcov_*), pooled by
-#                multivariate common-effect inverse variance; a site without that table
-#                enters the per-piece pools but not the test, and the test row names the
-#                sites it used.
-#   contrast     per SD of log PFVC in each site's own ventilated cohort; converted to
-#                per 0.1 log units with the site's exported SD, and kept per site SD,
-#                labelled and never pooled with converted rows, where the SD is missing
-SUPPLEMENT <- c("", "supplement")
-equal_test_p <- function(b, V, contrast_matrix) {
-  d <- contrast_matrix %*% b
-  as.numeric(pchisq(t(d) %*% solve(contrast_matrix %*% V %*% t(contrast_matrix)) %*% d,
-                    df = nrow(contrast_matrix), lower.tail = FALSE))
-}
-PIECES <- c("height", "age", "sex", "race")
-
-channels_tbl <- read_family("^pfvc_age_control_channels_.*\\.csv$", SUPPLEMENT)
-if (nrow(channels_tbl)) {
-  pooled$age_control_channels <- channels_tbl %>% filter(!is.na(log_ratio), !is.na(se)) %>%
-    transmute(site, exposure, population, outcome, ratio_type, quantity, piece, estimate = log_ratio, se) %>%
-    pool_by(exposure, population, outcome, ratio_type, quantity, piece) %>%
-    mutate(ratio_per_0.1 = exp(0.1 * pooled), lo_per_0.1 = exp(0.1 * lo), hi_per_0.1 = exp(0.1 * hi),
-           scale = paste0("log ratio per log unit of the GLI piece, ", exposure, " scale; ratio_per_0.1 per 0.1 log units"))
-  vcov_tbl <- read_family("^pfvc_age_control_channel_vcov_.*\\.csv$", SUPPLEMENT)
-  if (nrow(vcov_tbl)) {
-    differences <- channels_tbl %>% filter(quantity == "ventilated minus no support", piece %in% PIECES)
-    pooled$age_control_channel_tests <- vcov_tbl %>% distinct(exposure, population, outcome) %>%
-      pmap_dfr(function(exposure, population, outcome) {
-        per_site <- map(unique(vcov_tbl$site), function(s) {
-          b <- differences %>% filter(site == s, .data$exposure == .env$exposure, .data$population == .env$population,
-                                      .data$outcome == .env$outcome)
-          V <- vcov_tbl %>% filter(site == s, .data$exposure == .env$exposure, .data$population == .env$population,
-                                   .data$outcome == .env$outcome)
-          if (nrow(b) != 4 || nrow(V) != 16 || anyNA(b$log_ratio)) return(NULL)
-          b_vec <- setNames(b$log_ratio, b$piece)[PIECES]
-          V_mat <- matrix(NA_real_, 4, 4, dimnames = list(PIECES, PIECES))
-          V_mat[cbind(V$piece_row, V$piece_col)] <- V$covariance
-          list(site = s, b = b_vec, W = solve(V_mat))
-        }) %>% compact()
-        if (!length(per_site)) return(NULL)
-        W_sum <- Reduce(`+`, map(per_site, "W"))
-        V_pooled <- solve(W_sum)
-        b_pooled <- as.numeric(V_pooled %*% Reduce(`+`, map(per_site, ~ .x$W %*% .x$b)))
-        names(b_pooled) <- PIECES
-        four_equal <- rbind(c(1, -1, 0, 0), c(1, 0, -1, 0), c(1, 0, 0, -1))
-        size_equal <- rbind(c(1, 0, -1, 0), c(1, 0, 0, -1))    # height = sex = race, age left out
-        tibble(exposure = exposure, population = population, outcome = outcome, k = length(per_site),
-               sites = paste(map_chr(per_site, "site"), collapse = ";"),
-               test = c("the four differences are equal (3 df)", "height = sex = race differences (2 df)"),
-               p = c(equal_test_p(b_pooled, V_pooled, four_equal), equal_test_p(b_pooled, V_pooled, size_equal)))
-      })
-  }
-}
-
-contrast_tbl <- read_family("^pfvc_age_control_contrast_.*\\.csv$", SUPPLEMENT)
-if (nrow(contrast_tbl)) {
-  if (!"ventilated_log_pfvc_sd" %in% names(contrast_tbl)) contrast_tbl$ventilated_log_pfvc_sd <- NA_real_
-  pooled$age_control_contrast <- contrast_tbl %>% filter(!is.na(log_ratio), !is.na(se)) %>%
-    mutate(converted = !is.na(ventilated_log_pfvc_sd) & !grepl("x anchor", quantity),
-           scale_factor = if_else(converted, PER_LOG_PFVC / ventilated_log_pfvc_sd, 1),
-           unit = case_when(grepl("x anchor", quantity) ~ "PFVC x anchor term, per site SD (not harmonised)",
-                            converted ~ paste0("per ", PER_LOG_PFVC, " log PFVC"),
-                            TRUE ~ "per site SD of log PFVC (not harmonised)"),
-           estimate = log_ratio * scale_factor, se = se * scale_factor) %>%
-    select(site, population, outcome, ratio_type, adjustment, severity, quantity, unit, estimate, se) %>%
-    pool_by(population, outcome, ratio_type, adjustment, severity, quantity, unit) %>%
-    mutate(ratio = exp(pooled), ratio_lo = exp(lo), ratio_hi = exp(hi))
-}
-
-# --- 8. figures for the channel results: one PDF, three pages.
-#   page 1  for each GLI piece, the ventilated-minus-no-support
-#           mortality difference by site and pooled, for the three outcomes
-#   page 2  the same differences across populations (everyone, full code, hypoxemic),
-#           in-hospital death
-#   page 3  each cohort's own piece coefficients, pooled: where each difference comes from
-# Ratios per 0.1 log units of the piece (about 10% of PFVC); below 1 = a larger predicted
-# lung through that input goes with less death. Pooled rows are diamonds. The pages are
-# drawn on the log PFVC scale; the strain-error scale is in the tables only.
-FIGURE_EXPOSURE <- "log PFVC"
-PIECE_ORDER <- c("height", "sex", "race", "age", "all four (one beta)")
-PIECE_COLOURS <- setNames(okabe[c(1, 3, 5, 2, 8)], PIECE_ORDER)
-DIFFERENCE <- "ventilated minus no support"
-if (exists("channels_tbl") && nrow(channels_tbl) && !is.null(pooled$age_control_channels)) {
-  per_0.1 <- function(d) d %>% mutate(ratio = exp(0.1 * log_ratio), lo = exp(0.1 * (log_ratio - 1.96 * se)),
-                                      hi = exp(0.1 * (log_ratio + 1.96 * se)))
-  channel_rows <- function(quantities, populations, outcomes) {
-    sites_part <- channels_tbl %>%
-      filter(exposure == FIGURE_EXPOSURE, quantity %in% quantities, population %in% populations, outcome %in% outcomes, !is.na(log_ratio)) %>%
-      per_0.1() %>% transmute(population, outcome, quantity, piece, site, ratio, lo, hi, is_pooled = FALSE)
-    pooled_part <- pooled$age_control_channels %>%
-      filter(exposure == FIGURE_EXPOSURE, quantity %in% quantities, population %in% populations, outcome %in% outcomes) %>%
-      transmute(population, outcome, quantity, piece, site = "Pooled", ratio = ratio_per_0.1, lo = lo_per_0.1,
-                hi = hi_per_0.1, is_pooled = TRUE)
-    bind_rows(sites_part, pooled_part) %>%
-      mutate(piece = factor(piece, levels = PIECE_ORDER),
-             site = factor(site, levels = c(sort(unique(setdiff(site, "Pooled"))), "Pooled")))
-  }
-  channel_theme <- theme_minimal(base_size = 10) + theme(legend.position = "bottom", panel.grid.minor = element_blank())
-  forest <- function(d, facet_formula, title, subtitle) {
-    ggplot(d, aes(ratio, fct_rev(site), colour = piece, shape = is_pooled)) +
-      geom_vline(xintercept = 1, linetype = 2, colour = "grey50") +
-      geom_pointrange(aes(xmin = lo, xmax = hi, size = is_pooled)) +
-      scale_size_manual(values = c(`FALSE` = 0.3, `TRUE` = 0.6), guide = "none") +
-      facet_grid(facet_formula, switch = "y") + scale_x_log10() +
-      scale_colour_manual(values = PIECE_COLOURS, guide = "none") +
-      scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 18), guide = "none") +
-      labs(title = title, subtitle = subtitle, x = "ratio per 0.1 log units of the piece (log scale)", y = NULL) +
-      channel_theme + theme(strip.text.y.left = element_text(angle = 0), strip.placement = "outside")
-  }
-  outcomes_main <- c("in-hospital death (logistic)", "60-day death, all", "60-day death, controls censored at escalation to IMV")
-  page_1a <- forest(channel_rows(DIFFERENCE, "everyone", outcomes_main) %>% mutate(outcome = factor(outcome, outcomes_main)),
-                    piece ~ outcome, "A. Ventilated minus no support, by GLI input",
-                    "mortality OR (in-hospital) or cause-specific HR; below 1 = more protective under ventilation than without it")
-  page_1 <- page_1a
-  populations_shown <- intersect(c("everyone", "full code at the index", "hypoxemic at the index (SF < 315)"),
-                                 unique(channels_tbl$population))
-  page_2 <- forest(channel_rows(DIFFERENCE, populations_shown, "in-hospital death (logistic)") %>%
-                     mutate(population = factor(population, populations_shown)),
-                   piece ~ population, "Ventilated minus no support, by GLI input and population",
-                   "in-hospital death, OR per 0.1 log units of the piece; hypoxemic = index SF < 315 in both cohorts")
-  cohort_rows <- pooled$age_control_channels %>%
-    filter(exposure == FIGURE_EXPOSURE, population == "everyone", outcome %in% outcomes_main, quantity %in% c("Ventilated", "No support")) %>%
-    transmute(outcome = factor(outcome, outcomes_main), quantity, piece = factor(piece, levels = PIECE_ORDER),
-              ratio = ratio_per_0.1, lo = lo_per_0.1, hi = hi_per_0.1)
-  page_3 <- ggplot(cohort_rows, aes(ratio, fct_rev(piece), colour = quantity)) +
-    geom_vline(xintercept = 1, linetype = 2, colour = "grey50") +
-    geom_pointrange(aes(xmin = lo, xmax = hi), position = position_dodge(width = 0.5), size = 0.35) +
-    facet_wrap(~ outcome) + scale_x_log10() +
-    scale_colour_manual(values = c(Ventilated = okabe[[1]], `No support` = okabe[[2]]), breaks = c("Ventilated", "No support"), name = NULL) +
-    labs(title = "Each cohort's own association through each GLI input (pooled)",
-         subtitle = "everyone; the difference in figure A is the gap between the two points of each input",
-         x = "ratio per 0.1 log units of the piece (log scale)", y = NULL) +
-    channel_theme
-  pdf(file.path(out_dir, "pooled_biotrauma_channels.pdf"), width = 13, height = 8.5)
-  print(page_1); print(page_2); print(page_3)
-  invisible(dev.off())
-  message("channel figures -> ", file.path(out_dir, "pooled_biotrauma_channels.pdf"))
-}
+# --- 5. tables from analyses that no site runs any more. The control-arm
+#        difference-in-differences (27_control_comparison.R), the height fingerprint
+#        (28_height_fingerprint.R) and the ventilated-vs-control mortality contrast with
+#        its GLI-input breakdown (supplement/xsec_pfvc_age_control.R) were removed from
+#        the site pipeline in December 2026, and nothing here pools them. A site folder
+#        returned from an older run can still hold them; they are named and ignored, so
+#        one site's leftovers never reach a pooled table or figure.
+RETIRED_FAMILIES <- c("^jm_control_did_", "^jm_hypoxemic_control_did_", "^fingerprint_", "^pfvc_age_control_")
+retired <- unlist(map(sites, function(s) {
+  fs <- basename(list.files(file.path(root, s, c("", "injury", "supplement")), pattern = "\\.csv$"))
+  fs <- fs[map_lgl(fs, function(f) any(str_detect(f, RETIRED_FAMILIES)))]
+  if (length(fs)) paste0(anon(s), ": ", length(fs), " table(s)") else NULL
+}))
+if (length(retired))
+  message("tables from analyses no longer run, ignored (left from an older site run):\n  ",
+          paste(retired, collapse = "\n  "))
 
 # --- write. Every table was aliased as it was read; stop if a real site name reached
 #     any pooled table all the same (a site column, or a ";"-joined sites list).
@@ -623,9 +420,7 @@ for (nm in names(pooled)) {
 #     site and pooled, one file per adjustment. Main model, the daily panel, per
 #     0.1 log units of PFVC only.
 DIVERGENCE <- c(pfvc = "log_pfvc_sd:vent_day")
-FIG4_COLUMNS <- c(divergence = "Ventilated cohort:\ndivergence by predicted lung size",
-                  did = "Ventilated minus no-support control\n(difference-in-differences)",
-                  hypoxemic_did = "Ventilated minus hypoxemic\nno-support control (SF < 315)")
+FIG4_COLUMNS <- c(divergence = "Ventilated cohort:\ndivergence by predicted lung size")
 # the column label is read from the calling environment (.env) so that no table column
 # of the same name can shadow it
 fig4_rows <- function(d, column_key, keep = TRUE) {
@@ -651,12 +446,11 @@ DIVERGENCE_TERMS <- c(DIVERGENCE[["pfvc"]], "divergence per day")
 is_primary_divergence <- function(d) d$model == "main" & d$form == "pfvc" &
   d$arm_tag == if_else(d$marker == "creatinine", "rrtcause_", "") &
   (if ("term" %in% names(d)) d$term %in% DIVERGENCE_TERMS else TRUE)
-# The figure is drawn twice, from the same three contrasts: once from the joint models
-# and once from each arm's longitudinal submodel fitted alone. The second is not a
+# The figure is drawn twice: once from the joint models and once from the longitudinal
+# submodel fitted alone. The second is not a
 # sensitivity tacked on -- the death correction moves these slopes by a fraction of a
 # standard error, while it is the joint models that fail to converge -- so the
 # longitudinal-only figure carries cells the joint-model one has to leave empty.
-by_method <- function(d, want) if (is.null(d) || !"estimator" %in% names(d)) NULL else filter(d, estimator == want)
 fig4_data <- function(method) {
   divergence_site   <- if (method == JM_METHOD) es else lmec
   divergence_pooled <- if (method == JM_METHOD) pooled$longitudinal_terms else pooled$divergence_lme
@@ -664,12 +458,7 @@ fig4_data <- function(method) {
     if (!is.null(divergence_site) && nrow(divergence_site))
       fig4_rows(divergence_site, "divergence", is_primary_divergence(divergence_site)),
     if (!is.null(divergence_pooled))
-      fig4_pooled(divergence_pooled, "divergence", is_primary_divergence(divergence_pooled)),
-    fig4_rows(by_method(did, method), "did"), fig4_pooled(by_method(pooled$control_did, method), "did"),
-    # the third column holds the ventilation contrast with hypoxemia held on both sides:
-    # fewer control patients, so a wider interval is expected, not a weaker claim
-    fig4_rows(by_method(hdid, method), "hypoxemic_did"),
-    fig4_pooled(by_method(pooled$hypoxemic_control_did, method), "hypoxemic_did"))
+      fig4_pooled(divergence_pooled, "divergence", is_primary_divergence(divergence_pooled)))
 }
 # An unconverged fit is not an estimate, so it is not drawn: one of them lands two
 # orders of magnitude out and would set its row's scale. The pooled point carries
@@ -686,19 +475,13 @@ for (method in c(JM_METHOD, LME_METHOD)) {
   # panel covers, as a percentage: a log difference times 100 is a percentage
   # difference to within a point over this range, and for the yes/no marker it is
   # log-odds times 100, which the row's own strip names.
-  # Only the columns some site returned are drawn: the control contrasts
-  # (jm_control_did_*, jm_hypoxemic_control_did_*) come from control-arm joint
-  # models that the lean site run no longer fits (the control comparison is
-  # 06_injury_slopes.R's, on the ICU clock), and an empty column reads as a result.
+  # The control comparison is 06_injury_slopes.R's, on the ICU clock, pooled by
+  # pooled_injury.R; the control-arm joint models are no longer fitted at sites.
   fd4 <- fd4 %>% filter(unit == PFVC_UNIT, marker != "sf") %>%
     mutate(column = factor(column, levels = intersect(unname(FIG4_COLUMNS), unique(column))),
            horizon_days = as.numeric(sub("d$", "", panel_h))) %>%
     toward_injury() %>%
     mutate(across(c(estimate, lo, hi), ~ .x * horizon_days * 100))
-  missing_cols <- setdiff(unname(FIG4_COLUMNS), levels(fd4$column))
-  if (length(missing_cols))
-    message("figure 4 pooled (", method, "): no site returned ", paste(gsub("\n", " ", missing_cols), collapse = "; "),
-            ", so ", if (length(missing_cols) > 1) "those columns are" else "that column is", " left out")
   stem <- if (method == JM_METHOD) "pooled_biotrauma_figure4" else "pooled_biotrauma_figure4_lme"
   source_note <- if (method == JM_METHOD)
     "joint models: the longitudinal trajectory linked to death and to extubation or escalation" else
