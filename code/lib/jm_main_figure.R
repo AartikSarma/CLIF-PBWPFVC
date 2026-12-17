@@ -4,8 +4,11 @@
 # joint_model/figures.R (one site) and pooling/pooled_biotrauma.R (every site) draw the
 # same three-panel figure from their own estimates, so the two read the same way:
 #   A  the difference toward injury by day (a level plus a rate times time)
-#   B  the rate per day, adjusted beside unadjusted (at a site, one column per cohort
-#      arm it returned; in the pool, one column per site and the pooled estimate)
+#   B  the summary of A: the difference averaged over days 1 to 7 (the area under A's
+#      curve over the trajectory days, divided by their number; jm_mean_gap_ tables),
+#      adjusted beside unadjusted (at a site, one column per cohort arm it returned; in
+#      the pool, one column per site and the pooled estimate). It replaced the rate per
+#      day on Dec 17: a gap that opens by day 1 and then holds is all level and no rate.
 #   C  the probability that the difference lies in the injury direction, by day
 #      (a site: the posterior; the pool: the normal approximation, pnorm(estimate / SE))
 # One row per marker. The marker and its scale sit in the left strip of panel A; the
@@ -60,14 +63,16 @@ jm_fig_left_label <- function(m) paste0(JM_FIG_SHORT[m], "\n", JM_FIG_SCALE[m])
 
 # Draw the figure.
 #   trend  marker, adjustment, day, inj, inj_lo, inj_hi, p_harm, ok (TRUE = converged)
-#   rate   marker, adjustment, arm (factor, left to right), e, l, h, ok; optional kind
-#          ("Site" / "Pooled") to draw a pooled point as a diamond
+#   rate   panel B's estimates (the mean gap): marker, adjustment, arm (factor, left to
+#          right), e, l, h, ok; optional kind ("Site" / "Pooled") to draw a pooled point
+#          as a diamond
 #   markers      the rows, top to bottom
 #   right_label  named character: the right strip of panel C, per marker
-#   rate_title, rate_subtitle, p_subtitle, unit_text, title, subtitle   text
+#   rate_title, rate_subtitle, rate_y_label, p_subtitle, unit_text, title, subtitle   text
 # Unconverged rows (no TRUE in ok) go last; an unconverged estimate is hollow and dashed.
 draw_jm_main_figure <- function(trend, rate, markers, right_label, title, subtitle,
                                 rate_title, rate_subtitle, p_subtitle, unit_text,
+                                rate_y_label = "mean difference toward injury,\ndays 1 to 7 (the row's scale)",
                                 x_label = "days from the index") {
   okabe <- c("#0072B2", "#E69F00")
   converged <- markers[vapply(markers, function(m) any(rate$ok[rate$marker == m]), logical(1))]
@@ -109,7 +114,7 @@ draw_jm_main_figure <- function(trend, rate, markers, right_label, title, subtit
     guides(colour = "none") + theme_minimal(base_size = 11) +
     theme(strip.text.y = element_blank(), plot.title = element_text(face = "bold")) +
     labs(title = rate_title, subtitle = rate_subtitle, x = NULL,
-         y = "change per day toward injury\n(the row's scale, per day)")
+         y = rate_y_label)
   pm_c <- ggplot(trend, aes(day, p_harm, colour = adjustment)) +
     geom_hline(yintercept = 0.5, colour = "grey55") +
     geom_hline(yintercept = c(0.025, 0.975), linetype = 3, colour = "grey70") +

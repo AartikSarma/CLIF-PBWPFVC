@@ -6,7 +6,8 @@
 #
 #   biotrauma_fig_main_{tag}.pdf   THE figure, for a window with three or more
 #       horizons (the 7-day run): one row per marker, the contrast toward injury
-#       from hour 0 to the end of the window; the rate per day in every arm (the
+#       from hour 0 to the end of the window; the mean difference over days 1 to 7
+#       (jm_mean_gap_; the rate per day until Dec 17) in every arm (the
 #       no-support control at the ventilated severity: hypoxemic on room air or nasal
 #       cannula after ICU admission, never invasively ventilated; the ventilated
 #       patients on IMV at ICU admission; and ventilated all),
@@ -18,8 +19,8 @@
 #       the markers' difference-in-differences (the ventilated-vs-control death rows
 #       were dropped 2026-12-12; death is read in the ventilated cohort only); then the ventilated
 #       rate with and without the previous-day SF and pressor terms (nolag_ tables);
-#       and each marker's ventilated divergence from the joint model beside the
-#       longitudinal model alone (jm_lme_check_ tables)
+#       and each marker's ventilated mean difference over days 1 to 7 from the joint
+#       model beside the longitudinal model alone (jm_lme_check_ tables)
 #   biotrauma_fig_channels_{tag}.pdf   the channels form only: the contrast per
 #       GLI piece
 #
@@ -82,6 +83,7 @@ marker_label <- function(m) paste0(lab[m], "\n(worse = ", worse[m], ")",
 # ---- inputs
 level_contrasts <- read_if(file.path(fig_dir, paste0("jm_level_contrast_", tag, ".csv")))
 joint_estimates <- read_if(file.path(fig_dir, paste0("jm_estimates_", tag, ".csv")))
+mean_gaps       <- read_if(file.path(fig_dir, paste0("jm_mean_gap_", tag, ".csv")))
 # PBWPFVC_JM_WITH_RRT=1 folds the dialysis-as-third-cause run (creatinine) into
 # these figures. That fit lives in its own `rrtcause_` tables so a sensitivity
 # never overwrites the primary, which also means it is invisible on the shared
@@ -102,6 +104,9 @@ if (identical(Sys.getenv("PBWPFVC_JM_WITH_RRT", "0"), "1")) {
     retype  <- function(d) d %>% type_convert(guess_integer = TRUE, na = c("", "NA"))
     level_contrasts <- if (is.null(level_contrasts)) rlc else retype(bind_rows(as_text(level_contrasts %>% filter(!marker %in% RRT_MARKERS)), as_text(rlc)))
     joint_estimates <- if (is.null(joint_estimates)) res else retype(bind_rows(as_text(joint_estimates %>% filter(!marker %in% RRT_MARKERS)), as_text(res)))
+    rmg <- read_if(file.path(fig_dir, paste0("jm_mean_gap_", rtag, ".csv")))
+    if (!is.null(rmg)) mean_gaps <- if (is.null(mean_gaps)) rmg else
+      retype(bind_rows(as_text(mean_gaps %>% filter(!marker %in% RRT_MARKERS)), as_text(rmg)))
   }
 }
 if (is.null(level_contrasts) || is.null(joint_estimates)) stop("no joint-model tables for tag ", tag, " in ", fig_dir)
@@ -159,8 +164,10 @@ if (!nrow(level_contrast_ventilated)) stop("no level contrasts for exposure ", s
 #         window, with its exact posterior interval. On a long window this is a line
 #         (a level plus a rate times time), and the line is the result: the level at
 #         hour 0 moves with adjustment, the slope does not.
-#      B  the rate alone, per day, adjusted beside unadjusted: a rate that does not
-#         move when age, sex and race enter the model is not the age channel.
+#      B  the summary of A: the difference averaged over days 1 to 7 (the area under
+#         A's curve over the trajectory days; jm_mean_gap_), adjusted beside
+#         unadjusted. It replaced the rate per day on Dec 17, because a gap that opens
+#         by day 1 and then holds (creatinine, OSI) is all level and no rate.
 #      C  the posterior probability that the contrast lies in the injury direction,
 #         by horizon: where the evidence starts and where it ends up.
 #      Rows carry the patient and death counts and, per adjustment, the R-hat of the
@@ -178,6 +185,16 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
               s = inj_sign(marker), e = s * estimate, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
               size_terms_rhat, hazard_rhat, ok = size_gate)
   rate <- rate_rows(joint_estimates)
+  # panel B's estimates: one arm's mean gap over days 1 to H, with its fit's lung-size gate
+  gap_rows <- function(mg) mg %>%
+    filter(exposure == size_exposure_term, model == "main", marker %in% names(lab)) %>%
+    transmute(marker, adjustment = factor(adjustment, c("adjusted", "unadjusted")),
+              s = inj_sign(marker), e = s * estimate, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
+              ok = as.logical(rhat_gate))
+  if (is.null(mean_gaps)) stop("24_biotrauma_figures: no jm_mean_gap_ table for ", tag,
+                               " (rerun 08: the cached fits are reused, nothing is refitted)")
+  gap <- gap_rows(mean_gaps)
+  gap_days <- paste0("days ", min(mean_gaps$from_day), " to ", max(mean_gaps$to_day))
   rhat_notes <- rate %>% arrange(marker, adjustment) %>% group_by(marker) %>%
     summarise(note = paste0("\nsize-term R-hat ", paste(sprintf("%s %.2f", adjustment, size_terms_rhat), collapse = ", "),
                             "\nhazard R-hat ", paste(sprintf("%s %.2f", adjustment, hazard_rhat), collapse = ", "),
@@ -204,12 +221,14 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
             paste(fig_pick$missing, collapse = ", "), " (rerun 08 for them)")
   if (!length(present)) stop("24_biotrauma_figures: none of the figure's markers has estimates in ", tag)
   rate <- rate %>% filter(marker %in% present)
+  gap <- gap %>% filter(marker %in% present)
   trend <- level_contrast_ventilated %>% filter(marker %in% present) %>%
     left_join(rate %>% select(marker, adjustment, ok), by = c("marker", "adjustment")) %>%
     mutate(day = horizon_h / 24, ok = coalesce(ok, FALSE))
-  # ---- panel B: the rate in every arm. The rate is where the argument lives: if small
-  #      predicted lungs diverge without a ventilator, the ventilated divergence is not
-  #      about the breath; if it grows with baseline hypoxaemia, it tracks the lung.
+  # ---- panel B: the mean gap over days 1 to H in every arm. If small predicted lungs
+  #      do worse without a ventilator, the ventilated gap is not about the breath; if
+  #      it grows with baseline hypoxaemia, it tracks the lung. An arm returned before
+  #      Dec 17 has no jm_mean_gap_ table and is left out, named, until 08 is rerun.
   #      Arms, left to right:
   #        No support                       the negative control (final/controls/): every
   #                                         patient, the rate read at the ventilated
@@ -231,12 +250,12 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
   ctrl_dir <- Sys.getenv("PBWPFVC_FIG_CONTROLS_DIR",
                          if (nzchar(Sys.getenv("PBWPFVC_FIG_DIR", ""))) "" else file.path(config$final_root, "controls"))
   # one arm's estimates; its dialysis-as-third-cause twin replaces the RRT markers' rows
-  read_arm <- function(folder, restriction, site_tag) {
+  read_arm <- function(folder, restriction, site_tag, family = "estimates") {
     stub <- paste0(MOD_FORM, "_", h_suffix, "_", site_tag, ".csv")
-    est <- read_if(file.path(folder, paste0("jm_estimates_", restriction, stub)))
+    est <- read_if(file.path(folder, paste0("jm_", family, "_", restriction, stub)))
     if (is.null(est)) return(NULL)
     if (length(RRT_MARKERS)) {
-      twin <- read_if(file.path(folder, paste0("jm_estimates_rrtcause_", restriction, stub)))
+      twin <- read_if(file.path(folder, paste0("jm_", family, "_rrtcause_", restriction, stub)))
       if (!is.null(twin)) est <- bind_rows(est %>% filter(!marker %in% RRT_MARKERS) %>% mutate(across(everything(), as.character)),
                                            twin %>% filter(marker %in% RRT_MARKERS) %>% mutate(across(everything(), as.character))) %>%
         type_convert(guess_integer = TRUE, na = c("", "NA"))
@@ -288,16 +307,20 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
   # even where an older run left dose rows in those arms' tables.
   CONDITIONAL_MARKERS <- "pressor_dose"
   arm_rate <- map_dfr(arms, function(a) {
-    est <- read_arm(a$folder, a$restriction, a$site)
-    if (is.null(est)) return(NULL)
+    est <- read_arm(a$folder, a$restriction, a$site, family = "mean_gap")
+    if (is.null(est)) {
+      message("24_biotrauma_figures: ", gsub("\n", " ", a$label), " arm not drawn: no jm_mean_gap_ table ",
+              "(rerun its report; the cached fits are reused)")
+      return(NULL)
+    }
     f <- if (is.null(a$unit_factor)) 1 else a$unit_factor   # the ventilated cohort's unit
-    rate_rows(est %>% mutate(estimate = estimate * f, lo = lo * f, hi = hi * f)) %>%
+    gap_rows(est %>% mutate(estimate = estimate * f, lo = lo * f, hi = hi * f)) %>%
       filter(marker %in% present,
              !(marker %in% CONDITIONAL_MARKERS & (a$restriction == "day0_" | grepl("^No support", a$label)))) %>%
       mutate(arm = a$label, strain_rank = a$rank)
   })
   all_label <- if (nrow(arm_rate)) "Ventilated,\nall" else "Ventilated"
-  rate_arms <- bind_rows(arm_rate, rate %>% select(-s) %>% mutate(arm = all_label, strain_rank = 9)) %>%
+  rate_arms <- bind_rows(arm_rate, gap %>% select(-s) %>% mutate(arm = all_label, strain_rank = 9)) %>%
     mutate(arm = factor(arm, unique(arm[order(strain_rank)])))
   if (nrow(arm_rate)) message("24_biotrauma_figures: arms in the rate panel: ",
                               paste(gsub("\n", " ", levels(rate_arms$arm)), collapse = "; "))
@@ -309,16 +332,18 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
     title = paste0("A smaller predicted lung, at the same VT/PBW, and organ-injury markers over ", JM_HORIZON,
                    " days of ventilation"),
     subtitle = paste0(site_name, ": joint model, ", hazards, " modelled", if ("creatinine" %in% intersect(RRT_MARKERS, present)) " (dialysis too, for creatinine)" else "", "; ", unit_lower,
-                      ".\nA rate unmoved by adjustment for age, sex and race is not the age channel. ",
+                      ".\nB is A averaged over ", gap_days, " (the area under A's curve over those days, divided by their number).",
+                      "\nA mean difference unmoved by adjustment for age, sex and race is not the age channel. ",
                       "Row counts are the ventilated cohort's.\nHollow = the lung-size terms did not converge (R-hat > 1.1); ",
                       "the hazard links are reported in the manifest and in each row's label.",
                       if (length(fig_pick$missing)) paste0("\nNo joint-model estimates in this site's tables for: ",
                                                            paste(gsub("\n.*", "", lab[fig_pick$missing]), collapse = ", "),
                                                            " (not fitted, or the fit failed: rerun 08)") else ""),
-    rate_title = if (nrow(arm_rate)) "Rate per day, by cohort" else "Rate per day",
+    rate_title = paste0("Mean difference,\n", gap_days, if (nrow(arm_rate)) ",\nby cohort" else ""),
+    rate_y_label = paste0("mean difference toward injury,\n", gap_days, " (the row's scale)"),
     rate_subtitle = paste(c(if (has_ctrl) "controls: no respiratory support",
                             if ("day0" %in% names(arms)) "ventilated at ICU admission",
-                            if (!nrow(arm_rate)) "adjusted vs unadjusted"), collapse = "; "),
+                            if (!nrow(arm_rate)) "adjusted vs\nunadjusted"), collapse = "; "),
     p_subtitle = "posterior; dotted lines at 0.025 and 0.975",
     unit_text = unit_lower)
   fig_size <- jm_fig_size(length(present), n_distinct(rate_arms$arm))
@@ -424,8 +449,9 @@ if (MOD_FORM == "pfvc" && !nzchar(restrict_tag)) {
            subtitle = "every ventilated patient; rate per day toward injury per SD lower log PFVC",
            x = NULL, y = "change per day toward injury\nper SD of log PFVC (log marker;\nlog-odds for any vasopressor)")
   }
-  # the divergence with and without the correction for patients leaving the panel: each
-  # marker's ventilated divergence (the full cohort) from the joint model beside the
+  # the mean difference with and without the correction for patients leaving the panel:
+  # each marker's ventilated mean difference over days 1 to 7 (the full cohort; the
+  # rate per day until Dec 17) from the joint model beside the
   # longitudinal submodel fitted alone (jm_lme_check_*, joint_model/report.R), toward
   # injury per SD lower log PFVC, adjusted and unadjusted; creatinine from its
   # dialysis-as-third-cause twin, as in figure 4. The joint-model point is hollow when
@@ -440,8 +466,12 @@ if (MOD_FORM == "pfvc" && !nzchar(restrict_tag)) {
     lme_rows <- bind_rows(if (!is.null(main)) as_text(if (is.null(twin)) main else main %>% filter(marker != "creatinine")),
                           if (!is.null(twin)) as_text(twin %>% filter(marker == "creatinine"))) %>%
       type_convert(guess_integer = TRUE, na = c("", "NA")) %>%
-      filter(model == "main", exposure == "log_pfvc_sd", term == "divergence per day", marker %in% names(lab))
-    if (!nrow(lme_rows)) return(NULL)
+      filter(model == "main", exposure == "log_pfvc_sd", grepl("^mean gap days ", term), marker %in% names(lab))
+    if (!nrow(lme_rows)) {
+      message("24_biotrauma_figures: no mean-gap rows in jm_lme_check_ (rerun 08's report; nothing is refitted)")
+      return(NULL)
+    }
+    gap_days_lme <- sub("^mean gap ", "", first(lme_rows$term))
     JM_LABEL <- "joint model\n(leaving corrected)"; LME_LABEL <- "longitudinal\nmodel alone"
     lme_rows <- lme_rows %>%
       mutate(s = toward_injury(marker)) %>%
@@ -458,9 +488,10 @@ if (MOD_FORM == "pfvc" && !nzchar(restrict_tag)) {
       facet_wrap(~ marker_lab, nrow = 1, scales = "free_y") +
       scale_colour_manual(values = okabe[c(1, 2)], name = NULL) +
       scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 21), guide = "none") +
-      labs(title = "The divergence with and without the correction for patients leaving the panel",
-           subtitle = "every ventilated patient; rate per day toward injury per SD lower log PFVC; hollow = the joint model's lung-size terms did not converge",
-           x = NULL, y = "change per day toward injury\nper SD of log PFVC (log marker;\nlog-odds for any vasopressor)")
+      labs(title = "The mean difference with and without the correction for patients leaving the panel",
+           subtitle = paste0("every ventilated patient; mean difference over ", gap_days_lme,
+                             " toward injury per SD lower log PFVC; hollow = the joint model's lung-size terms did not converge"),
+           x = NULL, y = paste0("mean difference toward injury,\n", gap_days_lme, ", per SD of log PFVC\n(log marker; log-odds for any vasopressor)"))
   }
   checks <- list()
   for (control_name in names(did_tables)) {

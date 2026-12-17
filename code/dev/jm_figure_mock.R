@@ -2,7 +2,7 @@
 # Mock joint-model tables, for testing the joint-model figures without JMbayes2
 # =============================================================================
 # Writes, for each named site, the aggregate tables 08_injury_joint_model.R returns
-# (jm_level_contrast_, jm_estimates_, jm_lme_check_, jm_scale_, and creatinine's rrtcause_ twins) on
+# (jm_level_contrast_, jm_mean_gap_, jm_estimates_, jm_lme_check_, jm_scale_, and creatinine's rrtcause_ twins) on
 # the daily 7-day grid, pfvc form, plus the attrition log the pooling needs to find and
 # anonymise a site. The numbers are made up: this tests the drawing, not the models.
 # Site 3 (if there is one) gets an OSI fit whose lung-size terms did not converge, and
@@ -48,6 +48,18 @@ for (i in seq_along(sites)) {
            grid = "daily", horizon_days = 7, baseline_form = "free", site = site) %>%
     select(marker, model, adjustment, exposure, horizon_h, estimate, lo, hi, p_gt0, per_sd_marker, unit, p_equal, scale,
            n_patients, n_deaths, rhat_gate, size_terms_rhat, hazard_rhat, association_rhat, grid, horizon_days, baseline_form, site)
+  # the injury summary, as joint_model/report.R writes it: the contrast averaged over
+  # days 1 to 7 (the level plus 4 times the rate, on this linear mock)
+  gap <- fits %>%
+    mutate(model = "main", exposure = "log_pfvc_sd", summary = "mean gap days 1-7", from_day = 1L, to_day = 7L,
+           estimate = level + 4 * rate, sd = sqrt(0.004^2 + (rate_sd * 4)^2),
+           lo = estimate - 1.96 * sd, hi = estimate + 1.96 * sd, p_gt0 = pnorm(estimate / sd),
+           per_sd_marker = NA_real_, unit = "per SD of the exposure", scale = "log marker",
+           rhat_gate = size_rhat <= 1.1, size_terms_rhat = size_rhat, association_rhat = hazard_rhat,
+           grid = "daily", horizon_days = 7, baseline_form = "free", site = site) %>%
+    select(marker, model, adjustment, exposure, summary, from_day, to_day, estimate, lo, hi, p_gt0, per_sd_marker, unit,
+           scale, n_patients, n_deaths, rhat_gate, size_terms_rhat, hazard_rhat, association_rhat, grid, horizon_days,
+           baseline_form, site)
   est <- fits %>% rowwise() %>% reframe(
     marker, adjustment, model = "main",
     block = c("longitudinal", "longitudinal", "survival"),
@@ -59,16 +71,20 @@ for (i in seq_along(sites)) {
   # and the divergence per day, a little off the joint model's
   lme <- fits %>% rowwise() %>% reframe(
     marker, model = "main", adjustment, exposure = "log_pfvc_sd",
-    term = c("level", "divergence per day"),
-    jm_estimate = c(level, rate), lme_estimate = c(level, rate) * (1 + rnorm(2, 0, 0.1)),
-    lme_se = c(0.004, rate_sd * 0.9), scale = "log marker",
-    size_terms_rhat = size_rhat, hazard_rhat) %>%
-    mutate(lme_lo = lme_estimate - 1.96 * lme_se, lme_hi = lme_estimate + 1.96 * lme_se,
+    term = c("level", "divergence per day", "mean gap days 1-7"),
+    jm_estimate = c(level, rate, level + 4 * rate),
+    lme_estimate = c(level, rate, level + 4 * rate) * (1 + rnorm(3, 0, 0.1)),
+    lme_se = c(0.004, rate_sd * 0.9, sqrt(0.004^2 + (rate_sd * 3.6)^2)), scale = "log marker",
+    size_terms_rhat = size_rhat, hazard_rhat, size_gate = size_rhat <= 1.1) %>%
+    mutate(jm_lo = jm_estimate - 1.96 * lme_se, jm_hi = jm_estimate + 1.96 * lme_se,
+           lme_lo = lme_estimate - 1.96 * lme_se, lme_hi = lme_estimate + 1.96 * lme_se,
            jm_minus_lme = jm_estimate - lme_estimate, jm_minus_lme_in_lme_se = jm_minus_lme / lme_se,
            grid = "daily", horizon_days = 7, site = site)
   write_tag <- function(d, family, rrt) write_csv(d, file.path(inj, paste0("jm_", family, "_", if (rrt) "rrtcause_" else "", "pfvc_7d_", site, ".csv")))
   write_tag(level %>% filter(marker != "creatinine"), "level_contrast", FALSE)
   write_tag(level %>% filter(marker == "creatinine"), "level_contrast", TRUE)
+  write_tag(gap %>% filter(marker != "creatinine"), "mean_gap", FALSE)
+  write_tag(gap %>% filter(marker == "creatinine"), "mean_gap", TRUE)
   write_tag(est %>% filter(marker != "creatinine"), "estimates", FALSE)
   write_tag(est %>% filter(marker == "creatinine"), "estimates", TRUE)
   write_tag(lme %>% filter(marker != "creatinine"), "lme_check", FALSE)
