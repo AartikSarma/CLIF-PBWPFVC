@@ -48,24 +48,6 @@ for (a in names(SURROGATE_SIZES)) {
   check(near(f$b1, 1) && near(f$b2, 0), paste("negative control (PBW-scaled compliance), analysed on", a, ": b1 = 1, b2 = 0"))
 }
 
-message("1b. Head-to-head: the encompassing model gives the true size 1 and the other 0")
-for (pr in alt_pairs()) for (truth in pr) {
-  d <- prep(plant(native, "synth_A", truth, 2, noise = FALSE, round = FALSE))
-  vm <- d[d$cohort == "vent", ] %>% filter(!is.na(crs)) %>% mutate(log_crs = log(crs))
-  h <- fit_head_to_head(vm, "log_crs", pr[1], pr[2], "none", mech_base)
-  bt <- if (truth == pr[1]) h$b_i else h$b_j; bo <- if (truth == pr[1]) h$b_j else h$b_i
-  check(near(bt, 1, 1e-5) && near(bo, 0, 1e-5), paste0("compliance, ", pr[1], " vs ", pr[2], ", truth ", truth))
-}
-check(identical(h2h_verdict(c(0.01, 0.5, 0.01, 0.5), c(0.5, 0.01, 0.01, 0.5)),
-                c("i preferred", "j preferred", "both add", "not separable")), "head-to-head verdicts")
-
-dA <- prep(plant(native, "synth_A", "pfvc", 2, noise = FALSE, round = FALSE))
-vA <- dA[dA$cohort == "vent", ] %>% filter(!is.na(crs)) %>% mutate(log_crs = log(crs))
-check(fit_head_to_head(vA, "log_crs", "pfvc", "pfvc_age25", "age", mech_base)$verdict == "not identifiable",
-      "PFVC vs PFVC at 25, age-adjusted: not identifiable (they differ only by the age curve)")
-check(fit_head_to_head(vA, "log_crs", "pva", "ptlc", "none", mech_base)$verdict == "not identifiable",
-      "alveolar volume vs TLC: not identifiable (nearly the same variable)")
-
 message("1c. Valid ranges: a truth undefined over 80 leaves those patients out of its world")
 pt <- plant(native, "synth_A", "ptlc", 2)
 check(all(pt$age <= 80) && any(native$age > 80) && nrow(pt) == sum(!is.na(native$ptlc)), "TLC world holds only patients with TLC defined")

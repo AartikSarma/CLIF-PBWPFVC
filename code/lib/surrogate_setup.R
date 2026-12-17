@@ -48,12 +48,12 @@ if (length(empty_sizes))
        "They need the GitHub build of rspiro (thlytras/rspiro); install it and rebuild the cohorts, or drop them from PBWPFVC_SIZES.")
 adjs <- names(SURROGATE_ADJUSTMENTS)
 size_label <- function(x) dplyr::recode(x, pbw = "PBW", !!!SURROGATE_SIZES)
-grid_fit <- function(data, outcome, base, family = "gaussian", expect_b2 = NA_real_, adj_set = adjs, label = NA_character_)
+grid_fit <- function(data, outcome, base, family = "gaussian", adj_set = adjs, label = NA_character_)
   purrr::map_dfr(alts, function(a) purrr::map_dfr(adj_set, function(j)
-    fit_two_size(data, outcome, a, j, base, family, expect_b2))) %>% mutate(model = label, .before = 1)
+    fit_two_size(data, outcome, a, j, base, family))) %>% mutate(model = label, .before = 1)
 
 
-forest <- function(tab, title, ref_b2 = NA_real_, ref_b1 = 0) {
+forest <- function(tab, title) {
   tab %>% filter(!is.na(b1)) %>%
     select(model, alt, adjustment, b1, se_b1, b2, se_b2, lambda_resid_sd) %>%
     pivot_longer(c(b1, b2), names_to = "term", values_to = "est") %>%
@@ -62,7 +62,6 @@ forest <- function(tab, title, ref_b2 = NA_real_, ref_b1 = 0) {
            identifiable = lambda_resid_sd >= IDENTIFIABLE_SD) %>%
     ggplot(aes(x = est, y = adjustment, xmin = est - 1.96 * se, xmax = est + 1.96 * se, colour = term, alpha = identifiable)) +
     geom_vline(xintercept = 0, colour = "grey50") +
-    { if (!is.na(ref_b2)) geom_vline(xintercept = ref_b2, linetype = 2, colour = "grey50") } +
     geom_pointrange(position = position_dodge(width = 0.5), size = 0.25) +
     scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.3), guide = "none") +
     facet_grid(model ~ alt) + labs(x = "coefficient (95% CI)", y = "adjustment", colour = NULL, title = title) +

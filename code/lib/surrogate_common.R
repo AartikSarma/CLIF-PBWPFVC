@@ -9,8 +9,10 @@
 #     Y = b1 * log PBW + b2 * log alt + covariates
 # which is the same model as
 #     Y = (b1 + b2) * log PBW - b2 * lambda,   lambda = log(PBW / alt)
-# so gamma = -b2 is the association of the error lambda with Y at a fixed PBW. If alt
-# is the true size and Y scales with it, b1 = 0 and b2 = the scaling exponent.
+# so gamma = -b2 is the association of the error lambda with Y at a fixed PBW.
+# Tests of which size fits best (b2 = 1, head-to-heads between sizes) were removed
+# 2026-12-17: mechanics differ by age and sex for reasons other than lung size, so a
+# better fit does not say which size is right.
 # =============================================================================
 
 suppressPackageStartupMessages({
@@ -109,12 +111,10 @@ approx_rr <- function(coef, se, delta, family, sigma = NA_real_) {
 
 # ---- The two-size fit ----------------------------------------------------------
 # outcome: column name; base: covariate string; family: "gaussian" or "binomial".
-# expect_b2: the value of b2 expected if alt is the true size (tested beside b2 = 0).
 # Returns one row: b1, b2 and their SEs, gamma = -b2 (lambda at fixed PBW), the tests,
 # the SD of lambda in the sample, its residual SD after log PBW and the adjustment, the
 # share of it left, and n.
-fit_two_size <- function(d, outcome, alt, adj = "none", base = "", family = "gaussian",
-                         expect_b2 = NA_real_, min_n = 30) {
+fit_two_size <- function(d, outcome, alt, adj = "none", base = "", family = "gaussian", min_n = 30) {
   adj_t <- adjustment_terms(adj)
   dd <- d
   dd$log_alt <- log(dd[[alt]])
@@ -125,7 +125,7 @@ fit_two_size <- function(d, outcome, alt, adj = "none", base = "", family = "gau
   dd <- dd[stats::complete.cases(dd[, vars, drop = FALSE]), , drop = FALSE]
   out <- tibble(outcome = outcome, alt = alt, adjustment = adj, n = nrow(dd))
   na_row <- mutate(out, b1 = NA_real_, se_b1 = NA_real_, b2 = NA_real_, se_b2 = NA_real_, cov_b1b2 = NA_real_,
-                   p_b1_zero = NA_real_, p_b2_zero = NA_real_, p_b2_expected = NA_real_, p_ratio_only = NA_real_,
+                   p_b1_zero = NA_real_, p_b2_zero = NA_real_, p_ratio_only = NA_real_,
                    sum_b = NA_real_, gamma = NA_real_, se_gamma = NA_real_,
                    lambda_sd = NA_real_, lambda_resid_sd = NA_real_, share_lambda_left = NA_real_,
                    sigma = NA_real_, n_events = NA_real_)
@@ -151,7 +151,6 @@ fit_two_size <- function(d, outcome, alt, adj = "none", base = "", family = "gau
          b1 = b[[1]], se_b1 = se[[1]], b2 = b[[2]], se_b2 = se[[2]], cov_b1b2 = Vb[1, 2],
          p_b1_zero = pt2(b[[1]] / se[[1]]),
          p_b2_zero = pt2(b[[2]] / se[[2]]),
-         p_b2_expected = if (is.na(expect_b2)) NA_real_ else pt2((b[[2]] - expect_b2) / se[[2]]),
          p_ratio_only = pt2(sum_b / se_sum),
          sum_b = sum_b, gamma = gamma, se_gamma = se_g,
          lambda_sd = lam_sd0, lambda_resid_sd = lam_sd, share_lambda_left = lam_sd / lam_sd0, sigma = sigma,
@@ -198,57 +197,8 @@ identifiability <- function(d) {
   })
 }
 
-# ---- Head-to-head between alternatives (amendment 1) ---------------------------------
-# Encompassing model on the patients for whom both sizes are valid:
-#   Y = b0 log PBW + bi log alt_i + bj log alt_j + covariates
-# Wald test that each alternative adds to the other, and the AIC of each two-term model
-# (PBW + one alternative) on the same sample. If alt_i is the size Y scales with, bi is
-# the scaling exponent and bj = 0.
-fit_head_to_head <- function(d, outcome, alt_i, alt_j, adj = "none", base = "", family = "gaussian", min_n = 30) {
-  adj_t <- adjustment_terms(adj)
-  dd <- d; dd$la_i <- log(dd[[alt_i]]); dd$la_j <- log(dd[[alt_j]])
-  extra <- c(if (nzchar(base)) base, if (nzchar(adj_t)) adj_t)
-  f_ij <- stats::as.formula(paste(outcome, "~", paste(c("log_pbw", "la_i", "la_j", extra), collapse = " + ")))
-  dd <- dd[stats::complete.cases(dd[, all.vars(f_ij), drop = FALSE]), , drop = FALSE]
-  out <- tibble(outcome = outcome, alt_i = alt_i, alt_j = alt_j, adjustment = adj, n = nrow(dd))
-  na <- mutate(out, b_i = NA_real_, se_i = NA_real_, b_j = NA_real_, se_j = NA_real_, cov_ij = NA_real_,
-               p_i_adds = NA_real_, p_j_adds = NA_real_, aic_i = NA_real_, aic_j = NA_real_, pair_resid_sd = NA_real_,
-               verdict = NA_character_)
-  if (nrow(dd) < min_n) return(na)
-  # what is left of log(alt_i / alt_j) given log PBW and the adjustment: below the
-  # identifiability floor the pair cannot be told apart (e.g. PFVC and PFVC at 25 once
-  # age is adjusted for, since they differ only by GLI's age curve)
-  dd$diff_ij <- dd$la_i - dd$la_j
-  pair_sd <- stats::sd(stats::resid(stats::lm(stats::as.formula(paste("diff_ij ~", paste(c("log_pbw", if (nzchar(adj_t)) adj_t), collapse = " + "))), data = dd)))
-  fitf <- function(f) tryCatch(if (family == "gaussian") stats::lm(f, data = dd) else
-    suppressWarnings(stats::glm(f, data = dd, family = stats::binomial())), error = function(e) NULL)
-  m <- fitf(f_ij)
-  m_i <- fitf(stats::as.formula(paste(outcome, "~", paste(c("log_pbw", "la_i", extra), collapse = " + "))))
-  m_j <- fitf(stats::as.formula(paste(outcome, "~", paste(c("log_pbw", "la_j", extra), collapse = " + "))))
-  if (is.null(m) || is.null(m_i) || is.null(m_j) || any(is.na(stats::coef(m)[c("la_i", "la_j")]))) return(na)
-  cf <- stats::coef(m); V <- stats::vcov(m)
-  se <- sqrt(diag(V)[c("la_i", "la_j")])
-  dfr <- if (family == "gaussian") m$df.residual else Inf
-  p <- 2 * stats::pt(-abs(cf[c("la_i", "la_j")] / se), df = dfr)
-  verdict <- if (pair_sd < IDENTIFIABLE_SD) "not identifiable" else h2h_verdict(p[[1]], p[[2]])
-  mutate(out, b_i = cf[["la_i"]], se_i = se[[1]], b_j = cf[["la_j"]], se_j = se[[2]], cov_ij = V["la_i", "la_j"],
-         p_i_adds = p[[1]], p_j_adds = p[[2]], aic_i = stats::AIC(m_i), aic_j = stats::AIC(m_j), pair_resid_sd = pair_sd,
-         verdict = verdict)
-}
-h2h_verdict <- function(p_i, p_j, alpha = 0.05) dplyr::case_when(
-  is.na(p_i) | is.na(p_j) ~ NA_character_,
-  p_i < alpha & p_j >= alpha ~ "i preferred",
-  p_j < alpha & p_i >= alpha ~ "j preferred",
-  p_i < alpha & p_j < alpha ~ "both add",
-  TRUE ~ "not separable")
-# Head-to-head pairs: every pair of the main sizes, and each GLI Global size against its
-# GLI 2012 counterpart (the sensitivity sizes are not paired with the rest).
+# The GLI Global sizes are sensitivity sizes (lib/surrogate_setup.R checks them apart).
 SENSITIVITY_SIZES <- c("pfvc_gl", "pfvc_gl_age25")
-alt_pairs <- function() {
-  a <- setdiff(names(SURROGATE_SIZES), SENSITIVITY_SIZES)
-  c(utils::combn(a, 2, simplify = FALSE),
-    Filter(function(pr) all(pr %in% names(SURROGATE_SIZES)), list(c("pfvc", "pfvc_gl"), c("pfvc_age25", "pfvc_gl_age25"))))
-}
 
 # ---- Masking: lib/masking.R (shared by every analysis script) ------------------
 source(file.path("code", "lib", "masking.R"))

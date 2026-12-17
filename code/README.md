@@ -113,15 +113,14 @@ Rscript -e 'install.packages("https://github.com/thlytras/rspiro/archive/8d22e84
 | `01_build_cohorts.R` | `cohorts` | Runs `cohort/identify.R`, `cohort/quality_checks.R` and `cohort/derive_variables.R` for the ventilated cohort (gated, then derive again ungated) and the no-support control, then `cohort/extract_surrogate.R`. Cached: a step whose output is current is skipped, and the log says why one reruns (`PBWPFVC_REBUILD=1`, `PBWPFVC_PLAN=1`) | `attrition_log_`, `dist_` (from derive) |
 | `02_size_comparison.R` | `size` | PBW against predicted FVC: the cohort table (T1), where the two disagree by age, sex, race and height (T2, figures 1-2), identifiability (T3); with `--supplement`, the dosing rule (T9) | `surrogate_*_` |
 | `03_vt_pfvc_vs_vt_pbw.R` | `vt` | VT/PFVC against VT/PBW as in the original paper: Table 1, mortality (VT/PFVC, VT/PBW, both), AIC, E-values, CONSORT, the delivered-dose distribution; with `--supplement`, Fine-Gray for ventilator-free days and the saturated model | `table1_`, `regression_results_long_`, `aic_comparison_all_`, `evalues_`, `consort_diagram_`, `size_`, `dose_` |
-| `04_outcomes.R` | `outcomes` | Mortality on log PBW + log PFVC (T7), the benchmark against VT/PBW (T7b); the head-to-head between sizes (T7c) only with `--sensitivity` | `surrogate_*_` |
+| `04_outcomes.R` | `outcomes` | Mortality on log PBW + log PFVC (T7), the benchmark against VT/PBW (T7b) | `surrogate_*_` |
 | `05_mechanics.R` | `mechanics` | Compliance and its coupling (T4), calibration, the tidal volume chosen on minimal pressure support (T5) | `surrogate_*_` |
 | `06_injury_slopes.R` | `injury_slopes` | Platelet, creatinine, vasopressor-dose (any vasopressor as a sensitivity) and OSI slopes on the ventilator and AKI, on log PBW + log PFVC, unadjusted and adjusted, with the residual SD of λ left after each adjustment; the hypoxemic never-intubated control as negative control (platelets, creatinine, vasopressor; OSI has no control), both arms on the ICU-admission clock (control index within 6 h of ICU admission, and 24 h as a sensitivity; `PBWPFVC_CONTROL_INDEX_WINDOW_H`); the index markers (T8) | `injury_quick_`, `surrogate_negative_control_` |
 | `07_injury_lag.R` | `injury_lag` | The change in each daily marker 1-3 days later on controlled-mode days: log VT/PBW, log PBW/PFVC and their interaction, with collider sensitivities | `injury_lag_` |
 | `08_injury_joint_model.R` | `joint_model` | One joint model per marker (platelets; creatinine with dialysis as a third cause; vasopressor dose; OSI; any vasopressor optional; `MARKERS`), adjusted and unadjusted, ventilated cohort, index clock: runs `joint_model/panel.R`, `fit.R`, `report.R` (and `figures.R` with `FIGURE=1`) | `jm_panel_summary_`, `jm_manifest_`, `jm_estimates_`, `jm_scale_`, `jm_level_contrast_`, `jm_movement_`, `jm_lme_check_`, `jm_association_hr_` |
 
 The runner's `supplement` stage (off by default; `--supplement` or by name) runs
-`supplement/xsec_crs_channels.R` (the Crs exponent through each input of PFVC, and
-normalised elastance by age) and `supplement/xsec_dp_vtpfvc_additive.R` (driving pressure and VT/PFVC as
+`supplement/xsec_dp_vtpfvc_additive.R` (driving pressure and VT/PFVC as
 additive mortality risks) on both cohorts, and `supplement/xsec_vtpbw_gate_collider.R`
 (does the 6-8 gate link predicted size to illness) once. `supplement/measurement_check.R`
 (is a marker missing in a way that biases the comparison) is run by hand.

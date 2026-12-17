@@ -1,7 +1,7 @@
 # =============================================================================
 # Pool the surrogate analysis across sites (aggregates only)
 # =============================================================================
-# Reads each site's <site folder>/surrogate/surrogate_{compliance, psv, mortality, headtohead}_<site>.csv
+# Reads each site's <site folder>/surrogate/surrogate_{compliance, psv, mortality}_<site>.csv
 # (masked for export: counts under the cell size are "<10", which pooling never needs)
 # (coefficients and their covariance; never patient rows) and pools b1, b2 and
 # gamma = -b2 for every model, alternative and adjustment:
@@ -61,26 +61,6 @@ pooled <- est %>% group_by(channel, model, outcome, alt, adjustment) %>% filter(
   ungroup() %>% mutate(sites = paste(sites, collapse = ","), .before = 1)
 readr::write_csv(pooled, file.path(out_dir, paste0("surrogate_pooled_", label, ".csv")))
 
-# head-to-head between alternatives (amendment 1): pool each term of the pair model
-# (common effect) and read the verdict from the pooled Wald tests
-source(file.path("code", "lib", "surrogate_common.R"))
-h2h <- purrr::map_dfr(sites, function(s) {
-  f <- file.path(root, s, "surrogate", paste0("surrogate_headtohead_", file_site[[s]], ".csv"))
-  if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE, col_types = readr::cols(n = "c")) %>% mutate(site = s) else NULL
-})
-if (nrow(h2h)) {
-  ph <- h2h %>% filter(!is.na(b_i), !is.na(b_j)) %>% group_by(model, alt_i, alt_j, adjustment) %>% filter(n() >= 2) %>%
-    summarise(k = n(),
-              b_i = sum(b_i / se_i^2) / sum(1 / se_i^2), se_i = sqrt(1 / sum(1 / se_i^2)),
-              b_j = sum(b_j / se_j^2) / sum(1 / se_j^2), se_j = sqrt(1 / sum(1 / se_j^2)),
-              site_verdicts = paste(sprintf("%s:%s", site, verdict), collapse = "; "),
-              delta_aic_sum = sum(aic_i - aic_j), pair_resid_sd = mean(pair_resid_sd), .groups = "drop") %>%
-    mutate(p_i_adds = 2 * stats::pnorm(-abs(b_i / se_i)), p_j_adds = 2 * stats::pnorm(-abs(b_j / se_j)),
-           verdict = ifelse(pair_resid_sd < IDENTIFIABLE_SD, "not identifiable", h2h_verdict(p_i_adds, p_j_adds)),
-           sites = paste(sites, collapse = ","))
-  readr::write_csv(ph, file.path(out_dir, paste0("surrogate_pooled_h2h_", label, ".csv")))
-}
-
 # per-site and pooled forest for the primary readings
 prim <- c("primary (given log VT)", "all minimal support")   # the vent vs control death model was dropped (2026-12-12)
 fp <- bind_rows(
@@ -91,10 +71,10 @@ fp <- bind_rows(
   mutate(who = factor(who, levels = rev(c(sites, "pooled (common effect)"))),
          alt = factor(alt, levels = c("pfvc", "pfvc_age25", "pva", "ptlc", "pfvc_gl", "pfvc_gl_age25")))
 p <- ggplot(fp, aes(x = b2, y = who, xmin = lo, xmax = hi, colour = adjustment)) +
-  geom_vline(xintercept = 0, colour = "grey50") + geom_vline(xintercept = 1, linetype = 2, colour = "grey50") +
+  geom_vline(xintercept = 0, colour = "grey50") +
   geom_pointrange(position = position_dodge(width = 0.5), size = 0.25) +
   facet_grid(model ~ alt, scales = "free_x") +
-  labs(x = "b2, the coefficient on log alternative (95% CI). Mechanics: 1 if the alternative is lung size. Mortality: -strain effect",
+  labs(x = "b2, the coefficient on log alternative (95% CI); gamma = -b2 is the association of PBW's error at a fixed PBW",
        y = NULL, title = paste0("Per site and pooled: ", label)) + theme_bw(base_size = 9) + theme(legend.position = "bottom")
 ggsave(file.path(out_dir, paste0("surrogate_pooled_forest_", label, ".png")), p, width = 14, height = 7, dpi = 150)
 message("surrogate_pool: ", nrow(pooled), " pooled rows from ", paste(sites, collapse = ", "), " -> ", out_dir)

@@ -1,5 +1,5 @@
 # =============================================================================
-# 05 Mechanics: does respiratory mechanics scale with PBW or with predicted FVC?
+# 05 Mechanics: is PBW's error against predicted FVC associated with respiratory mechanics?
 # =============================================================================
 # Reads analysis_surrogate.parquet (01_build_cohorts.R).
 #
@@ -18,10 +18,10 @@ source(file.path("code", "lib", "surrogate_setup.R"))
   vm <- vent %>% filter(!is.na(crs), crs > 0) %>% mutate(log_crs = log(crs))
   base_mech <- "peep_set + zlsf + ns(bmi, 3)"
   comp <- bind_rows(
-    grid_fit(vm, "log_crs", paste("log_vt +", base_mech), expect_b2 = 1, label = "primary (given log VT)"),
-    grid_fit(vm, "log_crs", base_mech, expect_b2 = 1, label = "naive (coupled)"),
+    grid_fit(vm, "log_crs", paste("log_vt +", base_mech), label = "primary (given log VT)"),
+    grid_fit(vm, "log_crs", base_mech, label = "naive (coupled)"),
     grid_fit(vm %>% filter(peep_set <= 8, sf_ratio >= quantile(sf_ratio, 2 / 3, na.rm = TRUE)), "log_crs",
-             paste("log_vt +", base_mech), expect_b2 = 1, adj_set = c("none", "age"),
+             paste("log_vt +", base_mech), adj_set = c("none", "age"),
              label = "healthier lungs (PEEP<=8, SF top third)")) %>% mutate(site = site, .before = 1)
   write_out(comp, "compliance")
   # Coupling diagnostic: the coefficient on log VT in log Crs (primary model, PFVC, no
@@ -32,7 +32,7 @@ source(file.path("code", "lib", "surrogate_setup.R"))
   cfit <- stats::lm(stats::as.formula(paste("log_crs ~ log_vt + log(pbw) + log(pfvc) +", base_mech)), data = vm)
   write_out(tibble(site = site, log_vt_coef = stats::coef(cfit)[["log_vt"]], se = sqrt(stats::vcov(cfit)["log_vt", "log_vt"]),
                    n = stats::nobs(cfit)), "coupling")
-  save_fig(forest(comp, "Compliance: log Crs = b1 log PBW + b2 log alternative (+ covariates). If the alternative is lung size: b1 = 0, b2 = 1", 1),
+  save_fig(forest(comp, "Compliance: log Crs = b1 log PBW + b2 log alternative (+ covariates); gamma = -b2 is PBW's error at a fixed PBW"),
            "fig3_compliance", 13, 8)
   # binned calibration: log Crs (net of log VT and covariates) against each log size
   res <- stats::resid(stats::lm(stats::as.formula(paste("log_crs ~ log_vt +", base_mech)), data = vm, na.action = na.exclude))
@@ -42,17 +42,13 @@ source(file.path("code", "lib", "surrogate_setup.R"))
     tibble(size = s, x = log(vm[[s]]), y = res) %>% filter(is.finite(x), is.finite(y)) %>% mutate(x = x - mean(x)) %>%
       mutate(bin = dplyr::ntile(x, 10)) %>% group_by(size, bin) %>% summarise(x = mean(x), y = mean(y), n = n(), .groups = "drop")
   })
-  # the fitted exponent per size (slope of log Crs on log size, on the bins), printed in each panel
-  slopes <- cal %>% group_by(size) %>% summarise(slope = if (n() >= 3) stats::coef(stats::lm(y ~ x))[[2]] else NA_real_, .groups = "drop") %>%
-    mutate(size = factor(size_label(size), levels = size_label(c("pbw", alts))), lab = sprintf("fitted exponent %.2f", slope))
   p4 <- cal %>% mutate(size = factor(size_label(size), levels = size_label(c("pbw", alts)))) %>%
-    ggplot(aes(x, y)) + geom_abline(slope = 1, intercept = 0, linetype = 2, colour = "grey50") +
+    ggplot(aes(x, y)) +
     geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "steelblue", linewidth = 0.5) + geom_point() + geom_line() +
-    geom_text(data = slopes, aes(x = -Inf, y = Inf, label = lab), hjust = -0.05, vjust = 1.5, size = 3, inherit.aes = FALSE) +
     facet_wrap(~size, ncol = 3) +
     labs(x = "log size (centred), decile means", y = "log Crs net of log VT, PEEP, severity, BMI",
          title = "Compliance against each size",
-         subtitle = "Blue: fitted line. Dashed: proportionality (exponent 1), shown where it falls inside the y range") +
+         subtitle = "Blue: fitted line") +
     theme_bw(base_size = 10)
   save_fig(p4, "fig4_compliance_calibration", 10, 6.5)
 }
@@ -61,11 +57,11 @@ source(file.path("code", "lib", "surrogate_setup.R"))
 {
   vp <- vent %>% filter(!is.na(psv_vt), psv_vt > 0) %>% mutate(log_psv = log(psv_vt))
   psv <- bind_rows(
-    grid_fit(vp, "log_psv", "psv_ps + psv_peep", expect_b2 = 1, label = "all minimal support"),
-    grid_fit(vp %>% filter(psv_ps <= 5), "log_psv", "psv_peep", expect_b2 = 1, adj_set = c("none", "age"), label = "PS <= 5"),
-    grid_fit(vp %>% filter(psv_ps > 5), "log_psv", "psv_peep", expect_b2 = 1, adj_set = c("none", "age"), label = "PS 6-8")) %>%
+    grid_fit(vp, "log_psv", "psv_ps + psv_peep", label = "all minimal support"),
+    grid_fit(vp %>% filter(psv_ps <= 5), "log_psv", "psv_peep", adj_set = c("none", "age"), label = "PS <= 5"),
+    grid_fit(vp %>% filter(psv_ps > 5), "log_psv", "psv_peep", adj_set = c("none", "age"), label = "PS 6-8")) %>%
     mutate(site = site, .before = 1)
   write_out(psv, "psv")
-  save_fig(forest(psv, "Pressure-support tidal volume: if the alternative is lung size, b1 = 0, b2 = 1", 1), "fig5_psv", 13, 7)
+  save_fig(forest(psv, "Pressure-support tidal volume: log VT = b1 log PBW + b2 log alternative (+ covariates)"), "fig5_psv", 13, 7)
 }
 message(SCRIPT, " [", site, "]: done -> ", out_dir)

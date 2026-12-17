@@ -33,8 +33,8 @@
 #
 # Every mortality model adjusts for VT/PBW (the delivered dose; DP models must), BMI
 # (DP includes the chest wall), SOFA and SF ratio, the covariates of scripts 04-05.
-# The premise model (specific elastance across age, panel D) is not a mortality
-# model and holds no VT/PBW.
+# The premise model (specific elastance across age, the old panel D) was removed
+# 2026-12-17 with the other analyses that ask which size fits best.
 # With VT/PBW held, the remaining variation in VT/PFVC is the PBW/PFVC discordance,
 # so the VT/PFVC terms here are the discordance at a fixed dose. Each model is fitted
 # demographic-adjusted (+ age, sex, race) and unadjusted (demographics dropped).
@@ -90,9 +90,8 @@
 #   dp_vtpfvc_additive_lrt_{site}.csv         the likelihood-ratio tests and AICs
 #   dp_vtpfvc_additive_age_slopes_{site}.csv  per-SD ratio for DP and VT/PFVC by age:
 #                                             along continuous age and within age bands
-#   dp_vtpfvc_additive_espec_age_{site}.csv   specific elastance across age (the premise)
 #   dp_vtpfvc_additive_{site}.pdf             slopes by age, band estimates, predicted
-#                                             mortality, specific elastance by age
+#                                             mortality
 # Usage: uvr run code/supplement/xsec_dp_vtpfvc_additive.R
 # =============================================================================
 
@@ -111,7 +110,6 @@ write_csv <- function(x, file, ...) write_masked_csv(x, file, site_min_cell(conf
 # panel B needs this many deaths, panel D this many patients. The CLIF minimum-count
 # standard.
 MIN_DEATHS_TO_DRAW <- 10L
-MIN_PATIENTS_TO_DRAW <- 10L
 site_name <- config$site_name
 final_dir <- final_dir_for("supplement")
 
@@ -414,35 +412,6 @@ age_slopes <- imap_dfr(fitted_rungs, function(models, key) {
 })
 
 # =============================================================================
-# The premise: specific elastance (DP per percent of predicted FVC) across age
-# =============================================================================
-# Not a mortality model: log Espec on an age spline with sex, race, BMI, SOFA and
-# SF, with no VT/PBW term.
-
-espec_model <- fit_without_warnings(
-  lm(log(espec) ~ ns(age_at_admission, 4) + sex_category + race_category + bmi + sofa_total + sf10,
-     data = complete_mechanics), "specific elastance by age")
-espec_reference <- tibble(
-  age_at_admission = AGE_CURVE_GRID,
-  sex_category  = factor("Male",  levels = levels(complete_mechanics$sex_category)),
-  race_category = factor("WHITE", levels = levels(complete_mechanics$race_category)),
-  bmi = median(complete_mechanics$bmi), sofa_total = median(complete_mechanics$sofa_total),
-  sf10 = median(complete_mechanics$sf10))
-espec_prediction <- predict(espec_model, newdata = espec_reference, interval = "confidence")
-espec_by_age <- bind_rows(
-  espec_reference %>% transmute(age = age_at_admission,
-                                espec = exp(espec_prediction[, "fit"]),
-                                espec_lo = exp(espec_prediction[, "lwr"]),
-                                espec_hi = exp(espec_prediction[, "upr"]),
-                                summary = "adjusted fit (male; White; median BMI SOFA and SF)"),
-  complete_mechanics %>% group_by(age_band) %>%
-    summarise(age = median(age_at_admission),
-              espec_lo = quantile(espec, 0.25), espec_hi = quantile(espec, 0.75),
-              espec = median(espec), n_patients = n(), .groups = "drop") %>%
-    mutate(summary = "observed median and IQR by age band", age_band = as.character(age_band))) %>%
-  mutate(site = site_name, unit = "cmH2O per percent of predicted FVC", .before = 1)
-
-# =============================================================================
 # Write the tables
 # =============================================================================
 
@@ -452,8 +421,6 @@ write_csv(lrt_table,
           file.path(final_dir, paste0("dp_vtpfvc_additive_lrt_", site_name, ".csv")))
 write_csv(age_slopes,
           file.path(final_dir, paste0("dp_vtpfvc_additive_age_slopes_", site_name, ".csv")))
-write_csv(espec_by_age,
-          file.path(final_dir, paste0("dp_vtpfvc_additive_espec_age_", site_name, ".csv")))
 
 lrt_table %>% filter(outcome_model == "logistic") %>%
   select(adjustment, age_adjustment, vtpbw_adjustment, test, chisq, df, p) %>%
@@ -538,24 +505,13 @@ risk_panel <- ggplot(prediction_grid, aes(dp, risk, colour = vtpfvc_label, fill 
        x = "Driving pressure (cmH2O)", y = "Predicted mortality", colour = NULL, fill = NULL) +
   theme_minimal(base_size = 11) + theme(legend.position = "bottom")
 
-espec_panel <- ggplot() +
-  geom_ribbon(data = filter(espec_by_age, str_starts(summary, "adjusted")),
-              aes(age, ymin = espec_lo, ymax = espec_hi), fill = OKABE_ITO[["espec"]], alpha = 0.15) +
-  geom_line(data = filter(espec_by_age, str_starts(summary, "adjusted")),
-            aes(age, espec), colour = OKABE_ITO[["espec"]], linewidth = 0.9) +
-  geom_pointrange(data = filter(espec_by_age, str_starts(summary, "observed"), n_patients >= MIN_PATIENTS_TO_DRAW),
-                  aes(age, espec, ymin = espec_lo, ymax = espec_hi), colour = "grey30") +
-  labs(title = "D. Pressure per unit of strain, by age",
-       x = "Age (years)", y = "DP / (VT/PFVC)\n(cmH2O per % predicted FVC)") +
-  theme_minimal(base_size = 11)
-
-figure <- slopes_panel / band_panel / risk_panel / espec_panel +
-  plot_layout(heights = c(1, 1, 1, 0.8)) +
+figure <- slopes_panel / band_panel / risk_panel +
+  plot_layout(heights = c(1, 1, 1)) +
   plot_annotation(
     title = paste0("Driving pressure and VT/PFVC as additive predictors of mortality (", site_name, ")"),
     subtitle = paste("Logistic models; VT/PBW (3-df spline), BMI, SOFA and SF ratio held fixed. A-B: both adjustment sets, age linear and spline.",
-                     "C: demographic-adjusted, age spline. D: no VT/PBW."))
+                     "C: demographic-adjusted, age spline."))
 ggsave(file.path(final_dir, paste0("dp_vtpfvc_additive_", site_name, ".pdf")),
-       figure, width = 12, height = 15)
+       figure, width = 12, height = 12)
 
 message("Wrote dp_vtpfvc_additive_* to ", final_dir)
