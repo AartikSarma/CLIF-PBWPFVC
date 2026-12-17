@@ -15,7 +15,9 @@
 #   pooled_biotrauma.R   the joint models (per 0.1 log units of PFVC)
 #   pooled_injury.R      the injury slopes (06) and day-by-day changes (07), and the
 #                        slopes' ventilated-minus-control contrast
-#   pooled_displays.R    figures 1C and 2 and the ratio's height channel
+#   pooled_displays.R    Figures 1, 2 and S1
+#   manuscript_set.R     the numbered tables, Figure 3 and All sites/INDEX.md, from what
+#                        the steps above wrote and the sites' own tables (lib/manuscript_items.R)
 # Each step finds its own sites (lib/pooling_sites.R): every folder except All sites/
 # that holds the block it reads. This script first prints, for each step, which
 # folders it will use and which it skips and why, then runs the steps and stops at the
@@ -27,8 +29,10 @@
 #   PBWPFVC_POOL_SITES     a comma-separated list of folders, in place of discovery
 #   PBWPFVC_POOL_LABEL     the pooled surrogate label (default all)
 #   PBWPFVC_POOL_STEPS     a comma-separated subset of: surrogate_pool, surrogate_report,
-#                          biotrauma, injury, displays (default all five)
-# Output: <root>/All sites/ (the surrogate report in All sites/surrogate/report/).
+#                          biotrauma, injury, displays, manuscript (default all six)
+# Output: <root>/All sites/: the numbered figures and tables and INDEX.md, which maps
+# each to what it shows and the script that makes it; the pooled estimates behind them in
+# All sites/estimates/; the surrogate pool and its review report in All sites/surrogate/.
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(purrr) })
 source(file.path("code", "lib", "pooling_sites.R"))
@@ -38,9 +42,11 @@ if (!dir.exists(root)) stop("results root not found: ", root, ". Set PBWPFVC_RES
 override <- pooling_env_list("PBWPFVC_POOL_SITES")
 label <- Sys.getenv("PBWPFVC_POOL_LABEL", "all")
 ALL_STEPS <- c(surrogate_pool = "surrogate_pool.R", surrogate_report = "surrogate_report.R",
-               biotrauma = "pooled_biotrauma.R", injury = "pooled_injury.R", displays = "pooled_displays.R")
-NEED <- c(surrogate_pool = "surrogate_pool", surrogate_report = "surrogate", biotrauma = "attrition", injury = "attrition", displays = "attrition")
-MIN_SITES <- c(surrogate_pool = 2, surrogate_report = 1, biotrauma = 1, injury = 1, displays = 1)
+               biotrauma = "pooled_biotrauma.R", injury = "pooled_injury.R", displays = "pooled_displays.R",
+               manuscript = "manuscript_set.R")
+NEED <- c(surrogate_pool = "surrogate_pool", surrogate_report = "surrogate", biotrauma = "attrition", injury = "attrition", displays = "attrition",
+          manuscript = "attrition")
+MIN_SITES <- c(surrogate_pool = 2, surrogate_report = 1, biotrauma = 1, injury = 1, displays = 1, manuscript = 1)
 steps <- pooling_env_list("PBWPFVC_POOL_STEPS")
 if (!length(steps)) steps <- names(ALL_STEPS)
 if (length(bad <- setdiff(steps, names(ALL_STEPS))))
@@ -84,6 +90,6 @@ for (p in plan) {
 }
 message("=============================================================")
 message("Pooling complete: ", if (length(ran)) paste(ran, collapse = ", ") else "no step had enough sites", ".")
-message("Output: ", file.path(root, POOLED_FOLDER), if ("surrogate_report" %in% ran)
+message("Output: ", file.path(root, POOLED_FOLDER), if ("manuscript" %in% ran) paste0("; index: ", file.path(root, POOLED_FOLDER, "INDEX.md")) else "", if ("surrogate_report" %in% ran)
   paste0("; report: ", file.path(root, POOLED_FOLDER, "surrogate", "report", "surrogate_report.html")) else "")
 message("=============================================================")

@@ -24,11 +24,12 @@
 # site's attrition log, utils/site_anonymization.R), and the script stops if a real
 # site name reaches a pooled table.
 #
-# Output (<root>/All sites/injury/):
+# Output (<root>/All sites/estimates/injury/, formatted as Tables S5 and S6 by manuscript_set.R):
 #   pooled_injury_slopes.csv            06 per arm
 #   pooled_injury_slopes_control.csv    06 ventilated minus control, ICU clock
 #   pooled_injury_lag.csv               07
-#   pooled_injury_slopes.pdf            forest of the unadjusted 06 slopes and contrasts
+# and <root>/All sites/Figure_S4_injury_slopes.pdf, the forest of the unadjusted 06
+# slopes and contrasts (lib/manuscript_items.R names it).
 #
 # Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
 #        PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_injury.R
@@ -40,7 +41,9 @@ root <- pooling_results_root()
 if (!dir.exists(root)) stop("results root not found: ", root)
 sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "pooled_injury")$folder
 if (!length(sites)) stop("pooled_injury: no site folder under ", root, " holds cross_sectional/attrition_log_<site>.csv")
-out_dir <- file.path(root, POOLED_FOLDER, "injury"); dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+source(file.path("code", "lib", "manuscript_items.R"))
+fig_dir <- file.path(root, POOLED_FOLDER); dir.create(fig_dir, showWarnings = FALSE)
+out_dir <- estimates_dir(fig_dir, "injury")   # the pooled tables; the figure is Figure S4
 source(here("utils", "site_anonymization.R"))
 alias_tbl <- build_site_aliases(file.path(root, sites))
 print_site_alias_key(alias_tbl)
@@ -158,7 +161,7 @@ if (nrow(slopes)) {
                              "log markers and vasopressor dose: log units per day; any vasopressor: probability per day; AKI: log hazard ratio"),
            x = NULL, y = NULL) +
       theme_minimal(base_size = 10) + theme(strip.text = element_text(face = "bold"))
-    ggsave(file.path(out_dir, "pooled_injury_slopes.pdf"), p, width = 4 + 3.2 * n_distinct(fd$column),
+    ggsave(ms_path(fig_dir, "Figure S4"), p, width = 4 + 3.2 * n_distinct(fd$column),
            height = 1.4 + 1.3 * n_distinct(fd$marker), limitsize = FALSE)
   }
 }

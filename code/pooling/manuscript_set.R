@@ -1,0 +1,415 @@
+# =============================================================================
+# The pooled manuscript set: numbered tables, Figure 3 and the index
+# =============================================================================
+# The last pooling step. It refits nothing and pools only what the sites returned:
+# it formats the tables the earlier steps pooled (estimates/, surrogate/) and the
+# sites' own aggregate tables into the numbered tables of lib/manuscript_items.R,
+# draws Figure 3 from the surrogate estimates, and writes All sites/INDEX.md, which
+# maps every numbered item to what it shows, its legend and the script that makes it,
+# and says which items this run could not make and why.
+#
+#   Table 1, S1  cohort characteristics (03 table1_, gated and ungated)
+#   Table 2      PBW's error by subgroup (02 surrogate_distribution_)
+#   Table 3      VT/PFVC and VT/PBW with mortality and VFDs (03 regression_results_long_,
+#                each site's estimates and their common-effect pool)
+#   Table 4, S7  PBW's error with mortality, compliance and PSV (surrogate_pooled_<label>.csv)
+#   Figure 3     the same, by site and pooled (04, 05 surrogate_ tables)
+#   Table 5, S4  the joint models (estimates/biotrauma/)
+#   Table S2     lambda left after each adjustment (02 surrogate_identifiability_)
+#   Table S3     E-values (03 evalues_)
+#   Table S5, S6 the injury slopes and day-by-day changes (estimates/injury/)
+#
+# Every table goes through write_masked_csv (lib/masking.R). Sites are anonymised as
+# they are read ("Site A" = the largest cohort), and the script stops if a real site
+# name reaches a table. Files earlier runs wrote at the top of All sites/ and no step
+# writes now are listed in INDEX.md for deletion by hand; nothing is deleted here.
+#
+# Usage: uvr run code/pooling/run_pooling.R runs this last. Alone, after the other steps:
+#        PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/manuscript_set.R
+# =============================================================================
+suppressPackageStartupMessages({ library(tidyverse); library(here); library(metafor) })
+source(here("code", "lib", "pooling_sites.R"))
+source(here("code", "lib", "masking.R"))
+source(here("code", "lib", "manuscript_items.R"))
+source(here("utils", "site_anonymization.R"))
+
+root <- pooling_results_root()
+if (!dir.exists(root)) stop("results root not found: ", root)
+sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "manuscript_set")$folder
+if (!length(sites)) stop("manuscript_set: no site folder under ", root, " holds cross_sectional/attrition_log_<site>.csv")
+out_dir <- file.path(root, POOLED_FOLDER); dir.create(out_dir, showWarnings = FALSE)
+est_root <- file.path(out_dir, ESTIMATES_FOLDER)
+label <- Sys.getenv("PBWPFVC_POOL_LABEL", "all")
+
+alias_tbl <- build_site_aliases(file.path(root, sites))
+print_site_alias_key(alias_tbl)
+anon <- function(x) anonymize_site(x, alias_tbl$aliases)
+REAL_SITE_NAMES <- unique(c(alias_tbl$table$site, alias_tbl$table$folder))
+SITE_LABELS <- sort(unique(anon(sites)))
+
+made <- list()      # item id -> "made" or the reason it was not
+note <- function(id, why) { made[[id]] <<- why; message(id, ": ", why) }
+
+# --- reading -----------------------------------------------------------------------
+# One family from every site (<site folder>/<sub>/<prefix><site name>.csv), counts as
+# text (a masked count reads "<10"), the site anonymised. A site without it is named.
+read_sites <- function(sub, prefix) {
+  got <- map(sites, function(s) {
+    site_name <- alias_tbl$table$site[alias_tbl$table$folder == s]
+    f <- file.path(root, s, sub, paste0(prefix, site_name, ".csv"))
+    if (!file.exists(f)) return(NULL)
+    hdr <- names(read_csv(f, n_max = 0, show_col_types = FALSE))
+    as_text <- grep(COUNT_COLUMNS, hdr, value = TRUE)
+    read_csv(f, show_col_types = FALSE, guess_max = 1e5,
+             col_types = do.call(cols, c(setNames(as.list(rep("c", length(as_text))), as_text),
+                                         list(.default = col_guess())))) %>%
+      mutate(site = anon(s))
+  })
+  missing <- sites[map_lgl(got, is.null)]
+  if (length(missing)) message("  ", sub, "/", prefix, "<site>.csv not returned by: ", paste(anon(missing), collapse = ", "))
+  bind_rows(got)
+}
+read_pooled <- function(...) {
+  f <- file.path(...)
+  if (file.exists(f)) read_csv(f, show_col_types = FALSE, guess_max = 1e5) else NULL
+}
+
+# --- formatting --------------------------------------------------------------------
+num <- function(x, digits = NULL) {
+  if (!is.null(digits)) return(ifelse(is.na(x), "", formatC(x, format = "f", digits = digits)))
+  ifelse(is.na(x), "", ifelse(abs(x) >= 100, formatC(x, format = "f", digits = 0),
+                              ifelse(abs(x) >= 10, formatC(x, format = "f", digits = 1), formatC(x, format = "f", digits = 2))))
+}
+ci_text <- function(est, lo, hi, digits = 2)
+  ifelse(is.na(est), "", paste0(num(est, digits), " (", num(lo, digits), ", ", num(hi, digits), ")"))
+i2_text <- function(x) ifelse(is.na(x), "", paste0(formatC(x, format = "f", digits = 0), "%"))
+# A total of count columns across sites: the released counts summed, "\u2265" when a
+# site masked its count, "masked" when every site did.
+count_text <- function(x) {
+  v <- masked_count(x); masked <- any(is.na(v) & !is.na(x) & nzchar(x))
+  tot <- sum(v, na.rm = TRUE)
+  if (masked && tot == 0) "masked" else paste0(if (masked) "\u2265" else "", tot)
+}
+
+# The common-effect pool of one set of site estimates (as the other pooling steps).
+pool_ce <- function(y, se) {
+  ok <- is.finite(y) & is.finite(se) & se > 0; y <- y[ok]; se <- se[ok]
+  k <- length(y)
+  if (!k) return(tibble(k = 0L, est = NA_real_, lo = NA_real_, hi = NA_real_, i2 = NA_real_))
+  if (k == 1) return(tibble(k = 1L, est = y, lo = y - 1.96 * se, hi = y + 1.96 * se, i2 = NA_real_))
+  fe <- rma(yi = y, sei = se, method = "EE")
+  re <- tryCatch(rma(yi = y, sei = se, method = "REML"), error = function(e) NULL)
+  tibble(k = k, est = as.numeric(fe$b), lo = fe$ci.lb, hi = fe$ci.ub, i2 = if (is.null(re)) NA_real_ else re$I2)
+}
+
+# Write one numbered table through the masking rule, after checking no real site name.
+write_item <- function(d, id) {
+  hit <- intersect(unlist(lapply(d, function(col) if (is.character(col)) unique(unlist(strsplit(col, ";"))) else NULL)),
+                   REAL_SITE_NAMES)
+  hit <- c(hit, intersect(names(d), REAL_SITE_NAMES))
+  if (length(hit)) stop(id, ": a real site name reached the table (", paste(hit, collapse = ", "), ")")
+  write_masked_csv(d, ms_path(out_dir, id))
+  note(id, "made")
+}
+
+# =============================================================================
+# Tables 1 and S1: cohort characteristics, by site and pooled
+# =============================================================================
+cohort_table <- function(t1) {
+  t1 <- t1 %>% mutate(level = coalesce(as.character(level), ""),
+                      row = factor(paste(characteristic, level, sep = "\r"),
+                                   levels = unique(paste(characteristic, level, sep = "\r"))))
+  cont <- !is.na(t1$median)
+  cell <- case_when(
+    t1$characteristic == "Patients" ~ as.character(coalesce(t1$n_patients, t1$n)),
+    cont ~ paste0(num(t1$median), " [", num(t1$q1), ", ", num(t1$q3), "]"),
+    is.na(masked_count(t1$n_patients)) ~ coalesce(t1$n_patients, ""),
+    TRUE ~ paste0(t1$n_patients, " (", num(t1$percent, 1), "%)"))
+  wide <- t1 %>% mutate(cell = cell) %>% select(row, characteristic, level, site, cell) %>%
+    pivot_wider(names_from = site, values_from = cell)
+  pooled <- t1 %>% group_by(row) %>% group_modify(function(g, key) {
+    if (g$characteristic[1] == "Patients") return(tibble(Pooled = count_text(coalesce(g$n_patients, g$n))))
+    if (any(!is.na(g$median))) {
+      m <- g$median[!is.na(g$median)]
+      return(tibble(Pooled = if (length(m) > 1) paste0("site medians ", num(min(m)), " to ", num(max(m))) else num(m)))
+    }
+    tot <- count_text(g$n_patients); den <- sum(masked_count(g$n), na.rm = TRUE)
+    tot_n <- suppressWarnings(as.numeric(sub("\u2265", "", tot)))
+    tibble(Pooled = if (is.na(tot_n) || den == 0) tot else paste0(tot, " (", num(100 * tot_n / den, 1), "%)"))
+  }) %>% ungroup()
+  wide %>% left_join(pooled, by = "row") %>% arrange(row) %>%
+    select(Characteristic = characteristic, Level = level, any_of(SITE_LABELS), Pooled)
+}
+t1 <- read_sites("cross_sectional", "table1_")
+if (nrow(t1)) write_item(cohort_table(t1), "Table 1") else note("Table 1", "no site returned cross_sectional/table1_")
+t1u <- read_sites(file.path("ungated", "cross_sectional"), "table1_")
+if (nrow(t1u)) write_item(cohort_table(t1u), "Table S1") else note("Table S1", "no site returned ungated/cross_sectional/table1_")
+
+# =============================================================================
+# Table 2: PBW's error by subgroup (simple average of the site means, as the report)
+# =============================================================================
+dist <- read_sites("surrogate", "surrogate_distribution_")
+if (nrow(dist)) {
+  dist <- dist %>% filter(alt == "pfvc")
+  GROUPING <- c(all = "All patients", sex_height = "Sex and height", age = "Age (years)", race = "Race")
+  rng <- function(x) { x <- x[!is.na(x)]; if (length(x) > 1) paste0(" [", num(min(x), 1), " to ", num(max(x), 1), "]") else "" }
+  t2 <- dist %>% mutate(grouping = factor(grouping, levels = unique(c(names(GROUPING), grouping))),
+                        subgroup = factor(subgroup, levels = unique(subgroup))) %>%
+    group_by(grouping, subgroup) %>%
+    summarise(n = count_text(n),
+              err = paste0(num(mean(lambda_centred_pct, na.rm = TRUE), 1), rng(lambda_centred_pct)),
+              pct6 = paste0(num(mean(pct_predicted_at_6, na.rm = TRUE), 1), rng(pct_predicted_at_6)),
+              k = sum(!is.na(lambda_centred_pct)), .groups = "drop") %>%
+    arrange(grouping, subgroup) %>%
+    transmute(Group = coalesce(GROUPING[as.character(grouping)], as.character(grouping)), Subgroup = as.character(subgroup), n,
+              `PBW's error vs cohort average, % [site range]` = err,
+              `6 mL/kg PBW as % of predicted FVC [site range]` = pct6, `Sites` = k)
+  write_item(t2, "Table 2")
+} else note("Table 2", "no site returned surrogate/surrogate_distribution_")
+
+# =============================================================================
+# Table 3: VT/PFVC and VT/PBW with mortality and VFDs, by site and pooled
+# =============================================================================
+reg <- read_sites("cross_sectional", "regression_results_long_")
+if (nrow(reg)) {
+  EXPOSURE <- c(vtpfvc = "VT/PFVC, per 1 percentage point", vtpbw = "VT/PBW, per 1 mL/kg")
+  ADJ <- c(adjusted = "Full covariates", unadjusted = "SOFA + S/F only")
+  reg <- reg %>% filter(term %in% names(EXPOSURE)) %>%
+    mutate(ratio = estimate_type %in% c("OR", "HR", "RR") | grepl("odds|hazard|ratio", outcome_scale, ignore.case = TRUE),
+           y = if_else(ratio, suppressWarnings(log(estimate)), estimate), se = std_error)
+  key <- c("analysis", "model_spec", "adjustment", "term")
+  site_cells <- reg %>% mutate(cell = if_else(ratio, ci_text(estimate, conf_low, conf_high), ci_text(estimate, conf_low, conf_high))) %>%
+    select(all_of(key), site, cell) %>% pivot_wider(names_from = site, values_from = cell)
+  pooled <- reg %>% group_by(across(all_of(key))) %>%
+    group_modify(function(g, k) {
+      p <- pool_ce(g$y, g$se); r <- g$ratio[1]
+      tibble(Pooled = if (r) ci_text(exp(p$est), exp(p$lo), exp(p$hi)) else ci_text(p$est, p$lo, p$hi),
+             k = p$k, `I2` = i2_text(p$i2), scale = if (r) paste(g$estimate_type[1], "per unit") else "difference per unit")
+    }) %>% ungroup()
+  spec_order <- c("VT/PFVC", "VT/PBW", "VT/PFVC + VT/PBW")
+  t3 <- site_cells %>% left_join(pooled, by = key) %>%
+    mutate(analysis = factor(analysis, unique(c("Mortality", "28-day VFDs", analysis))),
+           model_spec = factor(model_spec, unique(c(spec_order, model_spec))),
+           adjustment = factor(adjustment, unique(c("adjusted", "unadjusted", adjustment))),
+           term = factor(term, names(EXPOSURE))) %>%
+    arrange(analysis, adjustment, model_spec, term) %>%
+    transmute(Outcome = as.character(analysis), Scale = scale, Adjustment = coalesce(ADJ[as.character(adjustment)], as.character(adjustment)),
+              Model = as.character(model_spec), Exposure = EXPOSURE[as.character(term)],
+              across(any_of(SITE_LABELS)), `Pooled (95% CI)` = Pooled, k, `I2`)
+  write_item(t3, "Table 3")
+} else note("Table 3", "no site returned cross_sectional/regression_results_long_")
+
+# =============================================================================
+# Tables 4 and S7, Figure 3: PBW's error and mortality, compliance and PSV
+# =============================================================================
+PRIMARY <- c(mortality = "ventilated only", compliance = "primary (given log VT)", psv = "all minimal support")
+CHANNEL <- c(mortality = "In-hospital mortality, OR", compliance = "Respiratory system compliance, % change",
+             psv = "Tidal volume on minimal pressure support, % change")
+ADJ_ORDER <- c("none", "age", "sex", "height", "race")
+# gamma per log unit of lambda -> the display scale per 0.1 log units
+show_scale <- function(channel, x) if_else(channel == "mortality", exp(0.1 * x), 100 * (exp(0.1 * x) - 1))
+sp <- read_pooled(root, POOLED_FOLDER, "surrogate", label, paste0("surrogate_pooled_", label, ".csv"))
+if (!is.null(sp)) {
+  g <- sp %>% filter(term == "gamma (lambda at fixed PBW)", alt == "pfvc") %>%
+    mutate(est = show_scale(channel, ce), lo = show_scale(channel, ce_lo), hi = show_scale(channel, ce_hi),
+           re_est = show_scale(channel, re), re_l = show_scale(channel, re_lo), re_h = show_scale(channel, re_hi),
+           primary = model == PRIMARY[channel],
+           adjustment = factor(adjustment, unique(c(ADJ_ORDER, adjustment))),
+           channel = factor(channel, unique(c(names(CHANNEL), channel))))
+  surrogate_table <- function(d, with_model) d %>% arrange(channel, model, adjustment) %>%
+    transmute(Outcome = coalesce(CHANNEL[as.character(channel)], as.character(channel)),
+              Model = model, Adjustment = if_else(adjustment == "none", "Unadjusted", paste("Adjusted for", adjustment)),
+              k, `Per 0.1 log units of lambda, common effect (95% CI)` = ci_text(est, lo, hi),
+              `I2` = i2_text(I2),
+              `Random effects (95% CI)` = if_else(k >= 3, ci_text(re_est, re_l, re_h), "")) %>%
+    { if (with_model) . else select(., -Model) }
+  if (any(g$primary)) write_item(surrogate_table(filter(g, primary), FALSE), "Table 4") else note("Table 4", "no pooled primary model")
+  if (any(!g$primary)) write_item(surrogate_table(filter(g, !primary), TRUE), "Table S7") else note("Table S7", "no sensitivity model pooled")
+
+  site_g <- bind_rows(map(names(PRIMARY), function(ch) {
+    read_sites("surrogate", paste0("surrogate_", ch, "_")) %>% mutate(channel = ch)
+  })) %>% filter(alt == "pfvc", adjustment == "none", model == PRIMARY[channel], is.finite(gamma), is.finite(se_gamma)) %>%
+    transmute(channel, who = site, est = show_scale(channel, gamma), lo = show_scale(channel, gamma - 1.96 * se_gamma),
+              hi = show_scale(channel, gamma + 1.96 * se_gamma), pooled = FALSE)
+  fd <- bind_rows(site_g, g %>% filter(primary, adjustment == "none") %>%
+                    transmute(channel = as.character(channel), who = "Pooled", est, lo, hi, pooled = TRUE)) %>%
+    mutate(panel = factor(CHANNEL[channel], CHANNEL), who = factor(who, rev(c(SITE_LABELS, "Pooled"))),
+           null = if_else(channel == "mortality", 1, 0))
+  if (nrow(fd)) {
+    p3 <- ggplot(fd, aes(est, who, xmin = lo, xmax = hi, shape = pooled)) +
+      geom_vline(aes(xintercept = null), linetype = "dashed", colour = "grey50") +
+      geom_errorbarh(height = 0.2) + geom_point(size = 2.6) +
+      scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 18), guide = "none") +
+      facet_wrap(vars(panel), nrow = 1, scales = "free_x") +
+      labs(title = "PBW's error and mortality and mechanics, by site and pooled",
+           subtitle = "per 0.1 log units of lambda = log(PBW / PFVC) at a fixed PBW, unadjusted; 95% CI; diamond = common-effect pool",
+           x = NULL, y = NULL) +
+      theme_minimal(base_size = 10) + theme(strip.text = element_text(face = "bold"))
+    ggsave(ms_path(out_dir, "Figure 3"), p3, width = 11, height = 1.6 + 0.35 * n_distinct(fd$who))
+    note("Figure 3", "made")
+  } else note("Figure 3", "no site estimates for the primary models")
+} else for (id in c("Table 4", "Table S7", "Figure 3"))
+  note(id, paste0("no pooled surrogate table (surrogate/", label, "/); the surrogate_pool step needs two or more sites"))
+
+# =============================================================================
+# Tables 5 and S4: the joint models, pooled
+# =============================================================================
+MARKER <- c(platelets = "Platelets", creatinine = "Creatinine", pressor_dose = "Vasopressor dose", osi = "OSI",
+            any_pressor = "Any vasopressor (sensitivity)")
+bio_dir <- file.path(est_root, "biotrauma")
+lc <- read_pooled(bio_dir, "pooled_biotrauma_level_contrast.csv")
+lt <- read_pooled(bio_dir, "pooled_biotrauma_longitudinal_terms.csv")
+panel_days <- function(p) suppressWarnings(as.numeric(gsub("[^0-9.]", "", as.character(p))))
+if (!is.null(lc) && nrow(lc)) {
+  # the main model's daily panel (the longest), pfvc form, per 0.1 log PFVC; shown per
+  # 0.1 log LOWER PFVC (about 10% smaller predicted lung), x100
+  lc <- lc %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
+    filter(model == "main", form == "pfvc", grid == "daily", unit == "per 0.1 log PFVC") %>%
+    filter(panel_days(panel_h) == max(panel_days(panel_h), na.rm = TRUE)) %>%
+    mutate(day = horizon_h / 24, est = -100 * pooled, lo_ = -100 * hi, hi_ = -100 * lo,
+           re_est = -100 * re_pooled, re_l = -100 * re_hi, re_h = -100 * re_lo,
+           marker_lab = coalesce(MARKER[marker], marker),
+           fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"))
+  # Table 5: the fit Figure 4 draws (creatinine with dialysis as a competing cause where
+  # returned), days 1, 3, 5 and 7, without the any-vasopressor sensitivity
+  main_fit <- lc %>% filter(marker != "any_pressor") %>% group_by(marker) %>%
+    filter(arm_tag == if (marker[1] == "creatinine" && any(arm_tag == "rrtcause_")) "rrtcause_" else "") %>% ungroup()
+  days <- intersect(c(1, 3, 5, 7), main_fit$day)
+  if (nrow(main_fit) && length(days)) {
+    t5 <- main_fit %>% filter(day %in% days) %>%
+      mutate(cell = paste0(ci_text(est, lo_, hi_), if_else(is.na(k), "", paste0("; k = ", k))),
+             marker = factor(marker, unique(c(names(MARKER), marker))),
+             adjustment = factor(adjustment, unique(c("adjusted", "unadjusted", adjustment)))) %>%
+      select(marker, marker_lab, fit, adjustment, day, cell) %>%
+      pivot_wider(names_from = day, values_from = cell, names_prefix = "Day ") %>%
+      arrange(marker, adjustment) %>%
+      transmute(Marker = marker_lab, Fit = fit, Adjustment = as.character(adjustment), across(starts_with("Day ")))
+    write_item(t5, "Table 5")
+  } else note("Table 5", "no pooled joint-model contrast at days 1, 3, 5 or 7")
+  s4 <- bind_rows(
+    lc %>% transmute(Family = "Level contrast (joint model)", marker, Marker = marker_lab, Fit = fit, Adjustment = adjustment,
+                     When = paste("Day", day), est, lo_, hi_, k, i2, re_est, re_l, re_h),
+    if (!is.null(lt) && nrow(lt)) lt %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
+      filter(model == "main", form == "pfvc", unit == "per 0.1 log PFVC") %>%
+      transmute(Family = "Longitudinal lung-size term", marker, Marker = coalesce(MARKER[marker], marker),
+                Fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"), Adjustment = adjustment,
+                When = if_else(grepl(":", term), "per day (lung size x day)", "at day 0 (lung size)"),
+                est = -100 * pooled, lo_ = -100 * hi, hi_ = -100 * lo, k, i2,
+                re_est = -100 * re_pooled, re_l = -100 * re_hi, re_h = -100 * re_lo)) %>%
+    mutate(marker = factor(marker, unique(c(names(MARKER), marker)))) %>%
+    arrange(Family, marker, Fit, Adjustment) %>%
+    transmute(Family, Marker, Fit, Adjustment, When,
+              `Per 0.1 log lower PFVC x100, common effect (95% CI)` = ci_text(est, lo_, hi_), k, `I2` = i2_text(i2),
+              `Random effects (95% CI)` = if_else(k >= 3, ci_text(re_est, re_l, re_h), ""))
+  write_item(s4, "Table S4")
+} else for (id in c("Table 5", "Table S4")) note(id, "no pooled joint-model table (estimates/biotrauma/); run the biotrauma step")
+
+# =============================================================================
+# Table S2: lambda left after each adjustment; Table S3: E-values
+# =============================================================================
+idf <- read_sites("surrogate", "surrogate_identifiability_")
+if (nrow(idf)) {
+  s2 <- idf %>% filter(alt == "pfvc") %>%
+    mutate(cell = paste0(num(sd_lambda, 3), " (", num(100 * share_lambda_left, 0), "%)"),
+           adjustment = factor(adjustment, unique(c(ADJ_ORDER, adjustment)))) %>%
+    select(adjustment, site, cell) %>% pivot_wider(names_from = site, values_from = cell) %>% arrange(adjustment) %>%
+    transmute(Adjustment = if_else(adjustment == "none", "log PBW only", paste("log PBW and", adjustment)),
+              across(any_of(SITE_LABELS)))
+  write_item(s2, "Table S2")
+} else note("Table S2", "no site returned surrogate/surrogate_identifiability_")
+ev <- read_sites("cross_sectional", "evalues_")
+if (nrow(ev)) {
+  s3 <- ev %>% arrange(factor(site, SITE_LABELS)) %>%
+    transmute(Site = site, across(any_of(c(Analysis = "analysis", Outcome = "outcome", Model = "model_spec", Fit = "model",
+                                              Adjustment = "adjustment"))),
+              Exposure = coalesce(term_label, term), `Exposure SD` = num(exposure_sd),
+              `Per SD, age linear (95% CI)` = ci_text(est_linage, lo_linage, hi_linage),
+              `Per SD, age spline (95% CI)` = ci_text(est_splineage, lo_splineage, hi_splineage),
+              `E-value, point` = num(evalue_point), `E-value, CI` = num(evalue_ci))
+  write_item(s3, "Table S3")
+} else note("Table S3", "no site returned cross_sectional/evalues_")
+
+# =============================================================================
+# Tables S5 and S6: the injury slopes and the day-by-day changes, pooled
+# =============================================================================
+INJ_MARKER <- c(MARKER, pressor_any = "Any vasopressor (sensitivity)", aki = "AKI (log HR)")
+inj_dir <- file.path(est_root, "injury")
+sl <- read_pooled(inj_dir, "pooled_injury_slopes.csv")
+slc <- read_pooled(inj_dir, "pooled_injury_slopes_control.csv")
+if (!is.null(sl) && nrow(sl)) {
+  # the ventilated cohort, its ICU-clock arm, the control arm, then the contrast
+  arm_rank <- function(a) case_when(a == "ventilated" ~ 1, startsWith(a, "ventilated (") ~ 2,
+                                    startsWith(a, "no-support") ~ 3, TRUE ~ 4)
+  n_text <- function(n, masked) if_else(is.na(n), paste0("masked at ", masked, " site(s)"), as.character(n))
+  s5 <- bind_rows(
+    sl %>% transmute(marker, Arm = arm, adjustment, n_patients = n_text(n_total, n_sites_masked), scale, effect_01, lo_01, hi_01, k, i2),
+    if (!is.null(slc) && nrow(slc)) slc %>% transmute(marker, Arm = paste0("Ventilated minus control (", window, ")"), adjustment,
+                                                      n_patients = "", scale, effect_01, lo_01, hi_01, k, i2)) %>%
+    mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))), Arm = factor(Arm, unique(Arm[order(arm_rank(Arm), Arm)])),
+           adjustment = factor(adjustment, unique(c(ADJ_ORDER, adjustment)))) %>%
+    arrange(marker, Arm, adjustment) %>% mutate(Arm = as.character(Arm)) %>%
+    transmute(Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Arm,
+              Adjustment = as.character(adjustment), Scale = scale, `n (summed)` = n_patients,
+              `Per 0.1 log units of lambda, common effect (95% CI)` = ci_text(effect_01, lo_01, hi_01, 4), k, `I2` = i2_text(i2))
+  if ("alt" %in% names(sl) && any(sl$alt != "pfvc")) message("Table S5: rows for sizes other than PFVC are kept, labelled by arm only")
+  write_item(s5, "Table S5")
+} else note("Table S5", "no pooled injury slopes (estimates/injury/); run the injury step")
+lag <- read_pooled(inj_dir, "pooled_injury_lag.csv")
+if (!is.null(lag) && nrow(lag)) {
+  s6 <- lag %>% filter(alt == "pfvc") %>%
+    mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))),
+           adjustment = factor(adjustment, unique(c(ADJ_ORDER, adjustment))),
+           term = factor(term, unique(c("s", "lambda", "s:lambda", term)))) %>%
+    arrange(marker, model, adjustment, lag, term) %>%
+    transmute(Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Model = model,
+              Adjustment = as.character(adjustment), `Lag (days)` = lag, Term = as.character(term), Units = units,
+              `Common effect (95% CI)` = ci_text(pooled, lo, hi, 4), k, `I2` = i2_text(i2))
+  write_item(s6, "Table S6")
+} else note("Table S6", "no pooled day-by-day table (estimates/injury/); run the injury step")
+
+# =============================================================================
+# The figures the other steps draw, and INDEX.md
+# =============================================================================
+for (id in MANUSCRIPT_ITEMS$id[grepl("\\.pdf$", MANUSCRIPT_ITEMS$file)]) {
+  if (!is.null(made[[id]])) next
+  made[[id]] <- if (file.exists(ms_path(out_dir, id))) "made" else "not made by this run (see the step's messages above)"
+}
+for (id in MANUSCRIPT_ITEMS$id) if (is.null(made[[id]])) made[[id]] <- "not made"
+
+stale <- RETIRED_POOLED_FILES[file.exists(file.path(out_dir, RETIRED_POOLED_FILES))]
+stray <- setdiff(list.files(out_dir), c(basename(MANUSCRIPT_ITEMS$file), "INDEX.md", ESTIMATES_FOLDER, "surrogate", stale))
+
+item_md <- function(section) {
+  it <- MANUSCRIPT_ITEMS %>% filter(section == !!section)
+  unlist(pmap(it, function(id, section, file, made_by, title, legend) c(
+    paste0("**", id, ". ", title, ".** ", legend),
+    "",
+    paste0("- File: `", file, "`", if (made[[id]] != "made") paste0(" (", made[[id]], ")") else ""),
+    paste0("- Made by: `code/", made_by, "`"),
+    "")))
+}
+index <- c(
+  "# Pooled manuscript set",
+  "",
+  paste0("Pooled across ", length(SITE_LABELS), " site(s): ", paste(SITE_LABELS, collapse = ", "),
+         " (anonymised; Site A has the largest cohort). Written by `code/pooling/run_pooling.R` on ",
+         format(Sys.time(), "%Y-%m-%d %H:%M %Z"), "."),
+  "",
+  paste("Every table follows the one masking rule (`code/lib/masking.R`): a count from 1 to 9 reads \"<10\".",
+        "Names, titles and legends live in `code/lib/manuscript_items.R`; renumber there.",
+        "The pooled estimates behind the items, every site's estimate beside each pool, are in `estimates/`;",
+        "the surrogate pool and its review report are in `surrogate/`."),
+  "",
+  "## Main", "", item_md("Main"),
+  "## Supplement", "", item_md("Supplement"),
+  if (length(stale)) c("## Files from earlier runs to delete by hand", "",
+                       "No pooling step writes these now; their contents moved to the numbered items or `estimates/`.", "",
+                       paste0("- `", stale, if_else(dir.exists(file.path(out_dir, stale)), "/` (folder)", "`")), "") else NULL,
+  if (length(stray)) c("## Other files here", "", "Not written by the pooling; left as they are.", "",
+                       paste0("- `", stray, "`"), "") else NULL)
+con <- file(file.path(out_dir, "INDEX.md"), open = "w", encoding = "UTF-8")
+writeLines(enc2utf8(index), con, useBytes = TRUE); close(con)
+if (length(stale)) message("Files from earlier pooling runs, no longer written (delete by hand):\n  ",
+                           paste(file.path(out_dir, stale), collapse = "\n  "))
+message("manuscript_set complete: ", sum(unlist(made) == "made"), " of ", nrow(MANUSCRIPT_ITEMS), " items -> ",
+        file.path(out_dir, "INDEX.md"))
