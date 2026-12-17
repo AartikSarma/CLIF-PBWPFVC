@@ -2,7 +2,7 @@
 # Mock joint-model tables, for testing the joint-model figures without JMbayes2
 # =============================================================================
 # Writes, for each named site, the aggregate tables 08_injury_joint_model.R returns
-# (jm_level_contrast_, jm_estimates_, jm_scale_, and creatinine's rrtcause_ twins) on
+# (jm_level_contrast_, jm_estimates_, jm_lme_check_, jm_scale_, and creatinine's rrtcause_ twins) on
 # the daily 7-day grid, pfvc form, plus the attrition log the pooling needs to find and
 # anonymise a site. The numbers are made up: this tests the drawing, not the models.
 # Site 3 (if there is one) gets an OSI fit whose lung-size terms did not converge, and
@@ -55,10 +55,23 @@ for (i in seq_along(sites)) {
     estimate = c(level, rate, 0.02), sd = c(0.004, rate_sd, 0.05),
     rhat = c(size_rhat, size_rhat, hazard_rhat), n_patients, n_deaths) %>%
     mutate(lo = estimate - 1.96 * sd, hi = estimate + 1.96 * sd, grid = "daily", site = site)
+  # the longitudinal submodel fitted alone, as joint_model/report.R writes it: the level
+  # and the divergence per day, a little off the joint model's
+  lme <- fits %>% rowwise() %>% reframe(
+    marker, model = "main", adjustment, exposure = "log_pfvc_sd",
+    term = c("level", "divergence per day"),
+    jm_estimate = c(level, rate), lme_estimate = c(level, rate) * (1 + rnorm(2, 0, 0.1)),
+    lme_se = c(0.004, rate_sd * 0.9), scale = "log marker",
+    size_terms_rhat = size_rhat, hazard_rhat) %>%
+    mutate(lme_lo = lme_estimate - 1.96 * lme_se, lme_hi = lme_estimate + 1.96 * lme_se,
+           jm_minus_lme = jm_estimate - lme_estimate, jm_minus_lme_in_lme_se = jm_minus_lme / lme_se,
+           grid = "daily", horizon_days = 7, site = site)
   write_tag <- function(d, family, rrt) write_csv(d, file.path(inj, paste0("jm_", family, "_", if (rrt) "rrtcause_" else "", "pfvc_7d_", site, ".csv")))
   write_tag(level %>% filter(marker != "creatinine"), "level_contrast", FALSE)
   write_tag(level %>% filter(marker == "creatinine"), "level_contrast", TRUE)
   write_tag(est %>% filter(marker != "creatinine"), "estimates", FALSE)
   write_tag(est %>% filter(marker == "creatinine"), "estimates", TRUE)
+  write_tag(lme %>% filter(marker != "creatinine"), "lme_check", FALSE)
+  write_tag(lme %>% filter(marker == "creatinine"), "lme_check", TRUE)
 }
 message("mock joint-model tables for ", paste(sites, collapse = ", "), " -> ", root)
