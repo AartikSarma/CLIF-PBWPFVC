@@ -24,7 +24,7 @@
 #                                            (final/cross_sectional/), on the gated and then the
 #                                            ungated cohort (final/ungated/cross_sectional/)
 #   outcomes       04_outcomes.R             mortality on log PBW + log PFVC (final/surrogate/)
-#   mechanics      05_mechanics.R            compliance, elastance, calibration, tidal volume
+#   mechanics      05_mechanics.R            compliance, calibration, tidal volume
 #                                            chosen on pressure support (final/surrogate/)
 #   injury_slopes  06_injury_slopes.R        platelet, creatinine, vasopressor and OSI slopes and
 #                                            AKI, with the no-support control as negative control

@@ -15,7 +15,7 @@
 #   pooled_biotrauma.R   the joint models (per 0.1 log units of PFVC)
 #   pooled_injury.R      the injury slopes (06) and day-by-day changes (07), and the
 #                        slopes' ventilated-minus-control contrast
-#   pooled_displays.R    figures 1C, 2 and 3C and the ratio's height channel
+#   pooled_displays.R    figures 1C and 2 and the ratio's height channel
 # Each step finds its own sites (lib/pooling_sites.R): every folder except All sites/
 # that holds the block it reads. This script first prints, for each step, which
 # folders it will use and which it skips and why, then runs the steps and stops at the

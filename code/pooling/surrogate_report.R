@@ -137,22 +137,12 @@ comp <- rds(sites, "compliance")
 if (!is.null(comp)) md <- c(md, "**Table 4c. PBW's error and compliance, with the lambda left after each adjustment** (per site; primary model; gamma = -b2 is the change in log Crs per log unit of lambda at a fixed PBW; SD of lambda left after log PBW and the adjustment, log units, with the share of its unadjusted SD; * below 0.02, not interpreted). Compare with the demographic benchmarks for compliance in Table 6b.", "",
   kable(gamma_table(comp, "primary (given log VT)")), "")
 cp <- rds(c(sites, natives), "coupling")
-if (!is.null(cp)) md <- c(md, "**Table 4d. Coupling diagnostic**: the coefficient on log VT in log Crs (0 = driving pressure follows VT; 1 = it does not, so compliance and Ers x PBW are coupled to the dosing rule by arithmetic). Both synthetic worlds set dP = VT/Crs, so this is 0 by construction here; a real site's value says how far the naive and normalised-elastance readings can be trusted.", "",
+if (!is.null(cp)) md <- c(md, "**Table 4d. Coupling diagnostic**: the coefficient on log VT in log Crs (0 = driving pressure follows VT; 1 = it does not, so compliance and Ers x PBW are coupled to the dosing rule by arithmetic). Both synthetic worlds set dP = VT/Crs, so this is 0 by construction here; a real site's value says how far the naive reading can be trusted.", "",
   kable(cp %>% transmute(site, `log VT coefficient` = sprintf("%.3f (SE %.3f)", log_vt_coef, se), n = mask_small(n))), "")
 for (s in natives[1]) { f <- fig(s, "fig4_compliance_calibration"); if (!is.null(f)) md <- c(md, sprintf("Native world (nothing planted), %s: ![calibration native](%s)", s, f), "") }
 
-# ---- 4 elastance ----
-el <- rds(c(sites, natives), "elastance")
-if (!is.null(el)) md <- c(md, "## 4. Normalised elastance", "",
-  "Gradient (t) of log(Ers x size) on each input alone; the right size leaves the smallest gradients. Last column: sum of squared t over the four inputs.", "",
-  kable(el %>% group_by(site, size) %>% summarise(age = f2(t[demographic == "age"]), height = f2(t[demographic == "height"]),
-                                                  female = f2(t[demographic == "female"]), black = f2(t[demographic == "black"]),
-                                                  `sum t^2` = f2(sum(t^2)), `SD log(Ers x size)` = f3(sd_log_norm_ers[1]), .groups = "drop") %>%
-          mutate(size = lab[size])), "")
-f <- fig(sites[1], "fig6_elastance_gradients"); if (!is.null(f)) md <- c(md, sprintf("![elastance](%s)", f), "")
-
-# ---- 5 pressure support ----
-md <- c(md, "## 5. Spontaneous tidal volume on minimal pressure support", "",
+# ---- 4 pressure support ----
+md <- c(md, "## 4. Spontaneous tidal volume on minimal pressure support", "",
         "log observed VT on log PBW and log alt, with PS level and PEEP; rows at PS <= 8 and PEEP <= 8. Expected if alt is lung size: b1 = 0, b2 = 1. If clinicians titrate PS to a mL/kg PBW target, b1 moves towards the titration share.", "")
 for (p in pools) { t <- pooled_table(p, "psv", c("all minimal support", "PS <= 5", "PS 6-8"), c("none", "age"))
   if (!is.null(t)) md <- c(md, sprintf("**Table 5 (%s, pooled).**", p), "", kable(t), "") }
@@ -163,9 +153,9 @@ if (!is.null(psv)) md <- c(md, "**Table 5c. PBW's error and spontaneous tidal vo
   kable(gamma_table(psv, "all minimal support")), "")
 f <- fig(sites[length(sites)], "fig5_psv"); if (!is.null(f)) md <- c(md, sprintf("![psv %s](%s)", sites[length(sites)], f), "")
 
-# ---- 6 mortality ----
+# ---- 5 mortality ----
 mort <- rds(sites, "mortality")
-md <- c(md, "## 6. Mortality (supporting; ventilated only; confounded by age)", "",
+md <- c(md, "## 5. Mortality (supporting; ventilated only; confounded by age)", "",
         "Ventilated only: logistic death on log PBW and log alt, log VT and severity (z log S/F on the scale shared with the control). The ventilated vs control difference-in-differences death model was dropped (2026-12-12). gamma = -b2 is the error's log-odds per log unit at a fixed PBW; OR per 0.1 log units of lambda. Lambda is an exact function of age, sex, height and race, all measured, so there is no unmeasured confounder for an E-value to bound; beside each row is the SD of lambda left after log PBW and that adjustment, with the share of its unadjusted SD. Table 6b gives the observed RR of each demographic on death, for scale.", "")
 if (!is.null(mort)) md <- c(md, "**Table 6.** Per site: unadjusted, and adjusted for age, sex or height one at a time (race is pooled in Table 6c).", "",
   kable(mort %>% filter(adjustment %in% c("none", "age", "sex", "height")) %>%
@@ -179,11 +169,11 @@ for (p in pools) { t <- pooled_table(p, "mortality", "ventilated only", c("none"
   if (!is.null(t)) md <- c(md, sprintf("**Table 6c (%s, pooled; b2 = -gamma).**", p), "", kable(t), "") }
 f <- fig(sites[1], "fig7_mortality"); if (!is.null(f)) md <- c(md, sprintf("![mortality](%s)", f), "")
 
-# ---- 7 other ----
-# ---- 7 head-to-head ----
+# ---- 6 other ----
+# ---- 6 head-to-head ----
 h2h_short <- function(v, i, j) dplyr::case_when(v == "i preferred" ~ paste(lab[i], "preferred"), v == "j preferred" ~ paste(lab[j], "preferred"),
                                                 TRUE ~ v)
-md <- c(md, "## 7. Direct comparison of the alternatives (amendment 1)", "",
+md <- c(md, "## 6. Direct comparison of the alternatives (amendment 1)", "",
         "Every pair of alternatives in one model, Y = b0 log PBW + bi log alt_i + bj log alt_j + covariates, on the patients for whom both are valid. If alt_i is the size Y scales with, bi is the exponent and bj = 0. Verdict: one is preferred when it adds to the other and the other does not; 'not separable' when neither adds; 'both add' when both do. Pooled term by term (common effect); the site verdicts are listed beside.", "")
 for (p in pools) {
   f <- file.path(root, "All sites", "surrogate", p, paste0("surrogate_pooled_h2h_", p, ".csv"))
@@ -196,7 +186,7 @@ for (p in pools) {
                                 `sum AIC_i - AIC_j` = f2(delta_aic_sum)) %>% arrange(model, adjustment)), "")
 }
 
-md <- c(md, "## 8. Other triangulation", "")
+md <- c(md, "## 7. Other triangulation", "")
 nc <- rds(sites, "negative_control")
 if (!is.null(nc)) md <- c(md, "**Table 7a. Negative-control outcomes** (index creatinine and platelets, in the ventilated cohort and in the never-ventilated, hypoxemic no-support control; sizes should carry no exponent). The platelet and creatinine slopes in the control are in injury_quick.", "",
   kable(coef_table(nc, unique(nc$model), "none") %>% select(-`p(b2=1)`)), "")
@@ -208,9 +198,9 @@ if (!is.null(co2)) md <- c(md, "**Table 7c. CO2 clearance, log(VE x PaCO2) (expl
   kable(coef_table(co2, unique(co2$model), "none") %>% select(-`p(b2=1)`)), "")
 
 # ---- 8 pooled forests, recovery ----
-md <- c(md, "## 9. Pooled across sites", "")
+md <- c(md, "## 8. Pooled across sites", "")
 for (p in pools) { f <- pool_fig(p); if (!is.null(f)) md <- c(md, sprintf("**%s** ![pooled %s](%s)", p, p, f), "") }
-# ---- 10 different planted truths ----
+# ---- 9 different planted truths ----
 if (length(truths)) {
   pt <- bind_rows(lapply(truths, function(t) {
     f <- file.path(root, "All sites", "surrogate", t, paste0("surrogate_pooled_", t, ".csv"))
@@ -218,7 +208,7 @@ if (length(truths)) {
   ph <- bind_rows(lapply(truths, function(t) {
     f <- file.path(root, "All sites", "surrogate", t, paste0("surrogate_pooled_h2h_", t, ".csv"))
     if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(truth = t) else NULL }))
-  md <- c(md, "## 10. Different planted truths (synthetic only)", "",
+  md <- c(md, "## 9. Different planted truths (synthetic only)", "",
           "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (common effect), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). PBW is the biased surrogate in every world and is never the truth. The analysis alternative that is the truth should read 0 / 1 (mechanics); a different alternative shows how far it misses.", "")
   if (nrow(pt)) md <- c(md, "**Table 10a.**", "",
     kable(pt %>% filter(adjustment == "none", model %in% c("primary (given log VT)", "all minimal support"),
@@ -242,7 +232,7 @@ rec <- file.path(root, "All sites", "surrogate", "recovery", "surrogate_recovery
 if (file.exists(rec)) {
   r <- readr::read_csv(rec, show_col_types = FALSE)
   file.copy(file.path(dirname(rec), "surrogate_recovery_fig.png"), file.path(out_dir, "figures", "surrogate_recovery_fig.png"), overwrite = TRUE)
-  md <- c(md, "## 11. Recovery of planted truths (synthetic only)", "",
+  md <- c(md, "## 10. Recovery of planted truths (synthetic only)", "",
           sprintf("Each truth planted %d times per site. PBW is never the truth. Cells where the analysis alternative is the planted truth: mean estimate, coverage of the true value, and rejection of b1 = 0 / b2 = 0.", max(r$reps)), "",
           kable(r %>% filter(!is.na(exp_b2)) %>%
                   transmute(site, truth = lab[truth], model, adjustment, `analysed on` = lab[alt],

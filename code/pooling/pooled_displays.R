@@ -1,8 +1,8 @@
 # =============================================================================
-# Pooled displays: figures 1C, 2 and 3C, and the ratio's height channel
+# Pooled displays: figures 1C and 2, and the ratio's height channel
 # =============================================================================
 # Run centrally by the coordinator, like pooled_biotrauma.R. Two of the displays
-# need no patient data at all; the other two pool tables every site returns.
+# need no patient data at all; Figure 2 pools tables every site returns.
 #
 #   Figure 1C  the counterfactual dosing grid (formulas only): the tidal volume
 #              6 mL/kg PBW prescribes against the volume that delivers 11% of
@@ -17,9 +17,6 @@
 #              04 section 4l), and the variance of log VT/PFVC split into the
 #              clinician's dose and the label's mis-sizing, pooled exactly from each
 #              site's moments (dose_variance_decomposition_*)
-#   Figure 3C  the age-matched head-to-head (crs_channels_estimates_*, _tests_*,
-#              supplement/xsec_crs_channels.R): the Crs exponent on PFVC, PFVC at age 25
-#              and PBW with an age spline, pooled, and the summed AIC difference against PBW
 #
 # The formulas mirror script 03: Devine PBW = 50 (men) or 45.5 (women) + 2.3 kg per
 # inch over 60; race-specific GLI-2012 FVC (rspiro::pred_GLI, White = 1, Black = 2).
@@ -209,41 +206,5 @@ if (nrow(dose_hist) && nrow(dose_moments)) {
          width = 13, height = 8.5)
   message("Figure 2 -> ", file.path(out_dir, "figure2_delivered_strain.pdf"))
 } else message("Figure 2 skipped: no dose_vtpfvc_histograms_ or dose_variance_decomposition_ tables (04 section 4l)")
-
-# =============================================================================
-# Figure 3C: the age-matched head-to-head (pooled from the sites)
-# =============================================================================
-# The Crs exponent on log PFVC, log PFVC at age 25 and log PBW, each alone with an age
-# spline in every model, in everyone and in women below their site's median height
-# (xsec_crs_channels.R section 2), pooled by common-effect inverse variance; beside
-# it the AIC difference against PBW, summed across sites (negative favours the
-# alternative).
-crs <- read_sites("crs_channels_estimates_")
-crs_tests <- read_sites("crs_channels_tests_")
-if (nrow(crs) && nrow(crs_tests)) {
-  population_of <- function(x) if_else(str_detect(x, "women"), "Women below the median height", "Everyone")
-  h2h <- crs %>% filter(sample == "all plateau-measured", str_detect(model, "^head-to-head.*age spline")) %>%
-    mutate(population = population_of(model)) %>%
-    group_by(population, exposure) %>%
-    summarise(k = n(), pooled = sum(estimate / se^2) / sum(1 / se^2), se = sqrt(1 / sum(1 / se^2)), .groups = "drop") %>%
-    mutate(lo = pooled - 1.96 * se, hi = pooled + 1.96 * se)
-  aic <- crs_tests %>% filter(sample == "all plateau-measured", str_detect(test, "age spline"), str_detect(test, "AIC")) %>%
-    mutate(population = population_of(test), exposure = str_match(test, "AIC, (.*) minus PBW")[, 2]) %>%
-    group_by(population, exposure) %>% summarise(k_aic = n(), summed_delta_aic = sum(statistic), .groups = "drop")
-  write_csv(left_join(h2h, aic, by = c("population", "exposure")), file.path(out_dir, "figure3c_head_to_head.csv"))
-  fig_3c <- ggplot(h2h, aes(pooled, exposure, colour = exposure)) +
-    geom_vline(xintercept = 1, colour = "grey30") +
-    geom_pointrange(aes(xmin = lo, xmax = hi)) +
-    geom_text(data = aic, aes(x = Inf, y = exposure, label = sprintf("dAIC vs PBW %+.0f", summed_delta_aic)),
-              hjust = 1.05, vjust = -0.8, size = 3, colour = "grey30", inherit.aes = FALSE) +
-    facet_wrap(~ population, ncol = 1) +
-    scale_colour_manual(values = c(PFVC = "#0072B2", `PFVC at age 25` = "#009E73", PBW = "#D55E00"), guide = "none") +
-    labs(title = "C. Which scaling does measured compliance follow, at a given age?",
-         subtitle = sprintf("Crs exponent on each size measure with an age spline, pooled across %d site(s); 1 = proportional",
-                            n_distinct(crs$site)),
-         x = "exponent of log Crs", y = NULL)
-  ggsave(file.path(out_dir, "figure3c_head_to_head.pdf"), fig_3c, width = 8, height = 5)
-  message("Figure 3C -> ", file.path(out_dir, "figure3c_head_to_head.pdf"))
-} else message("Figure 3C skipped: no crs_channels_estimates_ / _tests_ tables (supplement/xsec_crs_channels.R)")
 
 message("pooled_displays complete -> ", out_dir)

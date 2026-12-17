@@ -97,7 +97,7 @@ volume and TLC are sensitivity analyses (`--sensitivity`).
 | PBW against predicted FVC: who PBW over- or understates, identifiability | `02_size_comparison.R` | `surrogate/` |
 | VT/PFVC against VT/PBW, as in the original paper (PMC12313249): Table 1, mortality, AIC, E-values, CONSORT | `03_vt_pfvc_vs_vt_pbw.R` | `cross_sectional/`, `ungated/cross_sectional/` |
 | Outcomes: mortality on log PBW + log PFVC | `04_outcomes.R` | `surrogate/` |
-| Mechanics: compliance, elastance, calibration, tidal volume chosen on pressure support | `05_mechanics.R` | `surrogate/` |
+| Mechanics: compliance, calibration, tidal volume chosen on pressure support | `05_mechanics.R` | `surrogate/` |
 | Injury biomarkers: platelet, creatinine, vasopressor dose (any vasopressor as a sensitivity) and OSI slopes and AKI, with the negative control | `06_injury_slopes.R` | `surrogate/` |
 | Injury biomarkers day by day on controlled-mode days: VT/PBW x log PBW/PFVC | `07_injury_lag.R` | `surrogate/` |
 | Injury biomarkers with informative dropout: one joint model per marker | `08_injury_joint_model.R` (runs `joint_model/`) | `injury/` |

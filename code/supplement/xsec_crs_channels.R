@@ -24,17 +24,11 @@
 #    Tests: height = sex = race (Wald, 2 df); each piece against 1; all four equal
 #    (3 df, for reference).
 #
-# 2. Head-to-head (Claim 3). log Crs on log PFVC against log Crs on log PBW, with
-#    identical covariates and no demographics (the exposures are the demographic
-#    scalings being compared): AIC and each exponent. Height moves PBW and PFVC
-#    nearly in proportion, so the two models differ where the formulas part: short
-#    women, where Devine's height elasticity (2.8 to 3.4) departs most from GLI's
-#    (about 2.3). The head-to-head is repeated in women shorter than the median woman.
-#    log PBW and log PFVC are never entered together. A third exposure, PFVC at age
-#    25 (GLI's height, sex and race scaling without its age decline; script 03's
-#    pfvc_age25), and a second version of every model with ns(age, 4) added, separate
-#    the formulas' structural scaling from GLI's age term: they ask whether PFVC and
-#    PBW differ once age is held fixed, since Crs need not follow the age piece.
+# 2. Removed (2026-12-17): the head-to-heads of log Crs on log PFVC, PFVC at age 25
+#    and PBW (AIC against PBW, with and without an age spline, in everyone and in
+#    short women), here and in 2c and 2e, were dropped as uninterpretable: lung
+#    mechanics differ by age and sex for reasons other than lung size, so a better
+#    fit to compliance does not say which size is right.
 #
 # 2b. Specific elastance (Ers x predicted size), in sections 1 and 2b only. Stress
 #    = specific elastance x strain, so the two are interchangeable only where specific
@@ -46,10 +40,10 @@
 #    across patients with Ers scaled by PFVC and by PFVC at age 25 (PBW is not scaled
 #    here).
 #
-# 2c. Reference lung volumes (sensitivity for the strain denominator). The
-#    head-to-head again, with three other predicted volumes beside PBW, PFVC and PFVC
-#    at age 25: alveolar volume (GLI 2017, close to TLC and nearly flat with age),
-#    TLC (GLI 2021 static lung volume; FRC is not used: it rises with age). FVC falls about
+# 2c. Reference lung volumes (sensitivity for the strain denominator): two other
+#    predicted volumes beside PBW, PFVC and PFVC at age 25: alveolar volume (GLI
+#    2017, close to TLC and nearly flat with age) and TLC (GLI 2021 static lung
+#    volume; FRC is not used: it rises with age). FVC falls about
 #    a third from 40 to 80, TLC and alveolar volume a few percent, so the age
 #    behaviour is what separates them. All on one sample (age <= 80, the GLI 2021
 #    limit, every volume present). Those equations come from people of European
@@ -58,8 +52,8 @@
 #    2d: normalised elastance (Ers x each denominator) against age on the same
 #    samples: its change per decade and its median by age band.
 #    2e: the same on dynamic pressures (peak minus PEEP) beside the plateau on the
-#    same patients, the dynamic-compliance head-to-head, and the resistive pressure
-#    (peak minus plateau, volume control) against age and predicted RV.
+#    same patients, and the resistive pressure (peak minus plateau, volume control)
+#    against age and predicted RV.
 #
 # 3. Height elasticity by sex: d log Crs / d log height within each sex, beside
 #    GLI's height elasticity (2.41 men, 2.26 women) and Devine's at the sex's median
@@ -86,12 +80,11 @@
 #                                       CI, p, the value predicted before the data;
 #                                       the specific-elastance rows carry their own
 #                                       null (0) and the spread of log(Ers x size)
-#   crs_channels_tests_{site}.csv       Wald tests of the channels, AIC head-to-head
+#   crs_channels_tests_{site}.csv       Wald tests of the channels
 #   crs_channels_placebo_{site}.csv     section 5: GLI's indices, PBW, PFVC at 25, the
 #                                       oracle and 500 placebo formulas, each by
 #                                       partial R2 for log Crs
-#   crs_channels_{site}.pdf             channel exponents, head-to-head, height
-#                                       elasticity by sex
+#   crs_channels_{site}.pdf             channel exponents, height elasticity by sex
 # Usage: uvr run code/supplement/xsec_crs_channels.R
 # =============================================================================
 
@@ -111,11 +104,11 @@ site_name <- config$site_name
 final_dir <- final_dir_for("supplement")
 source(here("code", "lib", "biotrauma_grid.R"))   # pfvc_channels(), CHANNELS, channels_equal_p()
 
-# minimum patients in the analysis sample, and in each subgroup (short women, each sex):
+# minimum patients in the analysis sample, and in each subgroup (each sex, each race stratum):
 # the CLIF minimum-count standard
 MIN_PATIENTS <- 100
 MIN_SUBGROUP_PATIENTS <- 50
-# section 2c: the reference lung volumes, their age limit (GLI 2021 static volumes
+# sections 2d and 2e: the reference lung volumes, their age limit (GLI 2021 static volumes
 # stop at 80) and the race strata they are read in
 REFERENCE_EXPOSURES <- c(PBW = "log_pbw", PFVC = "log_pfvc", `PFVC at age 25` = "log_pfvc25",
                          `alveolar volume (GLI 2017)` = "log_pva", `TLC (GLI 2021)` = "log_ptlc")   # FRC dropped (2026-12-10): it rises with age
@@ -212,65 +205,15 @@ analyse_sample <- function(dat, sample_label) {
   }
   channel_fit <- channel_fits[["channels"]]
 
-  # ---- 2. head-to-head: log PFVC against log PBW, identical covariates, no demographics
-  # three exposures, each on its own, against PBW: PFVC; PFVC at age 25 (GLI's height,
-  # sex and race scaling with its age decline removed, script 03's pfvc_age25); PBW.
-  # Fitted without demographics, and again with ns(age, 4) in every model, which asks
-  # whether the formulas differ once age is held fixed: a Crs that follows PFVC's
-  # height piece but not its age piece would favour PBW without the age spline.
-  H2H_EXPOSURES <- c(PFVC = "log_pfvc", `PFVC at age 25` = "log_pfvc25", PBW = "log_pbw")
   # specific elastance under the two PFVC scalings (section 2b; no PBW version): which
   # makes Ers x size most nearly constant across patients (the Chiumello reading of a
   # correct normaliser)
   ESPEC_EXPOSURES <- c(PFVC = "log_espec", `PFVC at age 25` = "log_espec25")
-  head_to_head <- function(sub_dat, subgroup, age_adjusted) {
-    label <- paste0("head-to-head, ", subgroup, if (age_adjusted) ", age spline in every model" else "")
-    fits <- map(H2H_EXPOSURES, function(exposure)
-      fit_strict(lm(as.formula(paste("log_crs ~", exposure, "+", if (age_adjusted) "ns(age10, 4) +", COVARIATES)), data = sub_dat)))
-    list(estimates = imap_dfr(fits, ~ coef_rows(.x, H2H_EXPOSURES[[.y]], label, sample_label, 1) %>% mutate(exposure = .y)),
-         tests = imap_dfr(fits[names(fits) != "PBW"], ~ tibble(
-           sample = sample_label, test = paste0(label, ": AIC, ", .y, " minus PBW (< 0 favours ", .y, ")"),
-           statistic = AIC(.x) - AIC(fits$PBW), df = NA_real_, p = NA_real_, n_patients = nobs(.x))))
-  }
-  female_median_height <- median(dat$height_cm[dat$sex_category == "Female"])
-  short_women <- dat %>% filter(sex_category == "Female", height_cm < female_median_height)
-  short_women_label <- sprintf("women shorter than %.0f cm", female_median_height)
-  h2h <- list(head_to_head(dat, "everyone", FALSE), head_to_head(dat, "everyone", TRUE),
-              if (nrow(short_women) >= MIN_SUBGROUP_PATIENTS) head_to_head(short_women, short_women_label, FALSE),
-              if (nrow(short_women) >= MIN_SUBGROUP_PATIENTS) head_to_head(short_women, short_women_label, TRUE))
-  estimates$head_to_head <- map_dfr(compact(h2h), "estimates")
-  tests$head_to_head <- map_dfr(compact(h2h), "tests")
 
-  # ---- 2c. reference lung volumes: which predicted volume does measured compliance
-  #      follow? The same head-to-head with the reference volumes (header, 2c), on
-  #      one sample so the AICs compare: patients aged
-  #      REFERENCE_MAX_AGE or younger with every volume. Those equations come from
-  #      people of European ancestry and have no race term, so the primary stratum is
-  #      White patients and the rest are a pre-specified second stratum.
-  reference_rows <- imap(REFERENCE_STRATA, function(in_stratum, stratum) {
-    sub_dat <- dat %>% filter(age_at_admission <= REFERENCE_MAX_AGE, in_stratum(race_category),
-                              if_all(all_of(unname(REFERENCE_EXPOSURES)), is.finite))
-    if (nrow(sub_dat) < MIN_SUBGROUP_PATIENTS) {
-      message("reference volumes, ", stratum, ": ", nrow(sub_dat), " patients, fewer than ", MIN_SUBGROUP_PATIENTS, "; skipped")
-      return(NULL)
-    }
-    map(c(FALSE, TRUE), function(age_adjusted) {
-      label <- paste0("reference volumes, ", stratum, ", age <= ", REFERENCE_MAX_AGE,
-                      if (age_adjusted) ", age spline in every model" else "")
-      fits <- map(REFERENCE_EXPOSURES, function(exposure)
-        fit_strict(lm(as.formula(paste("log_crs ~", exposure, "+", if (age_adjusted) "ns(age10, 4) +", COVARIATES)), data = sub_dat)))
-      list(estimates = imap_dfr(fits, ~ coef_rows(.x, REFERENCE_EXPOSURES[[.y]], label, sample_label, 1) %>% mutate(exposure = .y)),
-           tests = imap_dfr(fits[names(fits) != "PBW"], ~ tibble(
-             sample = sample_label, test = paste0(label, ": AIC, ", .y, " minus PBW (< 0 favours ", .y, ")"),
-             statistic = AIC(.x) - AIC(fits$PBW), df = NA_real_, p = NA_real_, n_patients = nobs(.x))))
-    })
-  }) %>% compact() %>% list_flatten()
-  estimates$reference_volumes <- map_dfr(reference_rows, "estimates")
-  tests$reference_volumes <- map_dfr(reference_rows, "tests")
-
-  # ---- 2d. normalised elastance against age, under each denominator: Ers x V on the
-  #      same samples. log(Ers x V) = log Ers + log V, and V is a fixed function of
-  #      age, height, sex (and race for GLI 2012), so each slope is measured Ers's age
+  # ---- 2d. normalised elastance against age, under each denominator: Ers x V on
+  #      patients aged REFERENCE_MAX_AGE or younger with every volume, in each race
+  #      stratum (the GLI 2017 and 2021 equations have no race term).
+  #      log(Ers x V) = log Ers + log V, and V is a fixed function of age, height, sex (and race for GLI 2012), so each slope is measured Ers's age
   #      slope plus the denominator's own; they differ only through V. Reported as the
   #      change per decade of age (log scale, with the covariates), and as the median
   #      of Ers x V in each age band relative to the youngest band (unit-free, since
@@ -299,12 +242,10 @@ analyse_sample <- function(dat, sample_label) {
   #      end-inspiratory hold; during ordinary breathing, flow and gas trapping could
   #      make the volume a breath uses differ from what the hold shows, increasingly
   #      with age. Peak minus PEEP (the dynamic driving pressure) carries the
-  #      resistive pressure as well, peak minus plateau. On the patients of 2c with a
+  #      resistive pressure as well, peak minus plateau. On the patients of 2d with a
   #      peak at least as high as the plateau:
   #        normalised elastance by age, static (plateau) and dynamic (peak), under
   #          each denominator, on the same patients
-  #        the head-to-head with dynamic compliance, VT / (peak - PEEP), beside
-  #          static compliance on the same patients
   #        the resistive pressure against age and against predicted RV (GLI 2021),
   #          volume control only, with VT and the set rate (flow is not recorded, so
   #          a higher resistive pressure and a faster flow cannot be told apart)
@@ -314,7 +255,6 @@ analyse_sample <- function(dat, sample_label) {
                               if_all(all_of(unname(REFERENCE_EXPOSURES)), is.finite),
                               is.finite(peak_inspiratory_pressure_obs), peak_inspiratory_pressure_obs >= plateau_pressure_obs) %>%
       mutate(ers_dynamic = 1000 * (peak_inspiratory_pressure_obs - peep_set) / tidal_volume_set,
-             log_crs_dynamic = log(tidal_volume_set / (peak_inspiratory_pressure_obs - peep_set)),
              resistive_pressure = peak_inspiratory_pressure_obs - plateau_pressure_obs)
     message("dynamic pressures, ", stratum, ": ", nrow(sub_dat), " patients with a peak >= plateau (",
             sum(sub_dat$mp_mode_class == "vcv", na.rm = TRUE), " in volume control)")
@@ -326,18 +266,6 @@ analyse_sample <- function(dat, sample_label) {
         coef_rows(fit, "age10", paste0("normalised ", kind, " elastance by age, ", label_tail), sample_label) %>%
           mutate(exposure = denominator, scale = paste("change in log(", kind, "Ers x denominator) per decade of age, with the covariates"))
       }))
-    head_to_head_dynamic <- map(c(FALSE, TRUE), function(age_adjusted) {
-      map(c(static = "log_crs", dynamic = "log_crs_dynamic"), function(outcome) {
-        label <- paste0("reference volumes, ", if (outcome == "log_crs") "static" else "dynamic", " compliance, ", label_tail,
-                        if (age_adjusted) ", age spline in every model" else "")
-        fits <- map(REFERENCE_EXPOSURES, function(exposure)
-          fit_strict(lm(as.formula(paste(outcome, "~", exposure, "+", if (age_adjusted) "ns(age10, 4) +", COVARIATES)), data = sub_dat)))
-        list(estimates = imap_dfr(fits, ~ coef_rows(.x, REFERENCE_EXPOSURES[[.y]], label, sample_label, 1) %>% mutate(exposure = .y)),
-             tests = imap_dfr(fits[names(fits) != "PBW"], ~ tibble(
-               sample = sample_label, test = paste0(label, ": AIC, ", .y, " minus PBW (< 0 favours ", .y, ")"),
-               statistic = AIC(.x) - AIC(fits$PBW), df = NA_real_, p = NA_real_, n_patients = nobs(.x))))
-      })
-    }) %>% list_flatten()
     volume_control <- sub_dat %>% filter(mp_mode_class == "vcv", !is.na(resp_rate_set)) %>%
       mutate(log_prv = log(suppressWarnings(rspiro::pred_GLIvol(age_at_admission, height_cm / 100,
                                                                 if_else(sex_category == "Male", 1, 2), "RV"))),
@@ -353,11 +281,9 @@ analyse_sample <- function(dat, sample_label) {
                 coef_rows(by_rv, "log_prv", paste0("resistive pressure (peak - plateau), volume control, ", label_tail), sample_label) %>%
                   mutate(scale = "cmH2O per log unit of predicted RV (GLI 2021), with log height, sex, VT, set rate and the covariates"))
     }
-    list(estimates = bind_rows(elastance_by_age, map_dfr(head_to_head_dynamic, "estimates"), resistive),
-         tests = map_dfr(head_to_head_dynamic, "tests"))
+    bind_rows(elastance_by_age, resistive)
   }) %>% compact()
-  estimates$dynamic_pressures <- map_dfr(dynamic_rows, "estimates")
-  tests$dynamic_pressures <- map_dfr(dynamic_rows, "tests")
+  estimates$dynamic_pressures <- bind_rows(dynamic_rows)
 
   # ---- 2b. is specific elastance more nearly constant under one scaling than the other?
   #      The spread of log(Ers x size) across patients, and its residual spread after the
@@ -421,8 +347,8 @@ write_csv(tests, file.path(final_dir, paste0("crs_channels_tests_", site_name, "
 #                         whether its sex and race terms (and the shape of its age
 #                         and height terms) earn their place
 # Stated before the data: compliance scales with lung size, so GLI log PFVC should
-# sit in the top of the cloud, near the oracle, above log PBW (the head-to-head of
-# section 2), and above the placebos with its loadings.
+# sit in the top of the cloud, near the oracle, above log PBW, and above the placebos
+# with its loadings.
 PLACEBO_N <- 500
 placebo_inputs <- function(d) {
   m <- cbind(ns(d$age10, df = 4), female = as.numeric(d$sex_category == "Female"),
@@ -486,15 +412,6 @@ channel_panel <- estimates %>% filter(model == "channels") %>%
        subtitle = "1 = Crs proportional to predicted FVC; predicted near 1 for height, sex, race; age not predicted",
        x = "d log Crs / d log PFVC (piece)", y = NULL) +
   theme_minimal(base_size = 10) + theme(legend.position = "bottom")
-h2h_panel <- estimates %>% filter(startsWith(model, "head-to-head"), sample == primary) %>%
-  mutate(model = sub("head-to-head, ", "", sub(", age spline in every model", ",\nage spline", model))) %>%
-  ggplot(aes(estimate, model, colour = exposure)) +
-  geom_vline(xintercept = 1, colour = "grey30") +
-  geom_pointrange(aes(xmin = lo, xmax = hi), position = position_dodge(width = 0.5)) +
-  scale_colour_manual(values = c(PFVC = "#0072B2", `PFVC at age 25` = "#009E73", PBW = "#D55E00"), name = NULL) +
-  labs(title = "B. Head-to-head: Crs exponent on log PFVC, PFVC at age 25 and PBW",
-       subtitle = "identical covariates; with and without an age spline", x = "exponent", y = NULL) +
-  theme_minimal(base_size = 10) + theme(legend.position = "bottom")
 elasticity_panel <- estimates %>% filter(startsWith(model, "height elasticity"), sample == primary) %>%
   mutate(sex = sub("height elasticity, ", "", model)) %>%
   ggplot(aes(estimate, sex)) +
@@ -502,9 +419,9 @@ elasticity_panel <- estimates %>% filter(startsWith(model, "height elasticity"),
   geom_point(aes(x = gli_elasticity, colour = "GLI FVC"), shape = 17, size = 3) +
   geom_point(aes(x = devine_elasticity_at_median, colour = "Devine PBW at the median height"), shape = 15, size = 3) +
   scale_colour_manual(values = c(`GLI FVC` = "#0072B2", `Devine PBW at the median height` = "#D55E00"), name = NULL) +
-  labs(title = "C. Height elasticity of Crs within sex",
+  labs(title = "B. Height elasticity of Crs within sex",
        subtitle = "d log Crs / d log height (age, race, covariates adjusted)", x = "elasticity", y = NULL) +
   theme_minimal(base_size = 10) + theme(legend.position = "bottom")
 ggsave(file.path(final_dir, paste0("crs_channels_", site_name, ".pdf")),
-       channel_panel / (h2h_panel | elasticity_panel), width = 12, height = 8)
+       channel_panel / elasticity_panel, width = 9, height = 8)
 message("xsec_crs_channels complete -> ", final_dir)

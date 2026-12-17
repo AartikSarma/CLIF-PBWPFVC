@@ -6,15 +6,14 @@
 # Outputs (final/surrogate/, masked):
 #   surrogate_compliance_<site>.csv    T4 log Crs (primary, conditioned on log VT; naive; healthier lungs)
 #   surrogate_coupling_<site>.csv      the coefficient on log VT in log Crs (0 = dP follows VT)
-#   surrogate_elastance_<site>.csv     T6 demographic gradients of log(Ers x size)
 #   surrogate_psv_<site>.csv           T5 pressure-support tidal volume (all; by PS level)
-#   surrogate_fig3_*, fig4_*, fig5_*, fig6_*
+#   surrogate_fig3_*, fig4_*, fig5_*
 # =============================================================================
 
 SCRIPT <- "05_mechanics"
 source(file.path("code", "lib", "surrogate_setup.R"))
 
-# ---- T4 compliance, T6 elastance -----------------------------------------------------
+# ---- T4 compliance -------------------------------------------------------------------
 {
   vm <- vent %>% filter(!is.na(crs), crs > 0) %>% mutate(log_crs = log(crs))
   base_mech <- "peep_set + zlsf + ns(bmi, 3)"
@@ -28,23 +27,13 @@ source(file.path("code", "lib", "surrogate_setup.R"))
   # Coupling diagnostic: the coefficient on log VT in log Crs (primary model, PFVC, no
   # adjustment). 0 = driving pressure follows VT one-for-one, so Crs = VT/dP carries no
   # VT and Ers x PBW = dP/(VT/PBW) is not coupled to the dosing rule; 1 = driving
-  # pressure does not respond to VT, and compliance and normalised elastance are
-  # coupled to the site's dosing rule by arithmetic.
+  # pressure does not respond to VT, and compliance is coupled to the site's dosing
+  # rule by arithmetic.
   cfit <- stats::lm(stats::as.formula(paste("log_crs ~ log_vt + log(pbw) + log(pfvc) +", base_mech)), data = vm)
   write_out(tibble(site = site, log_vt_coef = stats::coef(cfit)[["log_vt"]], se = sqrt(stats::vcov(cfit)["log_vt", "log_vt"]),
                    n = stats::nobs(cfit)), "coupling")
   save_fig(forest(comp, "Compliance: log Crs = b1 log PBW + b2 log alternative (+ covariates). If the alternative is lung size: b1 = 0, b2 = 1", 1),
            "fig3_compliance", 13, 8)
-  el <- elastance_gradients(vm, base = "") %>% mutate(site = site, .before = 1)
-  write_out(el, "elastance")
-  p6 <- el %>% mutate(size = factor(size_label(size), levels = size_label(c("pbw", alts)))) %>%
-    ggplot(aes(x = t, y = size, colour = demographic)) + geom_vline(xintercept = 0, colour = "grey50") +
-    geom_vline(xintercept = c(-1.96, 1.96), linetype = 2, colour = "grey70") +
-    geom_point(position = position_dodge(width = 0.5)) +
-    labs(x = "standardised gradient (t) of log(Ers x size) on each input alone", y = NULL, colour = NULL,
-         title = "Normalised elastance: the right size leaves the least demographic gradient") +
-    theme_bw(base_size = 10) + theme(legend.position = "bottom")
-  save_fig(p6, "fig6_elastance_gradients", 9, 5)
   # binned calibration: log Crs (net of log VT and covariates) against each log size
   res <- stats::resid(stats::lm(stats::as.formula(paste("log_crs ~ log_vt +", base_mech)), data = vm, na.action = na.exclude))
   cal <- purrr::map_dfr(c("pbw", alts), function(s) {

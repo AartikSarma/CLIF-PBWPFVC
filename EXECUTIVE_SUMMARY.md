@@ -28,7 +28,7 @@ sensitivity analyses (`--sensitivity`). Every exported table is masked the same 
 - **03 — VT/PFVC against VT/PBW**, as in the original paper: Table 1, mortality,
   AIC, E-values, CONSORT, on the gated and the ungated cohort.
 - **04 — Outcomes.** Mortality on log PBW + log PFVC, benchmarked against VT/PBW.
-- **05 — Mechanics.** Compliance, normalised elastance, calibration, and the tidal
+- **05 — Mechanics.** Compliance, calibration, and the tidal
   volume patients choose on minimal pressure support.
 - **06 — Injury-marker slopes.** Platelet and creatinine slopes and AKI, with the
   hypoxemic never-intubated control as negative control, both arms counted from ICU

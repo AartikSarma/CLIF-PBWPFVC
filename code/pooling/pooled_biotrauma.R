@@ -52,9 +52,8 @@
 #   jm_hypoxemic_control_did_*  the same against the hypoxemic control (SF < 315)
 #   pfvc_age_control_channels_*, _channel_vcov_*, _contrast_*   the mortality control
 #                          contrast and its GLI channel breakdown (supplement/)
-#   crs_channels_estimates_*, crs_channels_tests_*   the compliance channels and the
-#                          compliance head-to-head (supplement/); the channel results
-#                          are drawn in All sites/pooled_biotrauma_channels.pdf
+#   crs_channels_estimates_*   the compliance channels (supplement/); drawn in
+#                          All sites/pooled_biotrauma_channels.pdf
 #   fingerprint_*, fingerprint_did_*   the height fingerprint (28): the rate per log
 #                          unit of PBW/PFVC moved by height within sex, the whole
 #                          ratio's rate it is read against, and the DiD
@@ -468,9 +467,7 @@ if (nrow(fp)) {
 #   contrast     per SD of log PFVC in each site's own ventilated cohort; converted to
 #                per 0.1 log units with the site's exported SD, and kept per site SD,
 #                labelled and never pooled with converted rows, where the SD is missing
-#   compliance   Crs exponents (unitless) pooled as they stand; the head-to-head AIC
-#                differences summed across sites (AIC is additive over independent
-#                samples), with the count of sites and how many favoured each side
+#   compliance   Crs exponents (unitless) pooled as they stand
 SUPPLEMENT <- c("", "supplement")
 equal_test_p <- function(b, V, contrast_matrix) {
   d <- contrast_matrix %*% b
@@ -532,25 +529,12 @@ if (nrow(contrast_tbl)) {
     mutate(ratio = exp(pooled), ratio_lo = exp(lo), ratio_hi = exp(hi))
 }
 
-# each site labels its short-women subgroup with its own median female height ("women
-# shorter than 163 cm"); the subgroup is the same definition everywhere, so the label is
-# made common before pooling, or each site would pool alone
-common_short_women <- function(label) sub("women shorter than [0-9.]+ cm", "women below the median female height", label)
 crs_tbl <- read_family("^crs_channels_estimates_.*\\.csv$", SUPPLEMENT)
 if (nrow(crs_tbl)) {
   pooled$crs_channels <- crs_tbl %>% filter(!is.na(estimate), !is.na(se)) %>%
-    mutate(model = common_short_women(model)) %>%
     select(site, sample, model, term, estimate, se) %>%
     pool_by(sample, model, term) %>%
     mutate(scale = "exponent of log Crs (1 = proportional scaling)")
-  crs_tests <- read_family("^crs_channels_tests_.*\\.csv$", SUPPLEMENT)
-  if (nrow(crs_tests)) pooled$crs_channel_aic <- crs_tests %>% filter(grepl("AIC", test)) %>%
-    mutate(test = common_short_women(test)) %>%
-    group_by(sample, test) %>%
-    summarise(k = n(), summed_delta_aic = sum(statistic), sites_below_zero = sum(statistic < 0),
-              sites = paste(site, collapse = ";"), site_delta_aic = paste(round(statistic, 1), collapse = ";"),
-              .groups = "drop") %>%
-    mutate(note = "AIC differences summed across sites (additive over independent samples); below 0 favours the non-PBW exposure")
 }
 
 # --- 8. figures for the channel results: one PDF, three pages.

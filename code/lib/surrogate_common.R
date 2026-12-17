@@ -198,27 +198,6 @@ identifiability <- function(d) {
   })
 }
 
-# ---- Normalised elastance ----------------------------------------------------------
-# The right size makes Ers x size least dependent on the demographics. For each size
-# (PBW and the alternatives), log(Ers x size) is regressed on each input alone; the
-# summary is the sum of squared standardised gradients (t statistics) and the
-# gradient per SD.
-elastance_gradients <- function(d, base = "") {
-  sizes <- c(pbw = "PBW", SURROGATE_SIZES); sizes <- sizes[names(sizes) %in% names(d)]
-  terms <- c(age = "z(age)", height = "z(height_cm)", female = "female", black = "I(race3 == 'Black')")
-  purrr::map_dfr(names(sizes), function(s) {
-    dd <- d; dd$y <- log(dd$ers * dd[[s]])
-    dd <- dd[is.finite(dd$y), , drop = FALSE]
-    purrr::map_dfr(names(terms), function(nm) {
-      f <- stats::as.formula(paste("y ~", paste(c(terms[[nm]], if (nzchar(base)) base), collapse = " + ")))
-      fit <- stats::lm(f, data = dd)
-      co <- stats::coef(fit)[[2]]; se <- sqrt(stats::vcov(fit)[2, 2])
-      tibble(size = s, demographic = nm, n = stats::nobs(fit), gradient = co, se = se, t = co / se,
-             sd_log_norm_ers = stats::sd(dd$y))
-    })
-  })
-}
-
 # ---- Head-to-head between alternatives (amendment 1) ---------------------------------
 # Encompassing model on the patients for whom both sizes are valid:
 #   Y = b0 log PBW + bi log alt_i + bj log alt_j + covariates

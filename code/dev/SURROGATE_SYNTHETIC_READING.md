@@ -52,7 +52,7 @@ this report run from those files alone.
      VT / Crs, so there is no coupling to find. On real data, Table 4d (the
      coefficient on log VT in log Crs) is the diagnostic.
 
-3. **Normalised elastance (section 4).** The planted size leaves almost no
+3. **Normalised elastance (dropped 2026-12-17; the record of the last run).** The planted size leaves almost no
    demographic gradient in log(Ers × size): a sum of squared t of 2–8, against
    640–840 for PBW and 320–1,070 for the other alternatives. It carries the same
    coupling risk as compliance, so on real data it is read only beside Table 4d.
