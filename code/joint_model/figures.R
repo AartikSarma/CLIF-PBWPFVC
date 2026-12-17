@@ -68,14 +68,10 @@ theme_set(theme_minimal(base_size = 11))
 # conditional on being on a pressor that day). Being on a pressor is itself an
 # outcome, so the dose part is read only in the full ventilated cohort: its row has
 # no ICU-admission or control column, and the checks figure uses the on/off part.
-worse <-c(creatinine = "higher", platelets = "lower", bilirubin = "higher", sf = "lower", dp = "higher",
-           ne_equiv_peak = "higher", pressor_dose = "higher", any_pressor = "higher",
-           osi = "higher", oi = "higher")
-lab <- c(creatinine = "Creatinine", platelets = "Platelets", bilirubin = "Bilirubin", sf = "SF ratio\n(positive control:\nrecruitment, not injury)",
-         dp = "Driving pressure", ne_equiv_peak = "Vasopressor dose\n(NE-equivalents per kg,\nzero days included)",
-         pressor_dose = "Vasopressor dose\n(days on a pressor; conditional)\n(NE-equivalents per kg)",
-         any_pressor = "Any vasopressor\n(on/off; log-odds)",
-         osi = "Oxygen saturation index\n(numerator-driven, flagged)", oi = "Oxygenation index\n(numerator-driven, flagged)")
+# the markers' names, injury directions and scales are shared with the pooled figure
+source(here("code", "lib", "jm_main_figure.R"))
+worse <- JM_FIG_WORSE
+lab <- JM_FIG_LABEL
 read_if <- function(f) if (file.exists(f)) read_csv(f, show_col_types = FALSE) else NULL
 # Vasopressor dose is per kg, the clinical dosing scale, and is read like VT/PBW
 # without a size caveat.
@@ -187,51 +183,30 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
                             "\nhazard R-hat ", paste(sprintf("%s %.2f", adjustment, hazard_rhat), collapse = ", "),
                             if_else(all(ok), "", "\nlung-size terms not converged")),
               .groups = "drop")
-  failed <- rate %>% filter(!ok) %>% distinct(marker)
   counts <- joint_estimates %>% filter(model == "main") %>% distinct(marker, n_patients, n_deaths) %>%
     group_by(marker) %>% slice(1) %>% ungroup()
-  show_count <- function(x) formatC(x, big.mark = ",", format = "d")
   row_label <- function(m) {
     paste0(marker_label(m),
-           sprintf("\nn = %s, deaths = %s", show_count(counts$n_patients[match(m, counts$marker)]),
-                   show_count(counts$n_deaths[match(m, counts$marker)])),
+           sprintf("\nn = %s, deaths = %s", jm_fig_count(counts$n_patients[match(m, counts$marker)]),
+                   jm_fig_count(counts$n_deaths[match(m, counts$marker)])),
            coalesce(rhat_notes$note[match(m, rhat_notes$marker)], ""))
   }
-  # Rows: PBWPFVC_FIG_MARKERS (comma list) picks the markers and their order, e.g.
-  # "platelets,creatinine,any_pressor,pressor_dose". Without it, every marker in the tables:
-  # PBWPFVC_FIG_ORDER first (default: the markers where the rate carries the finding),
-  # the rest in the order of `lab`. Unconverged markers go last either way.
-  fig_markers <- trimws(strsplit(Sys.getenv("PBWPFVC_FIG_MARKERS", ""), ",")[[1]])
-  fig_order   <- trimws(strsplit(Sys.getenv("PBWPFVC_FIG_ORDER", "platelets,creatinine"), ",")[[1]])
-  present   <- if (length(fig_markers)) intersect(fig_markers, unique(rate$marker)) else
-    intersect(unique(c(fig_order, names(lab))), unique(rate$marker))
-  if (length(fig_markers) && length(setdiff(fig_markers, present)))
-    message("24_biotrauma_figures: PBWPFVC_FIG_MARKERS names markers with no rate in ", tag, ": ",
-            paste(setdiff(fig_markers, present), collapse = ", "))
+  # Rows: PBWPFVC_FIG_MARKERS (comma list) picks the markers and their order (08 passes
+  # the markers it ran). Without it: platelets, creatinine, vasopressor dose and OSI, then
+  # any other marker in the tables but the any-vasopressor sensitivity, which is drawn
+  # only when asked for. A marker asked for with no estimates in the tables is named in
+  # the subtitle, so a fit that failed or was never run is not silently missing.
+  # Unconverged markers go last.
+  fig_pick <- jm_fig_markers(unique(rate$marker))
+  present <- fig_pick$present
+  if (length(fig_pick$missing))
+    message("24_biotrauma_figures: no joint-model estimates in ", tag, " for: ",
+            paste(fig_pick$missing, collapse = ", "), " (rerun 08 for them)")
+  if (!length(present)) stop("24_biotrauma_figures: none of the figure's markers has estimates in ", tag)
   rate <- rate %>% filter(marker %in% present)
-  converged <- setdiff(present, failed$marker)
-  row_order <- row_label(c(converged, setdiff(present, converged)))
-  rate  <- rate %>% mutate(marker_lab = factor(row_label(marker), row_order))
   trend <- level_contrast_ventilated %>% filter(marker %in% present) %>%
     left_join(rate %>% select(marker, adjustment, ok), by = c("marker", "adjustment")) %>%
-    mutate(day = horizon_h / 24, ok = coalesce(ok, FALSE),
-           marker_lab = factor(row_label(marker), row_order))
-  adj_colours <- okabe[c(1, 2)]
-  shared <- list(scale_colour_manual(values = adj_colours, name = NULL),
-                 scale_fill_manual(values = adj_colours, guide = "none"),
-                 scale_linetype_manual(values = c(`TRUE` = "solid", `FALSE` = "22"), guide = "none"),
-                 scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), guide = "none"),
-                 theme(strip.text.y = element_blank(), plot.title = element_text(face = "bold")))
-  day_breaks <- sort(unique(trend$day))
-  pm_a <- ggplot(trend, aes(day, inj, colour = adjustment, fill = adjustment)) +
-    geom_hline(yintercept = 0, colour = "grey55") +
-    geom_ribbon(aes(ymin = inj_lo, ymax = inj_hi), alpha = 0.12, colour = NA) +
-    geom_line(aes(linetype = ok), linewidth = 0.9) +
-    geom_point(aes(shape = ok), size = 1.6) +
-    facet_grid(marker_lab ~ ., scales = "free_y", drop = FALSE) +   # a row for every marker in panel B
-    scale_x_continuous(breaks = day_breaks) + shared +
-    labs(title = "Ventilated: difference toward injury", subtitle = "above zero = more injury with a smaller lung",
-         x = "days from the index", y = "log marker (log-odds for any vasopressor)")
+    mutate(day = horizon_h / 24, ok = coalesce(ok, FALSE))
   # ---- panel B: the rate in every arm. The rate is where the argument lives: if small
   #      predicted lungs diverge without a ventilator, the ventilated divergence is not
   #      about the breath; if it grows with baseline hypoxaemia, it tracks the lung.
@@ -322,46 +297,33 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
       mutate(arm = a$label, strain_rank = a$rank)
   })
   all_label <- if (nrow(arm_rate)) "Ventilated,\nall" else "Ventilated"
-  rate_arms <- bind_rows(arm_rate, rate %>% select(-marker_lab, -s) %>% mutate(arm = all_label, strain_rank = 9)) %>%
-    mutate(arm = factor(arm, unique(arm[order(strain_rank)])),
-           marker_lab = factor(row_label(marker), row_order))
+  rate_arms <- bind_rows(arm_rate, rate %>% select(-s) %>% mutate(arm = all_label, strain_rank = 9)) %>%
+    mutate(arm = factor(arm, unique(arm[order(strain_rank)])))
   if (nrow(arm_rate)) message("24_biotrauma_figures: arms in the rate panel: ",
                               paste(gsub("\n", " ", levels(rate_arms$arm)), collapse = "; "))
   has_ctrl <- any(grepl("^No support", levels(rate_arms$arm)))
-  pm_b <- ggplot(rate_arms, aes(arm, e, colour = adjustment)) +
-    geom_hline(yintercept = 0, linetype = 2, colour = "grey55") +
-    geom_linerange(aes(ymin = l, ymax = h), linewidth = 0.8, position = position_dodge(width = 0.55)) +
-    geom_point(aes(shape = ok), size = 2.2, fill = "white", position = position_dodge(width = 0.55)) +
-    facet_grid(marker_lab ~ ., scales = "free_y") + shared +
-    guides(colour = "none") +
-    labs(title = if (nrow(arm_rate)) "Rate per day, by cohort" else "Rate per day",
-         subtitle = paste(c(if (has_ctrl) "controls: no respiratory support",
+  hazards <- if (has_ctrl) "death and extubation (in the controls, escalation of support)" else "death and extubation"
+  pm <- draw_jm_main_figure(
+    trend, rate_arms %>% select(marker, adjustment, arm, e, l, h, ok),
+    markers = present, right_label = setNames(row_label(present), present),
+    title = paste0("A smaller predicted lung, at the same VT/PBW, and organ-injury markers over ", JM_HORIZON,
+                   " days of ventilation"),
+    subtitle = paste0(site_name, ": joint model, ", hazards, " modelled", if ("creatinine" %in% intersect(RRT_MARKERS, present)) " (dialysis too, for creatinine)" else "", "; ", unit_lower,
+                      ".\nA rate unmoved by adjustment for age, sex and race is not the age channel. ",
+                      "Row counts are the ventilated cohort's.\nHollow = the lung-size terms did not converge (R-hat > 1.1); ",
+                      "the hazard links are reported in the manifest and in each row's label.",
+                      if (length(fig_pick$missing)) paste0("\nNo joint-model estimates in this site's tables for: ",
+                                                           paste(gsub("\n.*", "", lab[fig_pick$missing]), collapse = ", "),
+                                                           " (not fitted, or the fit failed: rerun 08)") else ""),
+    rate_title = if (nrow(arm_rate)) "Rate per day, by cohort" else "Rate per day",
+    rate_subtitle = paste(c(if (has_ctrl) "controls: no respiratory support",
                             if ("day0" %in% names(arms)) "ventilated at ICU admission",
                             if (!nrow(arm_rate)) "adjusted vs unadjusted"), collapse = "; "),
-         x = NULL, y = "change per day toward injury\n(log marker; log-odds for any vasopressor)")
-  pm_c <- ggplot(trend, aes(day, p_harm, colour = adjustment)) +
-    geom_hline(yintercept = 0.5, colour = "grey55") +
-    geom_hline(yintercept = c(0.025, 0.975), linetype = 3, colour = "grey70") +
-    geom_line(aes(linetype = ok), linewidth = 0.9) +
-    geom_point(aes(shape = ok), size = 1.6) +
-    facet_grid(marker_lab ~ ., drop = FALSE) +
-    scale_x_continuous(breaks = day_breaks) +
-    scale_y_continuous(limits = c(0, 1), breaks = c(0, 0.5, 1)) + shared +
-    theme(strip.text.y = element_text(angle = 0, hjust = 0)) +
-    labs(title = "Ventilated: probability of more injury", subtitle = "posterior; dotted lines at 0.025 and 0.975",
-         x = "days from the index", y = "P(contrast in the injury direction)")
-  pm <- pm_a + pm_b + pm_c + plot_layout(widths = c(1.35, 0.35 + 0.25 * n_distinct(rate_arms$arm), 1), guides = "collect") +
-    plot_annotation(
-      tag_levels = "A",
-      title = paste0("A smaller predicted lung, at the same VT/PBW, and organ-injury markers over ", JM_HORIZON,
-                     " days of ventilation"),
-      subtitle = paste0(site_name, ": joint model, death and extubation (in the controls, escalation of support) modelled; ", unit_lower,
-                        ".\nA rate unmoved by adjustment for age, sex and race is not the age channel. ",
-                        "Row counts are the ventilated cohort's.\nHollow = the lung-size terms did not converge (R-hat > 1.1); ",
-                        "the hazard links are reported in the manifest and in each row's label.")) &
-    theme(legend.position = "top")
+    p_subtitle = "posterior; dotted lines at 0.025 and 0.975",
+    unit_text = unit_lower)
+  fig_size <- jm_fig_size(length(present), n_distinct(rate_arms$arm))
   ggsave(file.path(fig_dir, paste0("biotrauma_fig_main_", tag, ".pdf")), pm,
-         width = 12 + 0.8 * n_distinct(rate_arms$arm), height = 2 + 2.2 * length(present))
+         width = fig_size[["width"]], height = fig_size[["height"]])
 }
 
 # ---- 3. the check behind figure 4's causal reading (pfvc form, unrestricted run):

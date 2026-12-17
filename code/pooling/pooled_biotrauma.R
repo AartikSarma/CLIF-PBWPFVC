@@ -172,7 +172,15 @@ forest_height <- function(d) 2 + n_distinct(d$marker_label) * (0.28 * (n_distinc
 # copy, and so is a table carrying another site name: reading both would count the
 # site twice and reading either would be a guess, so the script stops and names them.
 read_family <- function(pattern, folders = c("", "injury")) {
-  map_dfr(sites, function(s) {
+  # A count masked at one site ("<10") is read as text there and as a number elsewhere;
+  # such a column is kept as text at every site so the sites bind (a reader that needs
+  # the number converts it and says what was masked).
+  bind_mixed <- function(tables) {
+    tables <- compact(tables)
+    mixed <- unique(unlist(map(tables, ~ names(.x)[map_lgl(.x, is.character)])))
+    bind_rows(map(tables, ~ mutate(.x, across(any_of(mixed), as.character))))
+  }
+  bind_mixed(map(sites, function(s) {
     # a returned final/ is sorted by block; most tables pooled here are in injury/, the
     # supplement's in supplement/ (folders = c("", "supplement")). controls/ is never
     # listed, so a control cohort cannot enter a pool of the ventilated one. The site
@@ -189,9 +197,9 @@ read_family <- function(pattern, folders = c("", "injury")) {
     if (length(repeated))
       stop("site folder ", s, " holds more than one copy of a table; expected one. Remove the stale copy:\n  ",
            paste(fs[table_key %in% repeated], collapse = "\n  "))
-    map_dfr(fs, function(f) read_csv(f, show_col_types = FALSE, guess_max = 1e5) %>%
-              mutate(site = anon(s), file = basename(f), .before = 1))
-  })
+    bind_mixed(map(fs, function(f) read_csv(f, show_col_types = FALSE, guess_max = 1e5) %>%
+                     mutate(site = anon(s), file = basename(f), .before = 1)))
+  }))
 }
 
 # Pool one estimate/SE set into one row. The primary pool is common-effect
@@ -743,4 +751,97 @@ if (nrow(lc) && any(lc$form == "pfvc" & lc$arm_tag == "" & lc$panel_h == paste0(
            p, width = 4 + 3.5 * n_distinct(d$horizon_h), height = forest_height(d), limitsize = FALSE)
   }
 }
+# --- the joint-model injury figure, pooled: the site figure (joint_model/figures.R,
+#     biotrauma_fig_main_*) drawn from the pooled estimates, with the same drawing
+#     (lib/jm_main_figure.R). One row per marker: platelets, creatinine (its dialysis-as-
+#     third-cause fit), vasopressor dose and OSI, and any other marker some site returned
+#     except the any-vasopressor sensitivity (PBWPFVC_FIG_MARKERS picks the rows, as at a
+#     site). The full ventilated cohort, pfvc form, main model, the daily panel; per 0.1
+#     log units LOWER PFVC (about a 10% smaller predicted lung), toward injury.
+#       A  the pooled difference toward injury by day (common effect), 95% CI
+#       B  the rate per day: each site that entered the pool, and the pooled estimate
+#          (diamond), adjusted beside unadjusted
+#       C  P(difference in the injury direction) = pnorm(estimate / SE) of the pool, the
+#          normal approximation in place of a site's posterior
+#     A site whose lung-size terms did not converge is left out of the pool, as in every
+#     pooled table, and the row's label names it. Counts are summed over the sites in
+#     the pool (a masked count, "<10", is not added, and the sum is marked "at least").
+#     Output: All sites/pooled_biotrauma_jm_figure.pdf
+source(here("code", "lib", "jm_main_figure.R"))
+draw_pooled_jm_figure <- function() {
+  if (!nrow(lc) || is.null(pooled$level_contrast) || is.null(pooled$longitudinal_terms)) {
+    message("pooled joint-model figure: no level contrasts or longitudinal terms to draw"); return(invisible(NULL))
+  }
+  daily_panels <- unique(c(lc$panel_h[grepl("d$", lc$panel_h)]))
+  if (!length(daily_panels)) { message("pooled joint-model figure: no daily-grid joint models returned"); return(invisible(NULL)) }
+  panel <- daily_panels[which.max(as.numeric(sub("d$", "", daily_panels)))]
+  # creatinine's primary fit is the one with dialysis as a third cause, where a site returned it
+  rrt_sites <- unique(lc$site[lc$marker == "creatinine" & lc$arm_tag == "rrtcause_" & lc$panel_h == panel])
+  primary_arm <- function(d) d %>%
+    filter(form == "pfvc", model == "main", panel_h == panel, unit == PFVC_UNIT,
+           arm_tag == if_else(marker == "creatinine" & length(rrt_sites) > 0, "rrtcause_", ""))
+  rate_term <- canonical_term(DIVERGENCE[["pfvc"]])
+  sign_of <- function(m) if_else(JM_FIG_WORSE[m] == "higher", -1, 1)   # toward injury, per unit LOWER PFVC
+  pool_trend <- pooled$level_contrast %>% filter(exposure == "log_pfvc_sd") %>% primary_arm() %>%
+    mutate(s = sign_of(marker), inj = s * pooled, inj_lo = pmin(s * lo, s * hi), inj_hi = pmax(s * lo, s * hi),
+           p_harm = pnorm(inj / se), day = horizon_h / 24, ok = TRUE)
+  pool_rate <- pooled$longitudinal_terms %>% filter(term == rate_term) %>% primary_arm() %>%
+    mutate(s = sign_of(marker), e = s * pooled, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
+           arm = POOLED_LABEL, kind = "Pooled", ok = TRUE)
+  site_rate <- es %>% filter(term == rate_term) %>% primary_arm() %>%
+    mutate(s = sign_of(marker), e = s * estimate, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
+           arm = site, kind = "Site", ok = TRUE)
+  pick <- jm_fig_markers(intersect(unique(pool_trend$marker), unique(pool_rate$marker)))
+  if (!length(pick$present)) { message("pooled joint-model figure: no marker has both a pooled contrast and a pooled rate"); return(invisible(NULL)) }
+  if (length(pick$missing)) message("pooled joint-model figure: no pooled joint-model estimate for: ", paste(pick$missing, collapse = ", "))
+  rate <- bind_rows(site_rate, pool_rate) %>% filter(marker %in% pick$present) %>%
+    mutate(arm = factor(arm, c(intersect(site_levels, unique(site_rate$arm)), POOLED_LABEL))) %>%
+    select(marker, adjustment, arm, e, l, h, ok, kind)
+  trend <- pool_trend %>% filter(marker %in% pick$present) %>%
+    select(marker, adjustment, day, inj, inj_lo, inj_hi, p_harm, ok)
+  # each row's label: the sites in the pool, the counts summed over them, and the sites
+  # left out because their lung-size terms did not converge
+  site_rows <- lc %>% filter(exposure == "log_pfvc_sd", horizon_h == 0) %>% primary_arm() %>% filter(marker %in% pick$present)
+  number <- function(x) suppressWarnings(as.numeric(x))
+  counts <- site_rows %>% filter(converged, adjustment == "adjusted") %>% group_by(marker) %>%
+    summarise(k = n_distinct(site),
+              n = sum(number(n_patients), na.rm = TRUE), n_masked = any(is.na(number(n_patients))),
+              d = sum(number(n_deaths), na.rm = TRUE), d_masked = any(is.na(number(n_deaths))), .groups = "drop")
+  left_out <- site_rows %>% filter(!converged) %>% group_by(marker) %>%
+    summarise(note = paste0("\nleft out (lung-size R-hat > ", RHAT_GATE, "): ",
+                            paste(sprintf("%s %s", site, adjustment), collapse = ", ")), .groups = "drop")
+  k_by_adj <- pool_rate %>% filter(marker %in% pick$present) %>% group_by(marker) %>%
+    summarise(k_note = paste(sprintf("%s k = %d", adjustment, k), collapse = ", "), .groups = "drop")
+  right_label <- setNames(map_chr(pick$present, function(m) {
+    cnt <- counts[counts$marker == m, ]
+    paste0(JM_FIG_LABEL[m], "\n(worse = ", JM_FIG_WORSE[m], ")",
+           if (m == "creatinine" && length(rrt_sites)) "\ndialysis modelled as a third cause" else "",
+           "\nsites in the pool: ", coalesce(k_by_adj$k_note[match(m, k_by_adj$marker)], "none"),
+           if (nrow(cnt)) sprintf("\nn = %s%s, deaths = %s%s (adjusted fit's sites)",
+                                  if (cnt$n_masked) "at least " else "", jm_fig_count(cnt$n),
+                                  if (cnt$d_masked) "at least " else "", jm_fig_count(cnt$d)) else "",
+           coalesce(left_out$note[match(m, left_out$marker)], ""))
+  }), pick$present)
+  n_sites <- n_distinct(site_rate$arm)
+  p <- draw_jm_main_figure(
+    trend, rate, markers = pick$present, right_label = right_label,
+    title = paste0("A smaller predicted lung, at the same VT/PBW, and organ-injury markers over ",
+                   sub("d$", "", panel), " days of ventilation: all sites pooled"),
+    subtitle = paste0(n_sites, " site", if (n_sites == 1) "" else "s",
+                      ", common-effect pool of each site's joint model (death and extubation modelled; dialysis too, for creatinine); ",
+                      "per 0.1 log units lower PFVC (about a 10% smaller predicted lung).",
+                      "\nA site enters a marker's pool only if its lung-size terms converged (R-hat <= ", RHAT_GATE, "); ",
+                      "the row's label names any site left out. Row counts are the ventilated cohorts', summed.",
+                      if (length(pick$missing)) paste0("\nNo pooled joint-model estimate for: ",
+                                                       paste(gsub("\n.*", "", JM_FIG_LABEL[pick$missing]), collapse = ", "),
+                                                       " (no site returned a converged fit)") else ""),
+    rate_title = "Rate per day, by site", rate_subtitle = "each site in the pool; diamond = pooled",
+    p_subtitle = "pooled: pnorm(estimate / SE); dotted lines at 0.025 and 0.975",
+    unit_text = "per 0.1 log lower PFVC")
+  fig_size <- jm_fig_size(length(pick$present), nlevels(rate$arm))
+  out <- file.path(out_dir, "pooled_biotrauma_jm_figure.pdf")
+  ggsave(out, p, width = fig_size[["width"]], height = fig_size[["height"]], limitsize = FALSE)
+  message("pooled joint-model figure (", paste(pick$present, collapse = ", "), ") -> ", out)
+}
+draw_pooled_jm_figure()
 message("pooled_biotrauma complete -> ", out_dir)

@@ -1,0 +1,64 @@
+# =============================================================================
+# Mock joint-model tables, for testing the joint-model figures without JMbayes2
+# =============================================================================
+# Writes, for each named site, the aggregate tables 08_injury_joint_model.R returns
+# (jm_level_contrast_, jm_estimates_, jm_scale_, and creatinine's rrtcause_ twins) on
+# the daily 7-day grid, pfvc form, plus the attrition log the pooling needs to find and
+# anonymise a site. The numbers are made up: this tests the drawing, not the models.
+# Site 3 (if there is one) gets an OSI fit whose lung-size terms did not converge, and
+# masked death counts ("<10"), so the hollow and masked paths are drawn too.
+#
+# Usage (from the repository root):
+#   Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B,SITE_C
+# then, for one site:
+#   PBWPFVC_SITE_NAME=SITE_A PBWPFVC_FIG_DIR=<results_root>/SITE_A/injury PBWPFVC_JM_WITH_RRT=1 \
+#     Rscript code/joint_model/figures.R
+# and for the pool:
+#   PBWPFVC_RESULTS_ROOT=<results_root> PBWPFVC_POOL_STEPS=biotrauma Rscript code/pooling/run_pooling.R
+# =============================================================================
+suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(readr); library(purrr) })
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) != 2) stop("usage: Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B")
+root <- args[[1]]
+sites <- strsplit(args[[2]], ",")[[1]]
+set.seed(20261217)
+markers <- c(platelets = 0.004, creatinine = -0.0015, pressor_dose = -0.006, osi = -0.003)   # rate per SD higher log PFVC
+days <- 0:7
+for (i in seq_along(sites)) {
+  site <- sites[[i]]
+  inj <- file.path(root, site, "injury"); xs <- file.path(root, site, "cross_sectional")
+  dir.create(inj, recursive = TRUE, showWarnings = FALSE); dir.create(xs, recursive = TRUE, showWarnings = FALSE)
+  n_cohort <- c(7000, 3500, 1200)[min(i, 3)]
+  write_csv(tibble(site = site, step_order = 1:2, step = c("all", "analytic"), n_remaining = c(n_cohort * 2, n_cohort)),
+            file.path(xs, paste0("attrition_log_", site, ".csv")))
+  write_csv(tibble(cohort = "imv", horizon_days = 7, sd_log_pfvc = 0.18 + 0.02 * i),
+            file.path(inj, paste0("jm_scale_7d_", site, ".csv")))
+  fits <- expand_grid(marker = names(markers), adjustment = c("adjusted", "unadjusted")) %>%
+    mutate(level = rnorm(n(), 0, 0.005) + if_else(adjustment == "unadjusted", 0.006, 0),
+           rate = markers[marker] * (1 + rnorm(n(), 0, 0.3)), rate_sd = abs(markers[marker]) * 0.6 + 0.001,
+           size_rhat = if_else(i == 3 & marker == "osi", 1.31, 1.01), hazard_rhat = 1.05,
+           n_patients = round(n_cohort * c(platelets = 0.9, creatinine = 0.6, pressor_dose = 0.5, osi = 0.7)[marker]),
+           n_deaths = if (i == 3) "<10" else as.character(round(n_patients * 0.12)))
+  level <- fits %>% crossing(day = days) %>%
+    mutate(model = "main", exposure = "log_pfvc_sd", horizon_h = day * 24,
+           estimate = level + rate * day, sd = sqrt(0.004^2 + (rate_sd * day)^2),
+           lo = estimate - 1.96 * sd, hi = estimate + 1.96 * sd, p_gt0 = pnorm(estimate / sd),
+           per_sd_marker = NA_real_, unit = "per SD of the exposure", p_equal = NA_real_, scale = "log marker",
+           rhat_gate = size_rhat <= 1.1, size_terms_rhat = size_rhat, association_rhat = hazard_rhat,
+           grid = "daily", horizon_days = 7, baseline_form = "free", site = site) %>%
+    select(marker, model, adjustment, exposure, horizon_h, estimate, lo, hi, p_gt0, per_sd_marker, unit, p_equal, scale,
+           n_patients, n_deaths, rhat_gate, size_terms_rhat, hazard_rhat, association_rhat, grid, horizon_days, baseline_form, site)
+  est <- fits %>% rowwise() %>% reframe(
+    marker, adjustment, model = "main",
+    block = c("longitudinal", "longitudinal", "survival"),
+    term = c("log_pfvc_sd", "log_pfvc_sd:vent_day", "log_pfvc_sd"),
+    estimate = c(level, rate, 0.02), sd = c(0.004, rate_sd, 0.05),
+    rhat = c(size_rhat, size_rhat, hazard_rhat), n_patients, n_deaths) %>%
+    mutate(lo = estimate - 1.96 * sd, hi = estimate + 1.96 * sd, grid = "daily", site = site)
+  write_tag <- function(d, family, rrt) write_csv(d, file.path(inj, paste0("jm_", family, "_", if (rrt) "rrtcause_" else "", "pfvc_7d_", site, ".csv")))
+  write_tag(level %>% filter(marker != "creatinine"), "level_contrast", FALSE)
+  write_tag(level %>% filter(marker == "creatinine"), "level_contrast", TRUE)
+  write_tag(est %>% filter(marker != "creatinine"), "estimates", FALSE)
+  write_tag(est %>% filter(marker == "creatinine"), "estimates", TRUE)
+}
+message("mock joint-model tables for ", paste(sites, collapse = ", "), " -> ", root)
