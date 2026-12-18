@@ -256,33 +256,38 @@ jm_arm   <- function(file, family) parse_jm_name(file, family)$arm_tag
 # components so the same term from two sites lands in one pool
 canonical_term <- function(term) map_chr(str_split(term, ":"), ~ paste(sort(.x), collapse = ":"))
 
-# --- units. log_pfvc_sd is standardised inside each site's own panel, so a
-# per-SD estimate means a different lung-size difference at every site and the
-# raw numbers must not be pooled. jm_scale_{h}_{site}.csv carries each site's
-# SD of log PFVC; every per-SD estimate is converted to PER_LOG_PFVC log units
-# (0.1 log units is about a 10% smaller predicted lung). VT/PFVC needs no
-# conversion: vtpfvc_c is per percentage point of predicted FVC everywhere.
+# --- units. log_pfvc_sd and ldisc_sd are standardised inside each site's own panel,
+# so a per-SD estimate means a different lung-size difference at every site and the
+# raw numbers must not be pooled. jm_scale_{h}_{site}.csv carries each site's SD of
+# log PFVC (sd_log_pfvc) and of log PBW/PFVC (sd_ldisc); every per-SD estimate is
+# converted to PER_LOG_PFVC log units of its own exposure (0.1 log units is about a
+# 10% smaller predicted lung, of PFVC alone, or of PFVC at a fixed PBW for log
+# PBW/PFVC). VT/PFVC needs no conversion: vtpfvc_c is per percentage point of
+# predicted FVC everywhere.
 PER_LOG_PFVC <- 0.1
 sc <- read_family("^jm_scale_.*\\.csv$")
 pfvc_sd <- if (nrow(sc)) sc %>% filter(cohort == "imv") %>%
   # the panel tag comes from the file name (jm_scale_48h_*, jm_scale_7d_*), as for every
   # other family: horizon_days would turn a 48-hour panel into "2d" and miss its estimates
-  transmute(site, panel_h = str_match(file, "^jm_scale_(\\d+[hd])_")[, 2], sd_log_pfvc) %>% distinct() else
-  tibble(site = character(), panel_h = character(), sd_log_pfvc = double())
-# Scale the estimates that are per SD of log PFVC (`per_sd`, one value per row)
-# to per PER_LOG_PFVC log units, leaving every other row as it is with the unit
-# the caller names. A site with no scale table keeps its per-SD estimate and is
-# labelled, so it never joins a pool of converted ones: `unit` is a grouping key
-# in every pool below.
-to_log_units <- function(d, per_sd, other_unit) {
-  d %>% mutate(.per_sd = per_sd, .other_unit = other_unit) %>%
+  transmute(site, panel_h = str_match(file, "^jm_scale_(\\d+[hd])_")[, 2], sd_log_pfvc,
+            sd_ldisc = if ("sd_ldisc" %in% names(sc)) sd_ldisc else NA_real_) %>% distinct() else
+  tibble(site = character(), panel_h = character(), sd_log_pfvc = double(), sd_ldisc = double())
+# Scale the estimates that are per SD of log PFVC or of log PBW/PFVC (`per_sd`, one
+# value per row; `lambda` TRUE for log PBW/PFVC) to per PER_LOG_PFVC log units, leaving
+# every other row as it is with the unit the caller names. A site with no scale table
+# keeps its per-SD estimate and is labelled, so it never joins a pool of converted
+# ones: `unit` is a grouping key in every pool below.
+to_log_units <- function(d, per_sd, other_unit, lambda = rep(FALSE, nrow(d))) {
+  d %>% mutate(.per_sd = per_sd, .other_unit = other_unit, .lambda = lambda) %>%
     left_join(pfvc_sd, by = c("site", "panel_h")) %>%
-    mutate(scale_factor = if_else(.per_sd & !is.na(sd_log_pfvc), PER_LOG_PFVC / sd_log_pfvc, 1),
+    mutate(.sd = if_else(.lambda, sd_ldisc, sd_log_pfvc),
+           .what = if_else(.lambda, "log PBW/PFVC", "log PFVC"),
+           scale_factor = if_else(.per_sd & !is.na(.sd), PER_LOG_PFVC / .sd, 1),
            unit = case_when(!.per_sd ~ .other_unit,
-                            !is.na(sd_log_pfvc) ~ paste0("per ", PER_LOG_PFVC, " log PFVC"),
-                            TRUE ~ "per site SD of log PFVC (not harmonised)"),
+                            !is.na(.sd) ~ paste0("per ", PER_LOG_PFVC, " ", .what),
+                            TRUE ~ paste0("per site SD of ", .what, " (not harmonised)")),
            across(any_of(c("estimate", "se", "lo", "hi")), ~ .x * scale_factor)) %>%
-    select(-.per_sd, -.other_unit)
+    select(-.per_sd, -.other_unit, -.lambda, -.sd, -.what, -any_of("sd_ldisc"))
 }
 
 # Vasopressors are a two-part outcome: any_pressor (on/off, log-odds) and pressor_dose
@@ -291,15 +296,22 @@ to_log_units <- function(d, per_sd, other_unit) {
 # conversion above is the same for a log-odds rate as for a log-marker rate.
 marker_scale <- function(marker) if_else(marker == "any_pressor", "log-odds of any vasopressor", "log marker")
 pooled <- list()
-PFVC_UNIT <- paste0("per ", PER_LOG_PFVC, " log PFVC")   # the harmonised unit the figures draw
+PFVC_UNIT <- paste0("per ", PER_LOG_PFVC, " log PFVC")   # the harmonised units the figures draw
+LDISC_UNIT <- paste0("per ", PER_LOG_PFVC, " log PBW/PFVC")
+# The two joint-model exposures (08_injury_joint_model.R), each in its own form:
+# log PBW/PFVC at a fixed PBW (twoterm_pfvc: ldisc_sd beside log PBW) and log PFVC alone
+# at the same VT/PBW (pfvc), each with its harmonised unit
+JM_EXPOSURE_FORMS <- c(twoterm_pfvc = "ldisc_sd", pfvc = "log_pfvc_sd")
+JM_EXPOSURE_UNITS <- c(twoterm_pfvc = LDISC_UNIT, pfvc = PFVC_UNIT)
 
-# The retired disc form's exposure, ldisc_sd, is log PBW/PFVC standardised within each
-# site's panel, and no table carries its SD, so its estimates are in a different unit
-# at every site: they are left out of every pool, and the script says how many.
+# ldisc_sd (log PBW/PFVC, standardised within each site's panel) is the exposure of
+# the PBW/PFVC-at-a-fixed-PBW form (twoterm_pfvc), converted with sd_ldisc. In any other
+# form (the retired disc_level) it is left out of every pool, and the script says how
+# many: those fits had no log PBW beside it, so they read another question.
 drop_ldisc_sd <- function(d, column, family_label) {
-  is_ldisc <- str_detect(d[[column]], "ldisc_sd")
-  if (any(is_ldisc)) message(family_label, ": ", sum(is_ldisc), " row(s) per SD of log PBW/PFVC (ldisc_sd) left out: ",
-                             "the per-site SD is not exported, so the unit differs by site")
+  is_ldisc <- str_detect(d[[column]], "ldisc_sd") & d$form != "twoterm_pfvc"
+  if (any(is_ldisc)) message(family_label, ": ", sum(is_ldisc), " row(s) per SD of log PBW/PFVC (ldisc_sd) from a form ",
+                             "other than twoterm_pfvc left out")
   d[!is_ldisc, ]
 }
 
@@ -314,8 +326,9 @@ if (nrow(lc)) {
                       arm_tag = jm_arm(file, "jm_level_contrast"),
                       form = jm_form(file, "jm_level_contrast", "pfvc"), panel_h = jm_panel(file, "jm_level_contrast")) %>%
     drop_ldisc_sd("exposure", "level contrasts") %>%
-    to_log_units(per_sd = .$exposure == "log_pfvc_sd",
-                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"))
+    to_log_units(per_sd = .$exposure %in% c("log_pfvc_sd", "ldisc_sd"),
+                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"),
+                 lambda = .$exposure == "ldisc_sd")
   lc_dropped <- lc %>% filter(!converged) %>% distinct(site, marker, adjustment, arm_tag, form, panel_h, size_terms_rhat)
   if (nrow(lc_dropped)) message("level contrasts left out of the pool, lung-size terms not converged:\n  ",
                                 paste(with(lc_dropped, sprintf("%s %s %s (%s%s %s, size R-hat %.2f)", site, marker, adjustment,
@@ -335,8 +348,9 @@ if (nrow(mg)) {
                       arm_tag = jm_arm(file, "jm_mean_gap"),
                       form = jm_form(file, "jm_mean_gap", "pfvc"), panel_h = jm_panel(file, "jm_mean_gap")) %>%
     drop_ldisc_sd("exposure", "mean gaps") %>%
-    to_log_units(per_sd = .$exposure == "log_pfvc_sd",
-                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"))
+    to_log_units(per_sd = .$exposure %in% c("log_pfvc_sd", "ldisc_sd"),
+                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"),
+                 lambda = .$exposure == "ldisc_sd")
   pooled$mean_gap <- pool_by(mg %>% filter(converged), marker, model, adjustment, exposure, unit, panel_h, summary,
                              from_day, to_day, grid, arm_tag, form) %>%
     mutate(scale = marker_scale(marker))
@@ -361,9 +375,9 @@ if (nrow(ah)) {
 es <- read_family("^jm_estimates_.*\\.csv$")
 if (nrow(es)) {
   # written with the interaction components in either order; canonical_term sorts them
-  # (ldisc_sd and its slope are not keys: see drop_ldisc_sd)
+  # (ldisc_sd and its slope are kept for the twoterm_pfvc form only: see drop_ldisc_sd)
   key <- canonical_term(c("l_vtpbw_within", "l_vtpbw_within:ldisc_c", "l_vtpbw_within:age10_c",
-           "log_pfvc_sd", "log_pfvc_sd:vent_day",
+           "log_pfvc_sd", "log_pfvc_sd:vent_day", "ldisc_sd", "ldisc_sd:vent_day",
            "vtpfvc_c", "vtpfvc_c:vent_day",
            "ers_pfvc_0:l_vtpbw_within", "vtpbw_idx",
            CHANNELS, paste0(CHANNELS, ":vent_day")))
@@ -387,8 +401,9 @@ if (nrow(es)) {
   if (nrow(dropped)) message("longitudinal terms dropped, lung-size R-hat > ", RHAT_GATE, ":\n  ",
                              paste(dropped$what, collapse = "\n  "))
   es <- es %>% filter(size_gate) %>%
-    to_log_units(per_sd = str_detect(.$term, "log_pfvc_sd"),
-                 other_unit = if_else(str_detect(.$term, "vtpfvc_c"), "per point of VT/PFVC", "per site unit of the term"))
+    to_log_units(per_sd = str_detect(.$term, "log_pfvc_sd|ldisc_sd"),
+                 other_unit = if_else(str_detect(.$term, "vtpfvc_c"), "per point of VT/PFVC", "per site unit of the term"),
+                 lambda = str_detect(.$term, "ldisc_sd"))
   pooled$longitudinal_terms <- pool_by(es, marker, model, adjustment, term, unit, panel_h, grid, arm_tag, form) %>%
     mutate(scale = marker_scale(marker))
 }
@@ -407,11 +422,12 @@ is_gap_term <- function(term) grepl("^mean gap days ", term)
 lmec <- read_family("^jm_lme_check_.*\\.csv$")
 lme_check_sites <- unique(lmec$site)
 if (nrow(lmec)) {
-  lmec <- lmec %>% filter(is_gap_term(term), exposure == "log_pfvc_sd") %>%
+  lmec <- lmec %>% filter(is_gap_term(term), exposure %in% c("log_pfvc_sd", "ldisc_sd")) %>%
     mutate(arm_tag = jm_arm(file, "jm_lme_check"), form = jm_form(file, "jm_lme_check", "pfvc"),
            panel_h = jm_panel(file, "jm_lme_check"), estimator = LME_METHOD,
            estimate = lme_estimate, se = lme_se) %>%
-    to_log_units(per_sd = TRUE, other_unit = NA_character_)
+    drop_ldisc_sd("exposure", "longitudinal-only check") %>%
+    to_log_units(per_sd = TRUE, other_unit = NA_character_, lambda = .$exposure == "ldisc_sd")
   if (nrow(lmec)) pooled$divergence_lme <- pool_by(lmec, marker, model, adjustment, estimator, term, unit,
                                                    panel_h, arm_tag, form) %>%
     mutate(scale = paste0("mean gap by lung size over the days named in term, longitudinal submodel alone, ", marker_scale(marker)))
@@ -448,25 +464,44 @@ for (nm in names(pooled)) {
   message(nm, ": ", nrow(pooled[[nm]]), " pooled rows")
 }
 
+# Both joint-model exposures are drawn per 10% smaller predicted lung, toward injury.
+# A PFVC-alone estimate is per 0.1 log units MORE PFVC (a larger lung), which
+# toward_injury() expects. A PBW/PFVC estimate is per 0.1 log units MORE PBW/PFVC, which
+# at a fixed PBW is 0.1 log units LESS PFVC: it is negated here first, so it too reads
+# per larger lung before toward_injury() turns it toward injury.
+per_larger_lung <- function(d, form) {
+  if (form != "twoterm_pfvc") return(d)
+  d %>% mutate(lo_new = -hi, hi = -lo, lo = lo_new, estimate = -estimate) %>% select(-lo_new)
+}
+# The title and the per-10% wording for each exposure, the same in every figure
+JM_EXPOSURE_TITLE <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
+JM_EXPOSURE_PER <- c(
+  twoterm_pfvc = "per 10% smaller predicted lung at the same PBW (0.1 log units more PBW/PFVC; log PBW in the model)",
+  pfvc         = "per 10% smaller predicted lung (0.1 log units less PFVC; no PBW term, so PBW varies with it)")
+JM_EXPOSURE_COLUMNS <- function(form) if (form == "pfvc") JM_ARM_LEVELS else setdiff(JM_ARM_LEVELS, "severity_height")
+JM_EXPOSURE_ADJ_TEXT <- c(twoterm_pfvc = "the other columns add one of age, sex or race to it (no height: PBW is height and sex)",
+                          pfvc = "the other columns add one of age, sex, race or height to it")
+
 # --- the divergence check, pooled: the ventilated cohort's mean gap by predicted lung
 #     size over days 1 to 7 (the injury summary) read from each fit's longitudinal
-#     submodel alone, with no death correction, site by site and pooled; one file per
-#     adjustment. Main model, the daily panel, per 0.1 log units of PFVC.
+#     submodel alone, with no death correction, site by site and pooled; one page per
+#     exposure and adjustment. Main model, the daily panel, per 0.1 log units.
 #     It checks the joint model's mean gap (Figure 4,
 #     below): a fit whose joint model failed to converge still has a longitudinal
 #     submodel, so this figure fills cells the joint-model figure leaves empty.
-#     Until Dec 17 this figure showed the rate per day times 7; it now shows the same
-#     quantity as Figure 4. A site run before then has no mean-gap row in its
-#     jm_lme_check_ table and is named and left out until 08 is rerun there.
-#     Output: All sites/Figure_S2_divergence_check_longitudinal_only.pdf (one page per arm: severity only, + age, + sex, + race)
+#     A site run before Dec 17 has no mean-gap row in its jm_lme_check_ table and is
+#     named and left out until 08 is rerun there.
+#     Output: All sites/Figure_S2_divergence_check_longitudinal_only.pdf (PBW/PFVC at a
+#     fixed PBW first, then PFVC alone; one page per arm in each)
 CHECK_COLUMN <- "Ventilated cohort:\nmean difference by predicted lung size"
 # Creatinine's fit carries the arm tag rrtcause_ (dialysis a third cause), every other
 # marker's none.
-is_primary_divergence <- function(d) d$model == "main" & d$form == "pfvc" &
+is_primary_divergence <- function(d, form) d$model == "main" & d$form == form &
   d$arm_tag == if_else(d$marker == "creatinine", "rrtcause_", "")
-check_rows <- function(d, pooled_rows) {
+check_rows <- function(d, pooled_rows, form) {
   if (is.null(d) || !nrow(d)) return(NULL)
-  d <- d[is_primary_divergence(d), ] %>% filter(grepl("d$", panel_h))
+  u <- JM_EXPOSURE_UNITS[[form]]
+  d <- d[is_primary_divergence(d, form), ] %>% filter(grepl("d$", panel_h), unit == u)
   if (pooled_rows)
     d %>% transmute(marker, adjustment, unit, panel_h, term, column = CHECK_COLUMN,
                     site = POOLED_LABEL, k, estimate = pooled, lo, hi)
@@ -478,24 +513,26 @@ no_gap_check <- setdiff(lme_check_sites, unique(lmec$site))
 if (length(no_gap_check))
   message("divergence check: no mean-gap row in jm_lme_check_ from: ", paste(no_gap_check, collapse = ", "),
           " (rerun 08 there; nothing is refitted)")
-fd_check <- bind_rows(if (nrow(lmec)) check_rows(lmec, FALSE),
-                      check_rows(pooled$divergence_lme, TRUE))
-if (nrow(fd_check)) {
+check_pages <- list(); check_height <- 0
+for (form in names(JM_EXPOSURE_FORMS)) {
+  fd_check <- bind_rows(if (nrow(lmec)) check_rows(lmec, FALSE, form),
+                        check_rows(pooled$divergence_lme, TRUE, form))
+  if (!nrow(fd_check)) { message("divergence check: no ", JM_EXPOSURE_TITLE[[form]], " rows"); next }
   # SF is oxygenation, not organ injury: it keeps its own pooled tables.
   # A log difference times 100 is a percentage difference to within a point here, and
   # for the yes/no any-vasopressor sensitivity it is log-odds times 100.
-  fd_check <- fd_check %>% filter(unit == PFVC_UNIT, marker != "sf") %>%
+  fd_check <- fd_check %>% filter(marker != "sf") %>%
     mutate(column = factor(column)) %>%
+    per_larger_lung(form) %>%
     toward_injury() %>%
     mutate(across(c(estimate, lo, hi), ~ .x * 100))
-  check_pages <- list(); check_height <- 0
-  # one page per arm shown (JM_ARM_LEVELS): severity only, then + age, + sex, + race
-  for (adj in JM_ARM_LEVELS) {
+  # one page per arm shown: severity only, then + age, + sex, + race (and + height, PFVC alone)
+  for (adj in JM_EXPOSURE_COLUMNS(form)) {
     d <- fd_check %>% filter(adjustment == adj)
     if (!nrow(d)) next
     days <- sub("^mean gap ", "", first(d$term))
     p_check <- draw_forest(d,
-      title = paste0("Check: mean difference by predicted lung size over ", days,
+      title = paste0("Check: ", JM_EXPOSURE_TITLE[[form]], ", mean difference over ", days,
                      " of ventilation, longitudinal submodel alone (", tolower(JM_ARM_SHORT[[adj]]), ")"),
       subtitle = paste0(JM_ARM_SHORT[[adj]], ": severity = ", JM_ARM_SEVERITY_LINES,
                         "\neach site's marker model fitted without the death and extubation parts of its joint model:",
@@ -504,30 +541,86 @@ if (nrow(fd_check)) {
                         "\nthe marker difference averaged over ", days, ", in percent",
                         if (any(d$marker == "any_pressor")) " (log-odds x 100 for the any-vasopressor row)" else "",
                         ", 95% CI; injury upward for every marker",
-                        "\nper 10% smaller predicted lung; one SD of predicted lung size is 22% smaller, so a ",
-                        "contrast that wide is 2.5 times what is shown",
+                        "\n", JM_EXPOSURE_PER[[form]],
                         "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; ",
                         "dashed line = null (0)"),
       x_label = paste0("% mean difference over ", days, " toward injury, per 10% smaller predicted lung (95% CI)"))
-    check_pages[[adj]] <- p_check; check_height <- max(check_height, forest_height(d))
+    check_pages[[paste(form, adj)]] <- p_check; check_height <- max(check_height, forest_height(d))
   }
-  # Figure S2: one page per arm, severity only first
-  save_pages(ms_path(out_dir, "Figure S2"), check_pages, width = 11, height = check_height)
 }
+# Figure S2: PBW/PFVC at a fixed PBW, then PFVC alone; one page per arm, severity only first
+if (length(check_pages)) save_pages(ms_path(out_dir, "Figure S2"), check_pages, width = 11, height = check_height)
 
 # --- Figure 4, the joint-model injury figure, pooled: the mean difference toward injury
 #     over days 1 to 7 (jm_mean_gap_), one row per marker (platelets, creatinine with
 #     dialysis as a third cause, vasopressor dose, OSI, and any other marker some site
 #     returned except the any-vasopressor sensitivity; PBWPFVC_FIG_MARKERS picks the
-#     rows), severity only beside severity + age, + sex and + race (JM_ARM_LEVELS, one
-#     demographic at a time as in the mortality analyses), each site and the common-effect pool. The full
-#     ventilated cohort, pfvc form, main model, the daily panel; per 0.1 log units LOWER
-#     PFVC (about a 10% smaller predicted lung). Until Dec 18 this figure also drew the
-#     difference by day and P(injury direction) by day; the time term is linear, so the
-#     mean carries what the line did, and both were dropped from the paper set.
+#     rows), severity only beside severity + one of age, sex or race (and height, for
+#     PFVC alone), each site and the common-effect pool. Two pages, one per exposure:
+#       page 1  log PBW/PFVC at a fixed PBW (twoterm_pfvc), per 0.1 log units more
+#               PBW/PFVC: a 10% smaller predicted lung at the same PBW
+#       page 2  log PFVC alone at the same VT/PBW (pfvc), per 0.1 log units less PFVC:
+#               a 10% smaller predicted lung, PBW free to vary with it
+#     The full ventilated cohort, main model, the daily panel.
 #     A site whose lung-size terms did not converge is left out of the pool and the
 #     figure and named under it, and so is a site that returned no jm_mean_gap_ table.
 #     Output: All sites/Figure_4_injury_biomarkers_joint_model.pdf
+draw_pooled_jm_page <- function(form, panel, rrt_sites) {
+  ex <- JM_EXPOSURE_FORMS[[form]]; fm <- form; u <- JM_EXPOSURE_UNITS[[form]]
+  primary_arm <- function(d) d %>%
+    filter(.data$form == fm, exposure == ex, model == "main", panel_h == panel, unit == u,
+           arm_tag == if_else(marker == "creatinine" & length(rrt_sites) > 0, "rrtcause_", ""))
+  pool_gap <- pooled$mean_gap %>% primary_arm()
+  site_gap <- mg %>% primary_arm()
+  if (!nrow(pool_gap)) { message("pooled joint-model figure: no ", JM_EXPOSURE_TITLE[[form]], " mean gaps"); return(NULL) }
+  pick <- jm_fig_markers(unique(pool_gap$marker))
+  if (!length(pick$present)) { message("pooled joint-model figure: no marker has a pooled ", JM_EXPOSURE_TITLE[[form]], " mean gap"); return(NULL) }
+  if (length(pick$missing)) message("pooled joint-model figure (", JM_EXPOSURE_TITLE[[form]], "): no pooled mean gap for: ",
+                                    paste(pick$missing, collapse = ", "))
+  gap_days <- paste0("days ", min(pool_gap$from_day), " to ", max(pool_gap$to_day))
+  cols <- JM_EXPOSURE_COLUMNS(form)
+  # a site whose lung-size terms did not converge is left out of the pool and of the
+  # figure, and named under it
+  left_out <- site_gap %>% filter(marker %in% pick$present, adjustment %in% cols, !converged) %>%
+    distinct(marker, adjustment, site) %>% arrange(marker, adjustment, site)
+  adj_cols <- JM_ARM_SHORT[cols]
+  # sites that returned mean gaps but none of the severity arms: run before Dec 18,
+  # when the fits had only the unadjusted and adjusted arms
+  no_severity <- setdiff(unique(site_gap$site), unique(site_gap$site[site_gap$adjustment %in% cols]))
+  # A log difference times 100 is a percentage difference to within a point here, and
+  # for the yes/no any-vasopressor sensitivity it is log-odds times 100.
+  d <- bind_rows(
+    site_gap %>% filter(converged) %>% transmute(marker, adjustment, site, estimate, lo, hi, converged),
+    pool_gap %>% transmute(marker, adjustment, site = POOLED_LABEL, k, estimate = pooled, lo, hi)) %>%
+    filter(marker %in% pick$present, adjustment %in% names(adj_cols)) %>%
+    mutate(column = factor(adj_cols[adjustment], levels = adj_cols)) %>%
+    per_larger_lung(form) %>%
+    toward_injury() %>%
+    mutate(across(c(estimate, lo, hi), ~ .x * 100))
+  n_sites <- n_distinct(d$site[d$site != POOLED_LABEL])
+  notes <- c(
+    if (length(missing_gap)) paste0("No mean-difference table (rerun 08 there; nothing is refitted): ",
+                                    paste(missing_gap, collapse = ", ")),
+    if (length(no_severity)) paste0("No severity-only fits (rerun 08 there; cached fits are reused): ",
+                                    paste(sort(no_severity), collapse = ", ")),
+    if (nrow(left_out)) paste0("Left out (lung-size R-hat > ", RHAT_GATE, " after the longer rerun): ",
+                               paste(sprintf("%s, %s %s", left_out$site, gsub("\n.*", "", MARKER_LABELS[left_out$marker]),
+                                             tolower(JM_ARM_SHORT[left_out$adjustment])), collapse = "; ")),
+    if (length(pick$missing)) paste0("No pooled estimate for: ",
+                                     paste(gsub("\n.*", "", JM_FIG_LABEL[pick$missing]), collapse = ", ")))
+  p <- draw_forest(d,
+    title = paste0(JM_EXPOSURE_TITLE[[form]], ": organ-injury markers by predicted lung size at the same VT/PBW, ",
+                   "joint model, mean difference over ", gap_days),
+    subtitle = paste0(n_sites, " site", if (n_sites == 1) "" else "s",
+                      "; each site's joint model (death and extubation modelled; dialysis too, for creatinine)",
+                      "\nthe marker difference averaged over ", gap_days, " at the same day-0 value (first 24 h after intubation), in percent, 95% CI",
+                      "\n", JM_EXPOSURE_PER[[form]], "; injury to the right for every marker",
+                      "\nseverity only = ", JM_ARM_SEVERITY_LINES, ";\n", JM_EXPOSURE_ADJ_TEXT[[form]],
+                      "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; dashed line = null (0)",
+                      if (length(notes)) paste0("\n", paste(notes, collapse = "\n")) else ""),
+    x_label = paste0("% mean difference over ", gap_days, " toward injury, per 10% smaller predicted lung (95% CI)"))
+  list(plot = p, height = forest_height(d) + 0.5 + 0.2 * length(notes), width = 3 + 2 * length(cols), form = form)
+}
 draw_pooled_jm_figure <- function() {
   if (!nrow(lc) || is.null(pooled$mean_gap) || !nrow(pooled$mean_gap)) {
     message("pooled joint-model figure: no pooled mean gaps to draw ",
@@ -539,56 +632,12 @@ draw_pooled_jm_figure <- function() {
   panel <- daily_panels[which.max(as.numeric(sub("d$", "", daily_panels)))]
   # creatinine's primary fit is the one with dialysis as a third cause, where a site returned it
   rrt_sites <- unique(lc$site[lc$marker == "creatinine" & lc$arm_tag == "rrtcause_" & lc$panel_h == panel])
-  primary_arm <- function(d) d %>%
-    filter(form == "pfvc", model == "main", panel_h == panel, unit == PFVC_UNIT,
-           arm_tag == if_else(marker == "creatinine" & length(rrt_sites) > 0, "rrtcause_", ""))
-  pool_gap <- pooled$mean_gap %>% filter(exposure == "log_pfvc_sd") %>% primary_arm()
-  site_gap <- mg %>% filter(exposure == "log_pfvc_sd") %>% primary_arm()
-  pick <- jm_fig_markers(unique(pool_gap$marker))
-  if (!length(pick$present)) { message("pooled joint-model figure: no marker has a pooled mean gap"); return(invisible(NULL)) }
-  if (length(pick$missing)) message("pooled joint-model figure: no pooled mean gap for: ", paste(pick$missing, collapse = ", "))
-  gap_days <- paste0("days ", min(pool_gap$from_day), " to ", max(pool_gap$to_day))
-  # a site whose lung-size terms did not converge is left out of the pool and of the
-  # figure, and named under it
-  left_out <- site_gap %>% filter(marker %in% pick$present, adjustment %in% JM_ARM_LEVELS, !converged) %>%
-    distinct(marker, adjustment, site) %>% arrange(marker, adjustment, site)
-  adj_cols <- JM_ARM_SHORT[JM_ARM_LEVELS]
-  # sites that returned mean gaps but none of the severity arms: run before Dec 18,
-  # when the fits had only the unadjusted and adjusted arms
-  no_severity <- setdiff(unique(site_gap$site), unique(site_gap$site[site_gap$adjustment %in% JM_ARM_LEVELS]))
-  # A log difference times 100 is a percentage difference to within a point here, and
-  # for the yes/no any-vasopressor sensitivity it is log-odds times 100.
-  d <- bind_rows(
-    site_gap %>% filter(converged) %>% transmute(marker, adjustment, site, estimate, lo, hi, converged),
-    pool_gap %>% transmute(marker, adjustment, site = POOLED_LABEL, k, estimate = pooled, lo, hi)) %>%
-    filter(marker %in% pick$present, adjustment %in% names(adj_cols)) %>%
-    mutate(column = factor(adj_cols[adjustment], levels = adj_cols)) %>%
-    toward_injury() %>%
-    mutate(across(c(estimate, lo, hi), ~ .x * 100))
-  n_sites <- n_distinct(d$site[d$site != POOLED_LABEL])
-  notes <- c(
-    if (length(missing_gap)) paste0("No mean-difference table (rerun 08 there; nothing is refitted): ",
-                                    paste(missing_gap, collapse = ", ")),
-    if (length(no_severity)) paste0("No severity-only fits (rerun 08 there; cached fits are reused): ",
-                                    paste(sort(no_severity), collapse = ", ")),
-    if (nrow(left_out)) paste0("Left out (lung-size R-hat > ", RHAT_GATE, "): ",
-                               paste(sprintf("%s, %s %s", left_out$site, gsub("\n.*", "", MARKER_LABELS[left_out$marker]),
-                                             tolower(JM_ARM_SHORT[left_out$adjustment])), collapse = "; ")),
-    if (length(pick$missing)) paste0("No pooled estimate for: ",
-                                     paste(gsub("\n.*", "", JM_FIG_LABEL[pick$missing]), collapse = ", ")))
-  p <- draw_forest(d,
-    title = paste0("Organ-injury markers by predicted lung size at the same VT/PBW, joint model: mean difference over ", gap_days),
-    subtitle = paste0(n_sites, " site", if (n_sites == 1) "" else "s",
-                      "; each site's joint model (death and extubation modelled; dialysis too, for creatinine)",
-                      "\nthe marker difference averaged over ", gap_days, " at the same day-0 value (first 24 h after intubation), in percent, 95% CI",
-                      "\nper 10% smaller predicted lung (0.1 log units of PFVC); injury to the right for every marker",
-                      "\nseverity only = ", JM_ARM_SEVERITY_LINES, ";\nthe other columns add one of age, sex or race to it",
-                      "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; dashed line = null (0)",
-                      if (length(notes)) paste0("\n", paste(notes, collapse = "\n")) else ""),
-    x_label = paste0("% mean difference over ", gap_days, " toward injury, per 10% smaller predicted lung (95% CI)"))
+  pages <- compact(map(names(JM_EXPOSURE_FORMS), draw_pooled_jm_page, panel = panel, rrt_sites = rrt_sites))
+  if (!length(pages)) return(invisible(NULL))
   out <- ms_path(out_dir, "Figure 4")
-  ggsave(out, p, width = 11, height = forest_height(d) + 0.5 + 0.2 * length(notes), limitsize = FALSE)
-  message("pooled joint-model figure (", paste(pick$present, collapse = ", "), ") -> ", out)
+  save_pages(out, map(pages, "plot"), width = max(11, max(map_dbl(pages, "width"))), height = max(map_dbl(pages, "height")))
+  message("pooled joint-model figure (", length(pages), " page(s): ",
+          paste(JM_EXPOSURE_TITLE[map_chr(pages, "form")], collapse = ", "), ") -> ", out)
 }
 draw_pooled_jm_figure()
 message("pooled_biotrauma complete -> ", out_dir)

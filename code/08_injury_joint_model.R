@@ -2,15 +2,22 @@
 # 08 Injury biomarkers: joint models
 # PBW vs PFVC Replication Using CLIF Data
 # =============================================================================
-# Does a larger PBW relative to predicted FVC (log PBW/PFVC), at the same VT/PBW, go with
-# platelets, creatinine, vasopressor dose and OSI that worsen faster over the first 7
-# days of ventilation, once informative dropout (death, extubation, and dialysis for
-# creatinine) is modelled?
-# One joint model per marker (JMbayes2) and adjustment, in the ventilated cohort on the
-# intubation clock (day 0 = the index). Since Dec 18 the adjustments are severity only
-# (the mortality model's set: non-respiratory SOFA less the marker's own SOFA component,
-# and day-0 S/F) and that model with one of age (spline), sex or race at a time: four
-# fits per marker, sixteen by default (PBWPFVC_JM_ARMS, joint_model/fit.R). The older
+# Do patients with smaller predicted lungs, at the same VT/PBW, have platelets,
+# creatinine, vasopressor dose and OSI that are worse over the first 7 days of
+# ventilation, once informative dropout (death, extubation, and dialysis for creatinine)
+# is modelled? Two exposures, each its own set of fits (FORMS):
+#   pfvc          log PFVC alone, at the same VT/PBW (no PBW term): smaller predicted
+#                 lungs, whatever their PBW
+#   twoterm_pfvc  log PBW/PFVC at a fixed PBW (log PBW in the model beside it): the
+#                 mismatch between PBW and predicted lung size, the strain error
+# One joint model per marker (JMbayes2), exposure and adjustment, in the ventilated
+# cohort on the intubation clock (day 0 = the index). Since Dec 18 the adjustments are
+# severity only (the mortality model's set: non-respiratory SOFA less the marker's own
+# SOFA component, and day-0 S/F) and that model with one of age (spline), sex or race
+# at a time; PFVC alone also has + height (spline), which tests its assumption that
+# height has no effect of its own. Twenty fits for PFVC alone and sixteen for PBW/PFVC
+# (PBWPFVC_JM_ARMS, joint_model/fit.R). A fit whose lung-size R-hat is above 1.1 is
+# refitted once with chains four times longer (PBWPFVC_JM_RETRY_FACTOR). The older
 # arms (unadjusted: daily severity; adjusted: + age, sex and race together) are opt-in,
 # and their cached fits are kept and never refitted. Creatinine runs with dialysis (continuous or
 # intermittent) as a third competing cause, ESRD censored at day 0.
@@ -35,10 +42,10 @@
 #
 # Steps, each a child Rscript, logged to <output_directory>/<site>/joint_model_<time>/:
 #   panel                joint_model/panel.R: the 7-day daily panel of the ventilated cohort
-#   markers              joint_model/fit.R then joint_model/report.R, for every marker but
+#   {form}_markers       joint_model/fit.R then joint_model/report.R, for every marker but
 #                        creatinine in one run (they share one set of tables, which the run
-#                        writes whole)
-#   creatinine           the same, with PBWPFVC_JM_RRT_EVENT=1 (its own rrtcause_ tables)
+#                        writes whole), once per exposure form
+#   {form}_creatinine    the same, with PBWPFVC_JM_RRT_EVENT=1 (its own rrtcause_ tables)
 # Tables (masked like every other output, lib/masking.R) in final/injury/. The figure
 # (joint_model/figures.R) is not drawn by default: FIGURE=1 draws it.
 #
@@ -54,7 +61,8 @@
 #
 # Knobs (environment): ITER BURNIN CHAINS THIN (5000 / 1000 / 3 / 5), PAR (fits at a
 #   time, 4; a 7-day fit at a 7,000-patient site needs about 15-25 GB, so four at once
-#   can need 60-100 GB: lower PAR on a smaller machine), FIGURE (0),
+#   can need 60-100 GB: lower PAR on a smaller machine), FIGURE (0; the site figure is
+#   drawn for PFVC alone), FORMS (pfvc,twoterm_pfvc: either or both),
 #   MARKERS (platelets,creatinine,pressor_dose,osi: any of these, in any order; also
 #   any_pressor, the hurdle's on/off part, two more fits).
 # Usage: uvr run code/08_injury_joint_model.R   [-- --dry-run]
@@ -72,6 +80,11 @@ ITER   <- knob("ITER", "5000"); BURNIN <- knob("BURNIN", "1000"); CHAINS <- knob
 THIN   <- knob("THIN", "5");    PAR    <- knob("PAR", "4")
 FIGURE <- knob("FIGURE", "0") == "1"
 DRY <- "--dry-run" %in% commandArgs(trailingOnly = TRUE)
+JM_FORMS <- c("pfvc", "twoterm_pfvc")
+FORMS <- unique(trimws(strsplit(knob("FORMS", paste(JM_FORMS, collapse = ",")), ",")[[1]]))
+if (!length(FORMS) || !all(FORMS %in% JM_FORMS))
+  stop("[08] FORMS: unknown form(s) ", paste(setdiff(FORMS, JM_FORMS), collapse = ", "),
+       "; choose from ", paste(JM_FORMS, collapse = ", "))
 JM_MARKERS <- c("platelets", "creatinine", "any_pressor", "osi", "pressor_dose")
 MARKERS <- unique(trimws(strsplit(knob("MARKERS", "platelets,creatinine,pressor_dose,osi"), ",")[[1]]))
 if (!length(MARKERS) || !all(MARKERS %in% JM_MARKERS))
@@ -90,11 +103,10 @@ if (!DRY && !file.exists(file.path(cfg_env$config$intermediate_site, "analysis_c
 
 # settings every step shares
 Sys.setenv(PBWPFVC_JM_CLOCK = "index", PBWPFVC_JM_GRID = "daily", PBWPFVC_JM_HORIZON = "7",
-           PBWPFVC_JM_MODIFIER = "pfvc",
            PBWPFVC_JM_REPLACE_TABLES = "1",   # each marker writes its tables whole: no stale rows
            PBWPFVC_JM_ITER = ITER, PBWPFVC_JM_BURNIN = BURNIN, PBWPFVC_JM_CHAINS = CHAINS,
            PBWPFVC_JM_THIN = THIN, PBWPFVC_JM_PAR = PAR)
-message("[08] site ", site, "; ", paste(MARKERS, collapse = ", "), "; chains ", ITER, "/", BURNIN, " x ", CHAINS, ", ", PAR, " at a time")
+message("[08] site ", site, "; ", paste(MARKERS, collapse = ", "), "; exposures ", paste(FORMS, collapse = ", "), "; chains ", ITER, "/", BURNIN, " x ", CHAINS, ", ", PAR, " at a time")
 
 rscript_bin <- file.path(R.home("bin"), "Rscript")
 FAILED <- character(0)
@@ -121,15 +133,17 @@ run_step <- function(step_name, script, step_env = character(0)) {
 if (run_step("panel", "code/joint_model/panel.R")) {
   # every marker but creatinine shares one tag, so one run fits and reports them
   # together (the tables are written whole); creatinine has its own rrtcause_ tag
+  # (each exposure form has its own file tags, so the two never share a cached fit)
   groups <- list(markers = setdiff(MARKERS, "creatinine"), creatinine = intersect(MARKERS, "creatinine"))
-  for (g in names(groups)) {
+  for (form in FORMS) for (g in names(groups)) {
     if (!length(groups[[g]])) next
-    env <- c(PBWPFVC_JM_MARKERS = paste(groups[[g]], collapse = ","), if (g == "creatinine") c(PBWPFVC_JM_RRT_EVENT = "1"))
-    if (run_step(paste0(g, "_fit"), "code/joint_model/fit.R", env))
-      run_step(paste0(g, "_report"), "code/joint_model/report.R", env)
+    env <- c(PBWPFVC_JM_MODIFIER = form, PBWPFVC_JM_MARKERS = paste(groups[[g]], collapse = ","),
+             if (g == "creatinine") c(PBWPFVC_JM_RRT_EVENT = "1"))
+    if (run_step(paste0(form, "_", g, "_fit"), "code/joint_model/fit.R", env))
+      run_step(paste0(form, "_", g, "_report"), "code/joint_model/report.R", env)
   }
   if (FIGURE) run_step("figure", "code/joint_model/figures.R",
-                       c(PBWPFVC_JM_WITH_RRT = "1", PBWPFVC_FIG_MARKERS = paste(MARKERS, collapse = ",")))
+                       c(PBWPFVC_JM_MODIFIER = "pfvc", PBWPFVC_JM_WITH_RRT = "1", PBWPFVC_FIG_MARKERS = paste(MARKERS, collapse = ",")))
 }
 
 if (length(FAILED)) stop("[08] failed: ", paste(FAILED, collapse = ", "), " (logs in ", LOG_DIR, ")")

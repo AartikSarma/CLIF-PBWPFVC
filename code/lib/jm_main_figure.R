@@ -26,12 +26,13 @@ JM_FIG_PRIMARY <- c("platelets", "creatinine", "pressor_dose", "osi")
 # The adjustment arms the figures and tables show, in order (joint_model/fit.R,
 # PBWPFVC_JM_ARMS): severity only, the mortality model's set (non-respiratory SOFA
 # less the marker's own SOFA component, and day-0 S/F), then that model with one of
-# age, sex or race at a time, as in the mortality analyses. The older arms
+# age, sex or race at a time, as in the mortality analyses, and (PFVC alone only) with
+# height, which tests that form's assumption that height has no effect. The older arms
 # (unadjusted: daily severity; adjusted: + age, sex and race together) are opt-in and
 # not drawn, so a site run before Dec 18 shows no joint-model estimates until it reruns 08.
-JM_ARM_LEVELS <- c("severity", "severity_age", "severity_sex", "severity_race")
+JM_ARM_LEVELS <- c("severity", "severity_age", "severity_sex", "severity_race", "severity_height")
 JM_ARM_SHORT  <- c(severity = "Severity only", severity_age = "Severity + age", severity_sex = "Severity + sex",
-                   severity_race = "Severity + race")
+                   severity_race = "Severity + race", severity_height = "Severity + height")
 JM_ARM_SEVERITY_TEXT <- "non-respiratory SOFA less the marker's own component (coagulation for platelets, renal for creatinine, cardiovascular for vasopressor dose), and day-0 S/F (not for OSI, which is built from S/F)"
 # the same, with a line break, for figure subtitles
 JM_ARM_SEVERITY_LINES <- "non-respiratory SOFA less the marker's own component\n(coagulation for platelets, renal for creatinine, cardiovascular for vasopressor dose), and day-0 S/F (not for OSI, which is built from S/F)"
@@ -86,7 +87,7 @@ draw_jm_main_figure <- function(trend, rate, markers, right_label, title, subtit
                                 rate_title, rate_subtitle, p_subtitle, unit_text,
                                 rate_y_label = "mean difference toward injury,\ndays 1 to 7 (the row's scale)",
                                 x_label = "days from the index") {
-  okabe <- setNames(c("#0072B2", "#E69F00", "#009E73", "#CC79A7"), JM_ARM_LEVELS)
+  okabe <- setNames(c("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00"), JM_ARM_LEVELS)
   converged <- markers[vapply(markers, function(m) any(rate$ok[rate$marker == m & rate$adjustment %in% JM_ARM_LEVELS]), logical(1))]
   row_markers <- c(converged, setdiff(markers, converged))
   left  <- factor(jm_fig_left_label(row_markers), jm_fig_left_label(row_markers))

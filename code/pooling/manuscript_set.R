@@ -265,67 +265,74 @@ lc <- read_pooled(bio_dir, "pooled_biotrauma_level_contrast.csv")
 lt <- read_pooled(bio_dir, "pooled_biotrauma_longitudinal_terms.csv")
 mg <- read_pooled(bio_dir, "pooled_biotrauma_mean_gap.csv")   # the injury summary (from Dec 17 site runs)
 panel_days <- function(p) suppressWarnings(as.numeric(gsub("[^0-9.]", "", as.character(p))))
+# The two joint-model exposures (08_injury_joint_model.R), each shown per 10% smaller
+# predicted lung, x100: log PBW/PFVC at a fixed PBW (twoterm_pfvc, pooled per 0.1 log
+# MORE PBW/PFVC, so kept as it is) and log PFVC alone at the same VT/PBW (pfvc, pooled
+# per 0.1 log MORE PFVC, so negated)
+JM_EXPOSURE_ROWS <- tibble(form = c("twoterm_pfvc", "pfvc"),
+                           unit = c("per 0.1 log PBW/PFVC", "per 0.1 log PFVC"),
+                           sign = c(100, -100),
+                           Exposure = c("PBW/PFVC at a fixed PBW", "PFVC alone (same VT/PBW, no PBW term)"))
+jm_exposure_rows <- function(d) d %>% inner_join(JM_EXPOSURE_ROWS, by = c("form", "unit")) %>%
+  mutate(est = sign * pooled, lo_ = pmin(sign * lo, sign * hi), hi_ = pmax(sign * lo, sign * hi),
+         re_est = sign * re_pooled, re_l = pmin(sign * re_lo, sign * re_hi), re_h = pmax(sign * re_lo, sign * re_hi),
+         Exposure = factor(Exposure, JM_EXPOSURE_ROWS$Exposure))
 if (!is.null(lc) && nrow(lc)) {
-  # the main model's daily panel (the longest), pfvc form, per 0.1 log PFVC; shown per
-  # 0.1 log LOWER PFVC (about 10% smaller predicted lung), x100
+  # the main model's daily panel (the longest), both exposure forms, harmonised units
   lc <- lc %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
-    filter(model == "main", form == "pfvc", grid == "daily", unit == "per 0.1 log PFVC") %>%
+    filter(model == "main", grid == "daily") %>% jm_exposure_rows() %>%
     filter(panel_days(panel_h) == max(panel_days(panel_h), na.rm = TRUE)) %>%
-    mutate(day = horizon_h / 24, est = -100 * pooled, lo_ = -100 * hi, hi_ = -100 * lo,
-           re_est = -100 * re_pooled, re_l = -100 * re_hi, re_h = -100 * re_lo,
-           marker_lab = coalesce(MARKER[marker], marker),
+    mutate(day = horizon_h / 24, marker_lab = coalesce(MARKER[marker], marker),
            fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"))
   # Table 5: the fit Figure 4 draws (creatinine with dialysis as a competing cause where
   # returned), the gap averaged over days 1 to 7 only, without the any-vasopressor
-  # sensitivity. The difference on each day is in Table S4 (since Dec 18; the time term
-  # is linear, so the mean carries what the days did).
-  # the arms shown: severity only, then + age, + sex, + race one at a time
-  # (JM_ARM_LEVELS); the older unadjusted and adjusted arms are left out
+  # sensitivity, for each exposure. The difference on each day is in Table S4 (since
+  # Dec 18; the time term is linear, so the mean carries what the days did).
+  # the arms shown: severity only, then + age, + sex, + race one at a time, and + height
+  # for PFVC alone (JM_ARM_LEVELS); the older unadjusted and adjusted arms are left out
   arm_rows <- function(d) d %>% filter(adjustment %in% JM_ARM_LEVELS) %>%
     mutate(adjustment = factor(adjustment, JM_ARM_LEVELS))
   if (!is.null(lc)) lc <- arm_rows(lc)
   if (!is.null(mg) && nrow(mg)) {
     mg <- mg %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
-      filter(model == "main", form == "pfvc", unit == "per 0.1 log PFVC") %>% arm_rows() %>%
+      filter(model == "main") %>% jm_exposure_rows() %>% arm_rows() %>%
       filter(panel_days(panel_h) == max(panel_days(panel_h), na.rm = TRUE)) %>%
       mutate(when = if ("from_day" %in% names(.)) paste0("Mean, days ", from_day, "-", to_day) else "Mean gap",
-             est = -100 * pooled, lo_ = -100 * hi, hi_ = -100 * lo,
-             re_est = -100 * re_pooled, re_l = -100 * re_hi, re_h = -100 * re_lo,
              marker_lab = coalesce(MARKER[marker], marker),
              fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"))
   } else mg <- NULL
-  primary_fit <- function(d) d %>% filter(marker != "any_pressor") %>% group_by(marker) %>%
+  primary_fit <- function(d) d %>% filter(marker != "any_pressor") %>% group_by(marker, Exposure) %>%
     filter(arm_tag == if (marker[1] == "creatinine" && any(arm_tag == "rrtcause_")) "rrtcause_" else "") %>% ungroup()
   if (!is.null(mg) && nrow(primary_fit(mg))) {
     t5 <- primary_fit(mg) %>% mutate(col = when) %>%
       mutate(cell = paste0(ci_text(est, lo_, hi_), if_else(is.na(k), "", paste0("; k = ", k))),
              marker = factor(marker, unique(c(names(MARKER), marker)))) %>%
-      select(marker, marker_lab, fit, adjustment, col, cell) %>%
+      select(Exposure, marker, marker_lab, fit, adjustment, col, cell) %>%
       pivot_wider(names_from = col, values_from = cell) %>%
-      arrange(marker, adjustment) %>%
-      transmute(Marker = marker_lab, Fit = fit, Adjustment = unname(JM_ARM_SHORT[as.character(adjustment)]),
-                across(starts_with("Mean")))
+      arrange(Exposure, marker, adjustment) %>%
+      transmute(Exposure = as.character(Exposure), Marker = marker_lab, Fit = fit,
+                Adjustment = unname(JM_ARM_SHORT[as.character(adjustment)]), across(starts_with("Mean")))
     write_item(t5, "Table 5")
   } else note("Table 5", "no pooled joint-model mean gap (a site run before Dec 17 has no jm_mean_gap_ table: rerun 08 there)")
   s4 <- bind_rows(
-    if (!is.null(mg)) mg %>% transmute(Family = "Mean gap (joint model)", marker, Marker = marker_lab, Fit = fit,
+    if (!is.null(mg)) mg %>% transmute(Family = "Mean gap (joint model)", Exposure, marker, Marker = marker_lab, Fit = fit,
                                        Adjustment = JM_ARM_SHORT[as.character(adjustment)], When = when, est, lo_, hi_, k, i2, re_est, re_l, re_h),
-    lc %>% transmute(Family = "Level contrast (joint model)", marker, Marker = marker_lab, Fit = fit,
+    lc %>% transmute(Family = "Level contrast (joint model)", Exposure, marker, Marker = marker_lab, Fit = fit,
                      Adjustment = JM_ARM_SHORT[as.character(adjustment)],
                      When = paste("Day", day), est, lo_, hi_, k, i2, re_est, re_l, re_h),
     if (!is.null(lt) && nrow(lt)) lt %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
-      filter(model == "main", form == "pfvc", unit == "per 0.1 log PFVC") %>% arm_rows() %>%
-      transmute(Family = "Longitudinal lung-size term", marker, Marker = coalesce(MARKER[marker], marker),
+      filter(model == "main") %>% jm_exposure_rows() %>% arm_rows() %>%
+      transmute(Family = "Longitudinal lung-size term", Exposure, marker, Marker = coalesce(MARKER[marker], marker),
                 Fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"),
                 Adjustment = JM_ARM_SHORT[as.character(adjustment)],
                 When = if_else(grepl(":", term), "per day (lung size x day)", "at day 0 (lung size)"),
-                est = -100 * pooled, lo_ = -100 * hi, hi_ = -100 * lo, k, i2,
-                re_est = -100 * re_pooled, re_l = -100 * re_hi, re_h = -100 * re_lo)) %>%
+                est, lo_, hi_, k, i2, re_est, re_l, re_h)) %>%
     mutate(marker = factor(marker, unique(c(names(MARKER), marker))), Family = factor(Family, unique(Family))) %>%
     mutate(Adjustment = factor(unname(Adjustment), unname(JM_ARM_SHORT[JM_ARM_LEVELS]))) %>%
-    arrange(Family, marker, Fit, Adjustment) %>% mutate(Family = as.character(Family), Adjustment = as.character(Adjustment)) %>%
-    transmute(Family, Marker, Fit, Adjustment, When,
-              `Per 0.1 log lower PFVC x100, common effect (95% CI)` = ci_text(est, lo_, hi_), k, `I2` = i2_text(i2),
+    arrange(Exposure, Family, marker, Fit, Adjustment) %>%
+    mutate(Exposure = as.character(Exposure), Family = as.character(Family), Adjustment = as.character(Adjustment)) %>%
+    transmute(Exposure, Family, Marker, Fit, Adjustment, When,
+              `Per 10% smaller predicted lung (0.1 log units) x100, common effect (95% CI)` = ci_text(est, lo_, hi_), k, `I2` = i2_text(i2),
               `Random effects (95% CI)` = if_else(k >= 3, ci_text(re_est, re_l, re_h), ""))
   write_item(s4, "Table S4")
 } else for (id in c("Table 5", "Table S4")) note(id, "no pooled joint-model table (estimates/biotrauma/); run the biotrauma step")
