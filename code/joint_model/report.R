@@ -88,7 +88,8 @@ MOD_FORM      <- Sys.getenv("PBWPFVC_JM_MODIFIER", "pfvc")   # figure 4
 # RRT as a third competing cause (creatinine only): its own tables and its own
 # bundles, so the two-cause primary is never overwritten by the sensitivity
 RRT_EVENT     <- identical(Sys.getenv("PBWPFVC_JM_RRT_EVENT", "0"), "1")
-stopifnot(MOD_FORM %in% c("disc", "saturated", "none", "pfvc", "disc_level", "channels", "vtpfvc", "pfvc_dose", "pfvc25", "disc25_level"))
+stopifnot(MOD_FORM %in% c("disc", "saturated", "none", "pfvc", "disc_level", "channels", "vtpfvc", "pfvc_dose", "pfvc25", "disc25_level",
+                        "twoterm_pfvc"))   # twoterm_pfvc: log PBW/PFVC (ldisc_sd) at a fixed PBW
 out_tag  <- paste0(if (RRT_EVENT) "rrtcause_" else "", restrict_tag,
                    if (BASELINE_FORM == "offset") "offset_" else "",
                    if (MOD_FORM != "disc") paste0(MOD_FORM, "_") else "",

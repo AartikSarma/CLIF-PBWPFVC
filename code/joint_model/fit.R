@@ -44,7 +44,8 @@
 #   that the paper does not use.
 #
 # Model set per marker: the main model on the full cohort, in the arms that
-# PBWPFVC_JM_ARMS names (default severity, severity_age, severity_sex, severity_race;
+# PBWPFVC_JM_ARMS names (default severity, severity_age, severity_sex, severity_race,
+# and severity_height in the pfvc form only;
 # unadjusted and adjusted are opt-in). Each
 # marker's model excludes its OWN lag (the SF model drops lagged SF, the
 # NE-equivalent model drops the lagged pressor flag) and, in the severity arm, its
@@ -97,7 +98,7 @@
 #   PBWPFVC_JM_SF_BAND      unset | "lo,hi"   index SF band, lo <= SF < hi
 #   PBWPFVC_JM_CLOCK        index | icu   the panel's time zero (above)
 #   PBWPFVC_JM_ICU_DAY0     0 | 1   icu_day0 patients only (the comparison arm; icu clock)
-#   PBWPFVC_JM_ARMS         severity,severity_age,severity_sex,severity_race   the arms
+#   PBWPFVC_JM_ARMS         severity,severity_age,severity_sex,severity_race,severity_height   the arms
 #                           fitted; also unadjusted, adjusted (see SEVERITY_ARM_DEMO)
 #   PBWPFVC_JM_NO_LAGS      0 | 1   no previous-day SF and pressor terms (sensitivity)
 #   PBWPFVC_JM_ANCHOR_ONLY  0 | 1   write the severity-anchor tables and stop
@@ -281,8 +282,15 @@ adj_label <- function(arm) if (MOD_FORM == "channels") "channels" else
 #   adjusted       the unadjusted arm plus ns(age, 4), sex and race (opt-in)
 # Age, sex and race stay in the hazard in every arm: it is the dropout model, the same
 # nuisance model throughout (see HAZARD_SPEC), and carries no lung-size term.
+#   severity_height severity + ns(height, 3): PFVC alone only. It asks whether log PFVC's
+#                  read changes once height is held, the test of the PFVC-alone model's
+#                  assumption that height has no effect of its own. The PBW/PFVC form
+#                  (twoterm_pfvc) has no height arm: log PBW is in that model, and PBW
+#                  is height and sex, so holding height as well leaves log PBW/PFVC
+#                  little to vary on.
 SEVERITY_ARM_DEMO <- c(severity = "", severity_age = "ns(age10, 4)", severity_sex = "sex_category",
-                       severity_race = "race_category")
+                       severity_race = "race_category", severity_height = "ns(height_cm, 3)")
+HEIGHT_ARM_FORMS <- "pfvc"
 JM_ARMS_ALL <- c(names(SEVERITY_ARM_DEMO), "unadjusted", "adjusted")
 JM_ARMS <- trimws(strsplit(Sys.getenv("PBWPFVC_JM_ARMS", paste(names(SEVERITY_ARM_DEMO), collapse = ",")), ",")[[1]])
 JM_ARMS <- JM_ARMS[nzchar(JM_ARMS)]
@@ -339,6 +347,11 @@ stopifnot(HAZARD_AGE %in% c("linear", "spline"))
 # with what it was fitted under.
 #   PBWPFVC_JM_FRESH=1   ignore the saved fits and refit everything
 USE_FRESH  <- identical(Sys.getenv("PBWPFVC_JM_FRESH", "0"), "1")
+# A fit whose lung-size R-hat is above RHAT_GATE is refitted once with chains this many
+# times longer (iterations, burn-in and thinning together, so the stored draws stay the
+# same in number), and so is a saved fit that failed the gate and was not already run
+# that long. PBWPFVC_JM_RETRY_FACTOR=1 turns the retry off.
+RETRY_FACTOR <- max(1L, as.integer(Sys.getenv("PBWPFVC_JM_RETRY_FACTOR", "4")))
 # Memory: each fit runs its chains as separate processes, and a 7,000-patient
 # joint model is large, so fits at a time is capped (PBWPFVC_JM_PAR, default 1)
 # below the core budget, and the stored draws are thinned (PBWPFVC_JM_THIN).
@@ -825,7 +838,7 @@ prepare_fit_data <- function(mk, stamp, severity = FALSE) {
                                    race_category, vtpfvc_pt_mean, vtpbw_idx,
                                    ldisc_c, log_pbw, log_pfvc, log_pfvc_sd, ldisc_sd, log_pfvc25_sd, ldisc25_sd, vtpfvc_c, vtpfvc_idx,
                                    ldisc_tlc_sd, ldisc_va_sd, ldisc_lambda_sd, agecomp_sd, lpbw_sd, all_of(CHANNELS), all_of(mk$y0),
-                                   any_of(c("sf_0", ANCHOR_POOL))),   # any_of: the sf marker's y0 is sf_0 already
+                                   any_of(c("sf_0", "height_cm", ANCHOR_POOL))),   # any_of: the sf marker's y0 is sf_0 already
                by = "hospitalization_id") %>%
     # the severity arm's covariates: day-0 log S/F, and non-respiratory SOFA less the
     # marker's own component (none for markers with no SOFA component of their own)
@@ -981,11 +994,22 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
   rf <- result_file(mk$name, model, adj_lab)
   # a saved fit is kept: it is refitted only when its files are missing (or with
   # PBWPFVC_JM_FRESH=1)
+  # A saved fit whose lung-size terms failed the gate, and that was not already run
+  # with the longer chains, is refitted with them (start_long): the one exception.
+  start_long <- FALSE
   if (!USE_FRESH && !SHAPE_ONLY && !LME_ONLY && file.exists(rf) && file.exists(bundle_file)) {
     r <- readRDS(rf)
-    stamp("saved fit kept: ", basename(rf), " (", r$n_iter, "/", r$n_burnin,
-          " iterations; delete its jm_result_ and jm_fit_ files to refit)")
-    return(r)
+    saved_conv <- if (!is.null(r$estimates) && r$status %in% c("converged", "rhat_fail"))
+      fit_convergence(r$estimates, MOD_FORM, by = character()) else NULL
+    start_long <- RETRY_FACTOR > 1L && !is.null(saved_conv) && !isTRUE(saved_conv$size_gate) &&
+      (is.null(r$n_iter) || r$n_iter < N_ITER * RETRY_FACTOR)
+    if (!start_long) {
+      stamp("saved fit kept: ", basename(rf), " (", r$n_iter, "/", r$n_burnin,
+            " iterations; delete its jm_result_ and jm_fit_ files to refit)")
+      return(r)
+    }
+    stamp(sprintf("saved fit failed the lung-size gate (R-hat %.2f, %s iterations): refitting with chains %dx longer",
+                  saved_conv$size_terms_rhat, r$n_iter, RETRY_FACTOR))
   }
   fit_data <- prepare_fit_data(mk, stamp, severity)
   ld <- fit_data$ld; sd_ <- fit_data$sd_; entry_steps <- fit_data$entry_steps
@@ -1021,7 +1045,7 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
                           if (TWOTERM_FORM) "lpbw_sd", CHANNELS, CUM_TERM,
                           if (MOD_FORM == "vtpfvc") "vtpfvc_c",
                           "l_log_sf", "l_pressor", "np_sofa", "sev_anchor_c", if (mk$y %in% PRESSURE_MARKERS) "bmi",
-                          if (severity) c("sev_sofa", "log_sf_0"),
+                          if (severity) c("sev_sofa", "log_sf_0"), if (adj_lab == "severity_height") "height_cm",
                           "age10"), names(ld))
   n_bad <- vapply(num_cols, function(v) sum(!is.finite(ld[[v]])), integer(1))
   if (any(n_bad > 0))
@@ -1184,54 +1208,74 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
   # expected finish; a heartbeat (a detached shell loop) then prints the elapsed
   # time every HEARTBEAT_SEC while the real run is silent. PBWPFVC_JM_PILOT=0
   # skips the pilot.
-  fit_jm <- function(n_iter, n_burnin, n_chains, cores)
+  fit_jm <- function(n_iter, n_burnin, n_chains, cores, n_thin = N_THIN)
     jm(cox_cr, lme_fit, time_var = "vent_day", data_Surv = surv_cr, id_var = "id",
-       functional_forms = ff, n_iter = n_iter, n_burnin = n_burnin, n_thin = N_THIN,
+       functional_forms = ff, n_iter = n_iter, n_burnin = n_burnin, n_thin = n_thin,
        n_chains = n_chains, cores = cores, control = list(MALA = USE_MALA))
-  eta_txt <- ""
+  sec_per_iter <- NA_real_
   if (USE_PILOT) {
     t_pilot <- Sys.time()
     invisible(fit_jm(PILOT_ITER, 100L, 1L, 1L))
     sec_per_iter <- as.numeric(difftime(Sys.time(), t_pilot, units = "secs")) / PILOT_ITER
-    # chains run in parallel across JM_CORES; parallel chains slow each other a little
-    est_sec <- sec_per_iter * N_ITER * ceiling(N_CHAINS / JM_CORES) * 1.15
-    eta_txt <- sprintf("expected %.1f min, finish about %s", est_sec / 60,
-                       format(Sys.time() + est_sec, "%H:%M"))
-    stamp(sprintf("pilot: %.3f s per iteration on one chain; %s", sec_per_iter, eta_txt))
+    stamp(sprintf("pilot: %.3f s per iteration on one chain", sec_per_iter))
   }
-  t_jm <- Sys.time()
-  stamp(sprintf("MCMC running: %d iterations x %d chains on %d cores (silent; heartbeat every %ds)",
-                N_ITER, N_CHAINS, JM_CORES, HEARTBEAT_SEC))
-  hb <- start_heartbeat(tag, t_jm, eta_txt)
-  jm_fit <- tryCatch(fit_jm(N_ITER, N_BURNIN, N_CHAINS, JM_CORES), finally = stop_heartbeat(hb))
-  acc_b <- mean(jm_fit$acc_rates$b, na.rm = TRUE)
-  stamp(sprintf("JM done (%.1f min); random-effects acceptance %.3f, fixed-effects acceptance %.3f",
-                as.numeric(difftime(Sys.time(), t_jm, units = "mins")), acc_b,
-                mean(unlist(jm_fit$acc_rates$betas), na.rm = TRUE)))
-
-  # --- estimates: every block of summary(jm) that carries a coefficient table
-  s <- summary(jm_fit)
-  pull_block <- function(tbl, block) {
-    if (!(is.matrix(tbl) || is.data.frame(tbl)) || !"Mean" %in% colnames(tbl)) return(NULL)
-    tibble(block = block, term = rownames(tbl),
-           estimate = tbl[, "Mean"], sd = tbl[, "StDev"],
-           lo = tbl[, "2.5%"], hi = tbl[, "97.5%"],
-           rhat = if ("Rhat" %in% colnames(tbl)) tbl[, "Rhat"] else NA_real_)
+  # One run of the chains, and the estimates read from it. `mult` lengthens the
+  # iterations, burn-in and thinning together (the retry below), so a longer run keeps
+  # the same number of stored draws.
+  run_chains <- function(mult) {
+    n_iter <- N_ITER * mult; n_burnin <- N_BURNIN * mult; n_thin <- N_THIN * mult
+    eta_txt <- ""
+    if (is.finite(sec_per_iter)) {
+      # chains run in parallel across JM_CORES; parallel chains slow each other a little
+      est_sec <- sec_per_iter * n_iter * ceiling(N_CHAINS / JM_CORES) * 1.15
+      eta_txt <- sprintf("expected %.1f min, finish about %s", est_sec / 60, format(Sys.time() + est_sec, "%H:%M"))
+      stamp(eta_txt)
+    }
+    t_jm <- Sys.time()
+    stamp(sprintf("MCMC running: %d iterations (burn-in %d, thin %d) x %d chains on %d cores (silent; heartbeat every %ds)",
+                  n_iter, n_burnin, n_thin, N_CHAINS, JM_CORES, HEARTBEAT_SEC))
+    hb <- start_heartbeat(tag, t_jm, eta_txt)
+    jm_fit <- tryCatch(fit_jm(n_iter, n_burnin, N_CHAINS, JM_CORES, n_thin), finally = stop_heartbeat(hb))
+    acc_b <- mean(jm_fit$acc_rates$b, na.rm = TRUE)
+    stamp(sprintf("JM done (%.1f min); random-effects acceptance %.3f, fixed-effects acceptance %.3f",
+                  as.numeric(difftime(Sys.time(), t_jm, units = "mins")), acc_b,
+                  mean(unlist(jm_fit$acc_rates$betas), na.rm = TRUE)))
+    # --- estimates: every block of summary(jm) that carries a coefficient table
+    s <- summary(jm_fit)
+    pull_block <- function(tbl, block) {
+      if (!(is.matrix(tbl) || is.data.frame(tbl)) || !"Mean" %in% colnames(tbl)) return(NULL)
+      tibble(block = block, term = rownames(tbl),
+             estimate = tbl[, "Mean"], sd = tbl[, "StDev"],
+             lo = tbl[, "2.5%"], hi = tbl[, "97.5%"],
+             rhat = if ("Rhat" %in% colnames(tbl)) tbl[, "Rhat"] else NA_real_)
+    }
+    est <- bind_rows(
+      pull_block(s$Survival, "survival"),
+      map_dfr(grep("^Outcome", names(s), value = TRUE), function(nm) pull_block(s[[nm]], "longitudinal"))
+    ) %>%
+      mutate(block = if_else(block == "survival" & grepl("value\\(|slope\\(", term), "association", block)) %>%
+      bind_cols(counts[rep(1L, nrow(.)), ]) %>%
+      mutate(baseline_form = BASELINE_FORM, horizon_days = JM_HORIZON, site = site_name)
+    list(jm_fit = jm_fit, est = est, acc_b = acc_b, conv = fit_convergence(est, MOD_FORM, by = character()),
+         n_iter = n_iter, n_burnin = n_burnin, n_thin = n_thin)
   }
-  est <- bind_rows(
-    pull_block(s$Survival, "survival"),
-    map_dfr(grep("^Outcome", names(s), value = TRUE), function(nm) pull_block(s[[nm]], "longitudinal"))
-  ) %>%
-    mutate(block = if_else(block == "survival" & grepl("value\\(|slope\\(", term), "association", block)) %>%
-    bind_cols(counts[rep(1L, nrow(.)), ]) %>%
-    mutate(baseline_form = BASELINE_FORM, horizon_days = JM_HORIZON, site = site_name)
   # The gate is on the lung-size terms (lib/biotrauma_grid.R): the fit is "converged"
-  # when their R-hat is at or below RHAT_GATE. The hazard links (survival submodel and
-  # association) are reported beside it; the longitudinal-only comparison of 23 shows
-  # whether they move the size terms. The overall maximum is kept for information.
+  # when their R-hat is at or below RHAT_GATE. A fit that fails it is run once more
+  # with chains RETRY_FACTOR times longer (and a saved fit that failed starts there);
+  # if that run fails too, the fit is kept as rhat_fail and left out of the pool.
+  run <- run_chains(if (start_long) RETRY_FACTOR else 1L)
+  if (!run$conv$size_gate && !start_long && RETRY_FACTOR > 1L) {
+    stamp(sprintf("lung-size R-hat %.2f > %.1f: refitting with chains %dx longer", run$conv$size_terms_rhat, RHAT_GATE, RETRY_FACTOR))
+    run$jm_fit <- NULL; invisible(gc())
+    run <- run_chains(RETRY_FACTOR)
+  }
+  jm_fit <- run$jm_fit; est <- run$est; acc_b <- run$acc_b; conv <- run$conv
+  n_iter_used <- run$n_iter; n_burnin_used <- run$n_burnin; n_thin_used <- run$n_thin
+  # The hazard links (survival submodel and association) are reported beside the gate;
+  # the longitudinal-only comparison of 23 shows whether they move the size terms. The
+  # overall maximum is kept for information.
   max_rhat <- max(est$rhat, na.rm = TRUE)
   worst <- est %>% slice_max(rhat, n = 3, with_ties = FALSE)
-  conv <- fit_convergence(est, MOD_FORM, by = character())
   gate <- conv$size_gate
   block_rhat <- function(bl) { v <- est$rhat[est$block == bl]; if (length(v) && any(is.finite(v))) max(v, na.rm = TRUE) else NA_real_ }
   longitudinal_rhat <- block_rhat("longitudinal"); association_rhat <- block_rhat("association")
@@ -1255,7 +1299,7 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
                adjusted = adjusted, arm = adj_lab, counts = counts, long_data = ld,
                lme_formula = lme_formula, mf_terms = mf_terms, assoc_form = ASSOC_FORM,
                mod_form = MOD_FORM, baseline_form = BASELINE_FORM, horizon = JM_HORIZON,
-               n_iter = N_ITER, n_burnin = N_BURNIN, n_thin = N_THIN),
+               n_iter = n_iter_used, n_burnin = n_burnin_used, n_thin = n_thin_used),
           bundle_file)
   rm(jm_fit, surv_cr, cox_cr); invisible(gc())
   result <- list(status = if (gate) "converged" else "rhat_fail", reason = NA_character_,
@@ -1264,7 +1308,7 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
                  max_rhat = max_rhat, size_terms_rhat = conv$size_terms_rhat, hazard_rhat = conv$hazard_rhat,
                  longitudinal_rhat = longitudinal_rhat, association_rhat = association_rhat,
                  worst_terms = paste(sprintf("%s %.2f", worst$term, worst$rhat), collapse = "; "),
-                 acc_b = acc_b, n_iter = N_ITER, n_burnin = N_BURNIN, n_thin = N_THIN,
+                 acc_b = acc_b, n_iter = n_iter_used, n_burnin = n_burnin_used, n_thin = n_thin_used,
                  entry_rule = entry_rule_for(mk), hazard_spec = HAZARD_SPEC, model_spec = model_spec_for(mk),
                  sf_band_rule = SF_BAND_RULE)
   # the small result list also goes to disk, so a cluster failure after the fits
@@ -1279,7 +1323,8 @@ RUN_START <- Sys.time()
 # =============================================================================
 job_arms <- if (MOD_FORM == "channels") "unadjusted" else   # channels: one arm, the pieces are the demographics
             if (DEMO_TREND) "adjusted" else                   # the trends are demographic terms: adjusted fits only
-            setdiff(JM_ARMS, if (REF_STRATUM == "white") "severity_race")   # one race level inside the White stratum
+            setdiff(JM_ARMS, c(if (REF_STRATUM == "white") "severity_race",   # one race level inside the White stratum
+                               if (!MOD_FORM %in% HEIGHT_ARM_FORMS) "severity_height"))   # height: PFVC alone only
 jobs <- expand_grid(marker = names(markers), model = "main", arm = job_arms)
 message("Arms: ", paste(job_arms, collapse = ", "), " (PBWPFVC_JM_ARMS)")
 run_job <- function(marker, model, arm) {
