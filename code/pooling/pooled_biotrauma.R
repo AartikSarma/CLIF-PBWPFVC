@@ -95,6 +95,7 @@ REAL_SITE_NAMES <- unique(c(alias_tbl$table$site, alias_tbl$table$folder))
 # by cohort, largest first, so a cohort keeps its colour across every pooled figure;
 # the pooled estimate is a black diamond on a row at the foot of each panel
 source(here("code", "lib", "site_forest.R"))   # one forest style and site palette for the paper
+source(here("code", "lib", "jm_main_figure.R"))   # marker names and picks; JM_ARM_LEVELS, the arms drawn
 POOLED_LABEL <- "Pooled (CE)"        # common effect (see pool_one); drawn as "Pooled"
 site_colors <- site_forest_colours(site_levels)[site_levels]
 forest_palette <- c(site_colors, setNames("#000000", POOLED_LABEL))
@@ -457,7 +458,7 @@ for (nm in names(pooled)) {
 #     Until Dec 17 this figure showed the rate per day times 7; it now shows the same
 #     quantity as Figure 4. A site run before then has no mean-gap row in its
 #     jm_lme_check_ table and is named and left out until 08 is rerun there.
-#     Output: All sites/Figure_S2_divergence_check_longitudinal_only.pdf (adjusted, then unadjusted)
+#     Output: All sites/Figure_S2_divergence_check_longitudinal_only.pdf (one page per arm: severity only, + age, + sex, + race)
 CHECK_COLUMN <- "Ventilated cohort:\nmean difference by predicted lung size"
 # Creatinine's fit carries the arm tag rrtcause_ (dialysis a third cause), every other
 # marker's none.
@@ -488,15 +489,17 @@ if (nrow(fd_check)) {
     toward_injury() %>%
     mutate(across(c(estimate, lo, hi), ~ .x * 100))
   check_pages <- list(); check_height <- 0
-  for (adj in c("adjusted", "unadjusted")) {
+  # one page per arm shown (JM_ARM_LEVELS): severity only, then + age, + sex, + race
+  for (adj in JM_ARM_LEVELS) {
     d <- fd_check %>% filter(adjustment == adj)
     if (!nrow(d)) next
     days <- sub("^mean gap ", "", first(d$term))
     p_check <- draw_forest(d,
       title = paste0("Check: mean difference by predicted lung size over ", days,
-                     " of ventilation, longitudinal submodel alone (", adj, ")"),
-      subtitle = paste0("each site's marker model fitted without the death and extubation parts of its joint model: ",
-                        "no death correction, and no R-hat to fail;",
+                     " of ventilation, longitudinal submodel alone (", tolower(JM_ARM_SHORT[[adj]]), ")"),
+      subtitle = paste0(JM_ARM_SHORT[[adj]], ": severity = ", JM_ARM_SEVERITY_LINES,
+                        "\neach site's marker model fitted without the death and extubation parts of its joint model:",
+                        "\nno death correction, and no R-hat to fail;",
                         "\ncompare Figure 4 (the same mean difference, from the joint model)",
                         "\nthe marker difference averaged over ", days, ", in percent",
                         if (any(d$marker == "any_pressor")) " (log-odds x 100 for the any-vasopressor row)" else "",
@@ -508,7 +511,7 @@ if (nrow(fd_check)) {
       x_label = paste0("% mean difference over ", days, " toward injury, per 10% smaller predicted lung (95% CI)"))
     check_pages[[adj]] <- p_check; check_height <- max(check_height, forest_height(d))
   }
-  # Figure S2: one page per adjustment, adjusted first
+  # Figure S2: one page per arm, severity only first
   save_pages(ms_path(out_dir, "Figure S2"), check_pages, width = 11, height = check_height)
 }
 
@@ -516,7 +519,8 @@ if (nrow(fd_check)) {
 #     over days 1 to 7 (jm_mean_gap_), one row per marker (platelets, creatinine with
 #     dialysis as a third cause, vasopressor dose, OSI, and any other marker some site
 #     returned except the any-vasopressor sensitivity; PBWPFVC_FIG_MARKERS picks the
-#     rows), adjusted beside unadjusted, each site and the common-effect pool. The full
+#     rows), severity only beside severity + age, + sex and + race (JM_ARM_LEVELS, one
+#     demographic at a time as in the mortality analyses), each site and the common-effect pool. The full
 #     ventilated cohort, pfvc form, main model, the daily panel; per 0.1 log units LOWER
 #     PFVC (about a 10% smaller predicted lung). Until Dec 18 this figure also drew the
 #     difference by day and P(injury direction) by day; the time term is linear, so the
@@ -524,7 +528,6 @@ if (nrow(fd_check)) {
 #     A site whose lung-size terms did not converge is left out of the pool and the
 #     figure and named under it, and so is a site that returned no jm_mean_gap_ table.
 #     Output: All sites/Figure_4_injury_biomarkers_joint_model.pdf
-source(here("code", "lib", "jm_main_figure.R"))   # marker names and picks
 draw_pooled_jm_figure <- function() {
   if (!nrow(lc) || is.null(pooled$mean_gap) || !nrow(pooled$mean_gap)) {
     message("pooled joint-model figure: no pooled mean gaps to draw ",
@@ -547,9 +550,12 @@ draw_pooled_jm_figure <- function() {
   gap_days <- paste0("days ", min(pool_gap$from_day), " to ", max(pool_gap$to_day))
   # a site whose lung-size terms did not converge is left out of the pool and of the
   # figure, and named under it
-  left_out <- site_gap %>% filter(marker %in% pick$present, !converged) %>%
+  left_out <- site_gap %>% filter(marker %in% pick$present, adjustment %in% JM_ARM_LEVELS, !converged) %>%
     distinct(marker, adjustment, site) %>% arrange(marker, adjustment, site)
-  adj_cols <- c(adjusted = "Adjusted", unadjusted = "Unadjusted")
+  adj_cols <- JM_ARM_SHORT[JM_ARM_LEVELS]
+  # sites that returned mean gaps but none of the severity arms: run before Dec 18,
+  # when the fits had only the unadjusted and adjusted arms
+  no_severity <- setdiff(unique(site_gap$site), unique(site_gap$site[site_gap$adjustment %in% JM_ARM_LEVELS]))
   # A log difference times 100 is a percentage difference to within a point here, and
   # for the yes/no any-vasopressor sensitivity it is log-odds times 100.
   d <- bind_rows(
@@ -563,9 +569,11 @@ draw_pooled_jm_figure <- function() {
   notes <- c(
     if (length(missing_gap)) paste0("No mean-difference table (rerun 08 there; nothing is refitted): ",
                                     paste(missing_gap, collapse = ", ")),
+    if (length(no_severity)) paste0("No severity-only fits (rerun 08 there; cached fits are reused): ",
+                                    paste(sort(no_severity), collapse = ", ")),
     if (nrow(left_out)) paste0("Left out (lung-size R-hat > ", RHAT_GATE, "): ",
                                paste(sprintf("%s, %s %s", left_out$site, gsub("\n.*", "", MARKER_LABELS[left_out$marker]),
-                                             left_out$adjustment), collapse = "; ")),
+                                             tolower(JM_ARM_SHORT[left_out$adjustment])), collapse = "; ")),
     if (length(pick$missing)) paste0("No pooled estimate for: ",
                                      paste(gsub("\n.*", "", JM_FIG_LABEL[pick$missing]), collapse = ", ")))
   p <- draw_forest(d,
@@ -574,6 +582,7 @@ draw_pooled_jm_figure <- function() {
                       "; each site's joint model (death and extubation modelled; dialysis too, for creatinine)",
                       "\nthe marker difference averaged over ", gap_days, " at the same day-0 value (first 24 h after intubation), in percent, 95% CI",
                       "\nper 10% smaller predicted lung (0.1 log units of PFVC); injury to the right for every marker",
+                      "\nseverity only = ", JM_ARM_SEVERITY_LINES, ";\nthe other columns add one of age, sex or race to it",
                       "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; dashed line = null (0)",
                       if (length(notes)) paste0("\n", paste(notes, collapse = "\n")) else ""),
     x_label = paste0("% mean difference over ", gap_days, " toward injury, per 10% smaller predicted lung (95% CI)"))

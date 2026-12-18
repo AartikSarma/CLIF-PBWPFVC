@@ -6,9 +6,13 @@
 # platelets, creatinine, vasopressor dose and OSI that worsen faster over the first 7
 # days of ventilation, once informative dropout (death, extubation, and dialysis for
 # creatinine) is modelled?
-# One joint model per marker (JMbayes2), each fitted adjusted (age spline, sex, race)
-# and unadjusted, in the ventilated cohort on the intubation clock (day 0 = the index):
-# two fits per marker, eight by default. Creatinine runs with dialysis (continuous or
+# One joint model per marker (JMbayes2) and adjustment, in the ventilated cohort on the
+# intubation clock (day 0 = the index). Since Dec 18 the adjustments are severity only
+# (the mortality model's set: non-respiratory SOFA less the marker's own SOFA component,
+# and day-0 S/F) and that model with one of age (spline), sex or race at a time: four
+# fits per marker, sixteen by default (PBWPFVC_JM_ARMS, joint_model/fit.R). The older
+# arms (unadjusted: daily severity; adjusted: + age, sex and race together) are opt-in,
+# and their cached fits are kept and never refitted. Creatinine runs with dialysis (continuous or
 # intermittent) as a third competing cause, ESRD censored at day 0.
 # The markers (joint_model/panel.R builds each day's value; joint_model/fit.R models it):
 #   platelets, creatinine  the day's worst lab (log)

@@ -6,7 +6,7 @@
 #   A  the difference toward injury by day (a level plus a rate times time)
 #   B  the summary of A: the difference averaged over days 1 to 7 (the area under A's
 #      curve over the trajectory days, divided by their number; jm_mean_gap_ tables),
-#      adjusted beside unadjusted (at a site, one column per cohort arm it returned; in
+#      severity only beside + age, + sex and + race (at a site, one column per cohort arm it returned; in
 #      the pool, one column per site and the pooled estimate). It replaced the rate per
 #      day on Dec 17: a gap that opens by day 1 and then holds is all level and no rate.
 #   C  the probability that the difference lies in the injury direction, by day
@@ -23,6 +23,18 @@
 suppressPackageStartupMessages({ library(dplyr); library(ggplot2); library(patchwork) })
 
 JM_FIG_PRIMARY <- c("platelets", "creatinine", "pressor_dose", "osi")
+# The adjustment arms the figures and tables show, in order (joint_model/fit.R,
+# PBWPFVC_JM_ARMS): severity only, the mortality model's set (non-respiratory SOFA
+# less the marker's own SOFA component, and day-0 S/F), then that model with one of
+# age, sex or race at a time, as in the mortality analyses. The older arms
+# (unadjusted: daily severity; adjusted: + age, sex and race together) are opt-in and
+# not drawn, so a site run before Dec 18 shows no joint-model estimates until it reruns 08.
+JM_ARM_LEVELS <- c("severity", "severity_age", "severity_sex", "severity_race")
+JM_ARM_SHORT  <- c(severity = "Severity only", severity_age = "Severity + age", severity_sex = "Severity + sex",
+                   severity_race = "Severity + race")
+JM_ARM_SEVERITY_TEXT <- "non-respiratory SOFA less the marker's own component (coagulation for platelets, renal for creatinine, cardiovascular for vasopressor dose), and day-0 S/F (not for OSI, which is built from S/F)"
+# the same, with a line break, for figure subtitles
+JM_ARM_SEVERITY_LINES <- "non-respiratory SOFA less the marker's own component\n(coagulation for platelets, renal for creatinine, cardiovascular for vasopressor dose), and day-0 S/F (not for OSI, which is built from S/F)"
 JM_FIG_WORSE <- c(creatinine = "higher", platelets = "lower", bilirubin = "higher", sf = "lower", dp = "higher",
                   ne_equiv_peak = "higher", pressor_dose = "higher", any_pressor = "higher",
                   osi = "higher", oi = "higher")
@@ -74,21 +86,21 @@ draw_jm_main_figure <- function(trend, rate, markers, right_label, title, subtit
                                 rate_title, rate_subtitle, p_subtitle, unit_text,
                                 rate_y_label = "mean difference toward injury,\ndays 1 to 7 (the row's scale)",
                                 x_label = "days from the index") {
-  okabe <- c("#0072B2", "#E69F00")
-  converged <- markers[vapply(markers, function(m) any(rate$ok[rate$marker == m]), logical(1))]
+  okabe <- setNames(c("#0072B2", "#E69F00", "#009E73", "#CC79A7"), JM_ARM_LEVELS)
+  converged <- markers[vapply(markers, function(m) any(rate$ok[rate$marker == m & rate$adjustment %in% JM_ARM_LEVELS]), logical(1))]
   row_markers <- c(converged, setdiff(markers, converged))
   left  <- factor(jm_fig_left_label(row_markers), jm_fig_left_label(row_markers))
   right <- factor(right_label[row_markers], right_label[row_markers])
-  as_rows <- function(d) d %>% filter(marker %in% row_markers) %>%
-    mutate(adjustment = factor(adjustment, c("adjusted", "unadjusted")),
+  as_rows <- function(d) d %>% filter(marker %in% row_markers, adjustment %in% JM_ARM_LEVELS) %>%
+    mutate(adjustment = factor(adjustment, JM_ARM_LEVELS),
            left = factor(jm_fig_left_label(marker), levels(left)),
            right = factor(right_label[marker], levels(right)))
   trend <- as_rows(trend)
   rate <- as_rows(rate)
   if (!"kind" %in% names(rate)) rate$kind <- "Site"
   rate <- rate %>% mutate(shape_key = case_when(!ok ~ "hollow", kind == "Pooled" ~ "pooled", TRUE ~ "solid"))
-  shared <- list(scale_colour_manual(values = okabe, name = NULL, drop = FALSE),
-                 scale_fill_manual(values = okabe, guide = "none", drop = FALSE),
+  shared <- list(scale_colour_manual(values = okabe, labels = JM_ARM_SHORT, name = NULL),
+                 scale_fill_manual(values = okabe, guide = "none"),
                  scale_linetype_manual(values = c(`TRUE` = "solid", `FALSE` = "22"), guide = "none"),
                  scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), guide = "none"),
                  theme_minimal(base_size = 11), theme(plot.title = element_text(face = "bold")))
@@ -108,7 +120,7 @@ draw_jm_main_figure <- function(trend, rate, markers, right_label, title, subtit
     geom_linerange(aes(ymin = l, ymax = h), linewidth = 0.8, position = position_dodge(width = 0.55)) +
     geom_point(aes(shape = shape_key, size = shape_key), fill = "white", position = position_dodge(width = 0.55)) +
     facet_grid(left ~ ., scales = "free_y", drop = FALSE) +
-    scale_colour_manual(values = okabe, name = NULL, drop = FALSE) +
+    scale_colour_manual(values = okabe, labels = JM_ARM_SHORT, name = NULL) +
     scale_shape_manual(values = c(solid = 16, hollow = 21, pooled = 18), guide = "none") +
     scale_size_manual(values = c(solid = 2.2, hollow = 2.2, pooled = 3.6), guide = "none") +
     guides(colour = "none") + theme_minimal(base_size = 11) +

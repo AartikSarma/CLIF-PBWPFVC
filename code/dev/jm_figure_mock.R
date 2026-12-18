@@ -6,7 +6,8 @@
 # the daily 7-day grid, pfvc form, plus the attrition log the pooling needs to find and
 # anonymise a site. The numbers are made up: this tests the drawing, not the models.
 # Site 3 (if there is one) gets an OSI fit whose lung-size terms did not converge, and
-# masked death counts ("<10"), so the hollow and masked paths are drawn too.
+# masked death counts ("<10"), so the hollow and masked paths are drawn too. Each site gets
+# the four arms 08 fits by default: severity, severity_age, severity_sex, severity_race.
 #
 # Usage (from the repository root):
 #   Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B,SITE_C
@@ -21,6 +22,9 @@ args <- commandArgs(trailingOnly = TRUE)
 if (length(args) != 2) stop("usage: Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B")
 root <- args[[1]]
 sites <- strsplit(args[[2]], ",")[[1]]
+# sites named in PBWPFVC_MOCK_OLD_SITES get the arms of runs before December 18, 2026
+# (adjusted, unadjusted), so the note on sites with no severity-only fits is drawn too
+old_sites <- strsplit(Sys.getenv("PBWPFVC_MOCK_OLD_SITES", ""), ",")[[1]]
 set.seed(20261217)
 markers <- c(platelets = 0.004, creatinine = -0.0015, pressor_dose = -0.006, osi = -0.003)   # rate per SD higher log PFVC
 days <- 0:7
@@ -33,8 +37,9 @@ for (i in seq_along(sites)) {
             file.path(xs, paste0("attrition_log_", site, ".csv")))
   write_csv(tibble(cohort = "imv", horizon_days = 7, sd_log_pfvc = 0.18 + 0.02 * i),
             file.path(inj, paste0("jm_scale_7d_", site, ".csv")))
-  fits <- expand_grid(marker = names(markers), adjustment = c("adjusted", "unadjusted")) %>%
-    mutate(level = rnorm(n(), 0, 0.005) + if_else(adjustment == "unadjusted", 0.006, 0),
+  arms <- if (site %in% old_sites) c("adjusted", "unadjusted") else c("severity", "severity_age", "severity_sex", "severity_race")
+  fits <- expand_grid(marker = names(markers), adjustment = arms) %>%
+    mutate(level = rnorm(n(), 0, 0.005) + if_else(adjustment %in% c("severity", "unadjusted"), 0.006, 0),
            rate = markers[marker] * (1 + rnorm(n(), 0, 0.3)), rate_sd = abs(markers[marker]) * 0.6 + 0.001,
            size_rhat = if_else(i == 3 & marker == "osi", 1.31, 1.01), hazard_rhat = 1.05,
            n_patients = round(n_cohort * c(platelets = 0.9, creatinine = 0.6, pressor_dose = 0.5, osi = 0.7)[marker]),
