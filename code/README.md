@@ -32,6 +32,8 @@ its readers, in one commit. The December 2026 trim kept every surviving name.
 
 **Injury summary.** The joint model's summary is the marker difference by predicted lung size averaged over trajectory days 1 to 7 (`jm_mean_gap_`: the area under the difference-by-day curve over those days divided by their number, from the posterior draws, so its interval is exact). With the lung-size term linear in time it equals the level plus 4 times the rate, i.e. the day-4 contrast. It replaced the rate per day in panel B of the site and pooled joint-model figures and in the divergence check (December 2026); the rate stays in `jm_estimates_` and `jm_lme_check_`. A site run from before then gets the table by rerunning `--stages joint_model`, which reuses the cached fits and refits nothing.
 
+**PFVC at age 25 (opt-in, Figure S4).** `--stages joint_model_age25` runs 08 with `--age25`: the same eight joint models with predicted FVC at age 25 (GLI 2012 at the patient's sex, height and race, age fixed at 25; form `pfvc25`, exposure `log_pfvc25_sd`) in place of predicted FVC, so the exposure carries no age. The adjusted fits keep the age spline, sex and race. Its fits and tables are tagged `pfvc25`, so the primary fits are neither touched nor refitted. It never runs by default or under `--stages all`. Pooling scales its estimates by each site's SD of log PFVC at age 25 (`sd_log_pfvc25` in `jm_scale_`), draws Figure S4 from the sites that ran it (naming the others) and adds its rows to Table S4 under lung size "PFVC at age 25"; Table 5 and Figure 4 are unchanged.
+
 ## macOS on Apple silicon: one OpenMP runtime per R session
 
 On an Apple silicon Mac (M3 Max, macOS 26) scripts 01 and 03,
