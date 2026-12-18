@@ -131,11 +131,12 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
 
   "Table S4", "Supplement", "Table_S4_joint_model_estimates.csv", "pooling/manuscript_set.R (from estimates/biotrauma/)",
   "Joint-model estimates, pooled: every marker, horizon and term",
-  paste("All pooled joint-model rows for the main model, PFVC form, daily grid: the mean gap over days 1 to 7 and the level contrast by day (as Table 5,",
+  paste("All pooled joint-model rows for the main model, daily grid: the mean gap over days 1 to 7 and the level contrast by day (as Table 5,",
         "including any vasopressor, a sensitivity analysis behind vasopressor dose, and creatinine without and with",
         "dialysis as a competing cause) and the longitudinal lung-size terms. Per 0.1 log units lower PFVC at a fixed",
-        "PBW, x100. Common-effect pooled estimate (95% CI), k, I2 (I-squared), and the REML random-effects estimate",
-        "where k \u2265 3."),
+        "PBW, x100. Rows with lung size 'PFVC at age 25' come from the opt-in joint models of Figure S4 (sites that",
+        "ran them only), per 0.1 log units lower PFVC at age 25. Common-effect pooled estimate (95% CI), k, I2",
+        "(I-squared), and the REML random-effects estimate where k \u2265 3."),
 
   "Figure S3", "Supplement", "Figure_S3_injury_slopes.pdf", "pooling/pooled_injury.R",
   "Injury slopes by PBW's error, with the no-support control as a negative control",
@@ -144,6 +145,15 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
         "patients on the same ICU-admission clock (control index within the stated window). Points: sites; diamond:",
         "common-effect pooled estimate. Log markers and vasopressor dose: log units per day; any vasopressor",
         "(sensitivity): probability per day."),
+
+  "Figure S4", "Supplement", "Figure_S4_injury_biomarkers_PFVC_at_age_25.pdf", "pooling/pooled_biotrauma.R",
+  "Injury markers by predicted lung size at age 25 (opt-in joint models)",
+  paste("As Figure 4, with predicted FVC at age 25 in place of predicted FVC: GLI 2012 at the patient's sex, height and",
+        "race with age fixed at 25, so the exposure carries no age. Adjusted fits still include age, sex and race;",
+        "unadjusted fits carry the sex, height and race contrasts only. The marker difference averaged over days 1 to",
+        "7, in percent, per 10% smaller predicted lung at age 25 (0.1 log units), toward injury; points: sites;",
+        "diamond: common-effect pooled estimate. Drawn from the sites that ran the opt-in step (08 --age25), which",
+        "are named; the estimates are in Table S4."),
 
   "Table S5", "Supplement", "Table_S5_injury_slopes.csv", "pooling/manuscript_set.R (from estimates/injury/)",
   "Injury slopes by PBW's error, pooled, with the negative control",
