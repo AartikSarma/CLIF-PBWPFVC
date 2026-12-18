@@ -42,6 +42,7 @@ if (!dir.exists(root)) stop("results root not found: ", root)
 sites <- pooling_report_sites(pooling_sites(root, "attrition", pooling_env_list("PBWPFVC_POOL_SITES")), "pooled_injury")$folder
 if (!length(sites)) stop("pooled_injury: no site folder under ", root, " holds cross_sectional/attrition_log_<site>.csv")
 source(file.path("code", "lib", "manuscript_items.R"))
+source(here("code", "lib", "site_forest.R"))
 fig_dir <- file.path(root, POOLED_FOLDER); dir.create(fig_dir, showWarnings = FALSE)
 out_dir <- estimates_dir(fig_dir, "injury")   # the pooled tables; the figure is Figure S3
 source(here("utils", "site_anonymization.R"))
@@ -146,13 +147,12 @@ if (nrow(slopes)) {
   fd <- bind_rows(site_rows, pool_rows) %>%
     filter(alt == "pfvc", adjustment == "none", marker %in% names(LABELS), is.finite(estimate), is.finite(se)) %>%
     mutate(across(c(estimate, se), ~ .x * 0.1), lo = estimate - 1.96 * se, hi = estimate + 1.96 * se,
-           marker = droplevels(factor(LABELS[marker], levels = LABELS)), pooled = site == "Pooled (CE)",
-           site = factor(site, levels = c(rev(sort(unique(site[!pooled]))), "Pooled (CE)")))
+           marker = droplevels(factor(LABELS[marker], levels = LABELS)),
+           site = if_else(site == "Pooled (CE)", SITE_FOREST_POOLED, site))
+  forest_sites <- sort(setdiff(unique(fd$site), SITE_FOREST_POOLED))
   if (nrow(fd)) {
-    p <- ggplot(fd, aes(estimate, site, xmin = lo, xmax = hi, shape = pooled)) +
-      geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
-      geom_errorbarh(height = 0.2) + geom_point(size = 2.4) +
-      scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 18), guide = "none") +
+    p <- ggplot(site_forest_prepare(fd, forest_sites), aes(estimate, site, colour = site)) +
+      site_forest_layers(forest_sites) +
       # each marker sits on its own scale, so a wide marker doesn't flatten the others
       facet_wrap(vars(marker, column), ncol = n_distinct(fd$column), scales = "free_x",
                  labeller = labeller(.multi_line = FALSE)) +
@@ -160,9 +160,9 @@ if (nrow(slopes)) {
            subtitle = paste0("change in the daily slope per 0.1 log units of lambda = log(PBW / PFVC) at a fixed PBW, toward injury, 95% CI\n",
                              "log markers and vasopressor dose: log units per day; any vasopressor: probability per day; AKI: log hazard ratio"),
            x = NULL, y = NULL) +
-      theme_minimal(base_size = 10) + theme(strip.text = element_text(face = "bold"))
+      site_forest_theme(10)
     ggsave(ms_path(fig_dir, "Figure S3"), p, width = 4 + 3.2 * n_distinct(fd$column),
-           height = 1.4 + 1.3 * n_distinct(fd$marker), limitsize = FALSE)
+           height = 1.4 + (0.25 * (length(forest_sites) + 1) + 0.9) * n_distinct(fd$marker), limitsize = FALSE)
   }
 }
 

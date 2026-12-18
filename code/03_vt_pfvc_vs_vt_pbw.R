@@ -34,7 +34,7 @@
 #   aic_comparison_all_           evidence ratios vs VT/PBW alone (4e)
 #   evalues_                      E-values (4g2)
 #   consort_diagram_ (pdf)        inclusion flow (4i, gated pass)
-#   dose_vtpfvc_histograms_, dose_variance_decomposition_   figure 2 (4l)
+#   dose_vtpfvc_dist_{hist,moments,fits}_, dose_variance_decomposition_   pooled Figure S1 (4l)
 #   size_saturated_log_model_, size_functional_form_        (4k, supplement)
 # =============================================================================
 
@@ -63,9 +63,6 @@ write_out <- function(x, name, group_estimates = character(), extra_counts = cha
 NC_MIN_EVENTS          <- as.integer(Sys.getenv("PBWPFVC_NC_MIN_EVENTS", "10"))   # deaths per model (4k)
 SATURATED_MIN_PATIENTS <- 100  # complete patients, saturated log model (4k)
 
-# Age and height strata of figure 2 (4l), left-closed.
-DOSE_AGE_BREAKS    <- c(18, 40, 50, 60, 70, 80, Inf)
-DOSE_HEIGHT_BREAKS <- c(150, 160, 170, 180, 190, 210)
 
 # =============================================================================
 # Load data
@@ -702,9 +699,9 @@ if (sz_ok) {
 #   log VT/PFVC = log VT/PBW + log PBW/PFVC - log 10
 #   Var(log VT/PFVC) = Var(log VT/PBW) + Var(log PBW/PFVC) + 2 Cov
 # (A) the distribution of VT/PFVC inside the 6-8 mL/kg band, by sex, race, age band
-#     and height band, as histograms on fixed 0.5-point bins (tails clamped into the
-#     edge bins) so they sum across sites; the 11% line (ARMA's low-VT arm near its
-#     75th percentile) is drawn centrally.
+#     and height band: histograms on fixed 0.5-point bins (tails clamped into the edge
+#     bins) so they sum across sites, group moments and power sums for the pooled fits
+#     (lib/distribution_figure.R).
 # (B) the variance decomposition, exported as moments (n, means, variances,
 #     covariance) so the pooled decomposition is exact: pooled variance is the
 #     within-site variance plus the spread of the site means.
@@ -717,24 +714,14 @@ dose_band <- cross_sectional %>%
 message("4l frame (positive VT/PBW, PBW/PFVC and VT/PFVC): ",
         nrow(cross_sectional), " -> ", nrow(dose_band), " patients")
 stopifnot(max(abs(dose_band$l_vtpfvc - (dose_band$l_vtpbw + dose_band$l_ratio - log(10)))) < 1e-6)
-dose_groups <- bind_rows(
-  dose_band %>% transmute(group_type = "overall", group_value = "all", value = vtpfvc),
-  dose_band %>% transmute(group_type = "sex", group_value = as.character(sex_category), value = vtpfvc),
-  dose_band %>% transmute(group_type = "race", group_value = as.character(race_category), value = vtpfvc),
-  dose_band %>% transmute(group_type = "age_bin",
-                          group_value = as.character(cut(age_at_admission, DOSE_AGE_BREAKS, right = FALSE)),
-                          value = vtpfvc),
-  dose_band %>% transmute(group_type = "height_bin",
-                          group_value = as.character(cut(height_cm, DOSE_HEIGHT_BREAKS, right = FALSE)),
-                          value = vtpfvc)) %>%
-  filter(!is.na(group_value))
-dose_histograms <- dose_groups %>%
-  mutate(value = pmin(pmax(value, min(VTPFVC_BIN_EDGES)), max(VTPFVC_BIN_EDGES) - 1e-9),
-         bin_i = findInterval(value, VTPFVC_BIN_EDGES, rightmost.closed = TRUE)) %>%
-  count(group_type, group_value, bin_i, name = "count") %>%
-  transmute(site = site_name, group_type, group_value, bin_left = VTPFVC_BIN_EDGES[bin_i],
-            bin_right = VTPFVC_BIN_EDGES[bin_i + 1], count)
-write_out(dose_histograms, "dose_vtpfvc_histograms")
+# the same patients for supplementary Figure S1, in Figure 2's layout (lib/distribution_figure.R)
+source(here::here("code", "lib", "distribution_figure.R"))
+dose_dist <- distribution_tables(dose_band$vtpfvc, dose_band$sex_category, dose_band$race_category,
+                                 dose_band$age_at_admission, dose_band$height_cm,
+                                 bin_edges = VTPFVC_BIN_EDGES, site = site_name)
+write_out(dose_dist$hist, "dose_vtpfvc_dist_hist")
+write_out(dose_dist$moments, "dose_vtpfvc_dist_moments", group_estimates = dist_group_estimates)
+write_out(dose_dist$fits, "dose_vtpfvc_dist_fits", group_estimates = dist_group_estimates)
 
 dose_moments <- function(d, group_type, group_value) tibble(
   group_type = group_type, group_value = group_value, n = nrow(d),

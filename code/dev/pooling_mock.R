@@ -15,6 +15,7 @@
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(readr); library(purrr) })
 source(file.path("code", "lib", "masking.R"))
+source(file.path("code", "lib", "distribution_figure.R"))
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) != 2) stop("usage: Rscript code/dev/pooling_mock.R <results_root> SITE_A,SITE_B")
 root <- args[[1]]
@@ -88,12 +89,23 @@ for (i in seq_along(sites)) {
                       tibble(group_type = "race", group_value = c("White", "Black")),
                       tibble(group_type = "age_bin", group_value = c("<50", "50-70", ">70")),
                       tibble(group_type = "height_bin", group_value = c("<165", ">=165")))
-  hist <- groups %>% mutate(shift = c(0, 1, -0.6, 0, 0.5, -0.4, 0, 0.6, 0.7, -0.5)) %>%
-    expand_grid(bin_left = seq(6, 20, by = 0.5)) %>%
-    mutate(bin_right = bin_left + 0.5,
-           count = round(n_cohort * 0.5 * dnorm(bin_left, 12.5 + shift, 1.6) * if_else(group_type == "overall", 1, 0.5)),
-           site = site) %>% select(site, group_type, group_value, bin_left, bin_right, count)
-  out(hist, xs, "dose_vtpfvc_histograms_")
+  # Figure 2 and S1 tables from simulated patients, through the sites' own writer
+  pts <- tibble(sex = sample(c("Female", "Male"), n_cohort, TRUE, c(0.42, 0.58)),
+                race = sample(c("WHITE", "BLACK", "OTHER"), n_cohort, TRUE, c(0.65, 0.2, 0.15)),
+                age = pmin(pmax(round(rnorm(n_cohort, 62, 15)), 18), 90),
+                height = rnorm(n_cohort, if_else(sex == "Male", 177, 163), 7)) %>%
+    mutate(pbw = if_else(sex == "Male", 50, 45.5) + 2.3 * (height / 2.54 - 60),
+           pfvc = rspiro::pred_GLI(age = age, height = height / 100, gender = if_else(sex == "Male", 1, 2),
+                                   ethnicity = case_when(race == "BLACK" ~ 2, race == "OTHER" ~ 5, TRUE ~ 1), param = "FVC"),
+           vtpbw = pmin(pmax(rnorm(n_cohort, 6.8, 0.5), 6), 8), vtpfvc = 100 * vtpbw * pbw / (1000 * pfvc))
+  ratio_tabs <- distribution_tables(pts$pbw / pts$pfvc, pts$sex, pts$race, pts$age, pts$height, seq(8, 40, by = 0.25), site)
+  dose_tabs <- distribution_tables(pts$vtpfvc, pts$sex, pts$race, pts$age, pts$height, seq(4, 25, by = 0.5), site)
+  out(ratio_tabs$hist, sg, "surrogate_ratio_dist_hist_")
+  write_masked_csv(ratio_tabs$moments, file.path(sg, paste0("surrogate_ratio_dist_moments_", site, ".csv")), group_estimates = dist_group_estimates)
+  write_masked_csv(ratio_tabs$fits, file.path(sg, paste0("surrogate_ratio_dist_fits_", site, ".csv")), group_estimates = dist_group_estimates)
+  out(dose_tabs$hist, xs, "dose_vtpfvc_dist_hist_")
+  write_masked_csv(dose_tabs$moments, file.path(xs, paste0("dose_vtpfvc_dist_moments_", site, ".csv")), group_estimates = dist_group_estimates)
+  write_masked_csv(dose_tabs$fits, file.path(xs, paste0("dose_vtpfvc_dist_fits_", site, ".csv")), group_estimates = dist_group_estimates)
   dec <- groups %>% mutate(site = site, n = round(n_cohort * if_else(group_type == "overall", 0.5, 0.25)),
                            mean_log_vtpbw = log(6.8), mean_log_ratio = log(1.85) + rnorm(n(), 0, 0.03),
                            var_log_vtpbw = 0.006, var_log_ratio = 0.009, cov_log_vtpbw_ratio = -0.001) %>%

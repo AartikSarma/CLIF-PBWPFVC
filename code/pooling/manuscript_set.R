@@ -31,6 +31,7 @@ suppressPackageStartupMessages({ library(tidyverse); library(here); library(meta
 source(here("code", "lib", "pooling_sites.R"))
 source(here("code", "lib", "masking.R"))
 source(here("code", "lib", "manuscript_items.R"))
+source(here("code", "lib", "site_forest.R"))
 source(here("utils", "site_anonymization.R"))
 
 root <- pooling_results_root()
@@ -236,20 +237,18 @@ if (!is.null(sp)) {
     transmute(channel, who = site, est = show_scale(channel, gamma), lo = show_scale(channel, gamma - 1.96 * se_gamma),
               hi = show_scale(channel, gamma + 1.96 * se_gamma), pooled = FALSE)
   fd <- bind_rows(site_g, g %>% filter(primary, adjustment == "none") %>%
-                    transmute(channel = as.character(channel), who = "Pooled", est, lo, hi, pooled = TRUE)) %>%
-    mutate(panel = factor(CHANNEL[channel], CHANNEL), who = factor(who, rev(c(SITE_LABELS, "Pooled"))),
-           null = if_else(channel == "mortality", 1, 0))
+                    transmute(channel = as.character(channel), who = SITE_FOREST_POOLED, est, lo, hi, pooled = TRUE))
   if (nrow(fd)) {
-    p3 <- ggplot(fd, aes(est, who, xmin = lo, xmax = hi, shape = pooled)) +
-      geom_vline(aes(xintercept = null), linetype = "dashed", colour = "grey50") +
-      geom_errorbarh(height = 0.2) + geom_point(size = 2.6) +
-      scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 18), guide = "none") +
-      facet_wrap(vars(panel), nrow = 1, scales = "free_x") +
-      labs(title = "PBW's error and mortality and mechanics, by site and pooled",
-           subtitle = "per 0.1 log units of lambda = log(PBW / PFVC) at a fixed PBW, unadjusted; 95% CI; diamond = common-effect pool",
-           x = NULL, y = NULL) +
-      theme_minimal(base_size = 10) + theme(strip.text = element_text(face = "bold"))
-    ggsave(ms_path(out_dir, "Figure 3"), p3, width = 11, height = 1.6 + 0.35 * n_distinct(fd$who))
+    F3_TITLE <- c(mortality = "In-hospital mortality", compliance = "Respiratory system compliance",
+                  psv = "Tidal volume on minimal\npressure support")
+    F3_X <- c(mortality = "Odds ratio", compliance = "% change", psv = "% change")
+    channels <- intersect(names(PRIMARY), unique(fd$channel))
+    panels <- lapply(channels, function(ch)
+      site_forest_panel(fd %>% filter(channel == ch) %>% transmute(site = as.character(who), estimate = est, lo, hi),
+                        SITE_LABELS, F3_TITLE[[ch]], F3_X[[ch]], null = if (ch == "mortality") 1 else 0))
+    p3 <- patchwork::wrap_plots(panels, nrow = 1) +
+      patchwork::plot_annotation(caption = "Per 0.1 log units of lambda = log(PBW/PFVC) at a fixed PBW, unadjusted; 95% CI; diamond: common-effect pooled estimate")
+    ggsave(ms_path(out_dir, "Figure 3"), p3, width = 3.6 * length(panels) + 0.6, height = site_forest_height(length(SITE_LABELS)) + 0.3)
     note("Figure 3", "made")
   } else note("Figure 3", "no site estimates for the primary models")
 } else for (id in c("Table 4", "Table S7", "Figure 3"))
@@ -276,9 +275,9 @@ if (!is.null(lc) && nrow(lc)) {
            marker_lab = coalesce(MARKER[marker], marker),
            fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"))
   # Table 5: the fit Figure 4 draws (creatinine with dialysis as a competing cause where
-  # returned), days 1, 3, 5 and 7, without the any-vasopressor sensitivity
-  # The injury summary, the gap averaged over days 1 to 7, where the sites returned it:
-  # Table 5's first column, and rows of Table S4
+  # returned), the gap averaged over days 1 to 7 only, without the any-vasopressor
+  # sensitivity. The difference on each day is in Table S4 (since Dec 18; the time term
+  # is linear, so the mean carries what the days did).
   if (!is.null(mg) && nrow(mg)) {
     mg <- mg %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
       filter(model == "main", form == "pfvc", unit == "per 0.1 log PFVC") %>%
@@ -291,11 +290,8 @@ if (!is.null(lc) && nrow(lc)) {
   } else mg <- NULL
   primary_fit <- function(d) d %>% filter(marker != "any_pressor") %>% group_by(marker) %>%
     filter(arm_tag == if (marker[1] == "creatinine" && any(arm_tag == "rrtcause_")) "rrtcause_" else "") %>% ungroup()
-  main_fit <- primary_fit(lc)
-  days <- intersect(c(1, 3, 5, 7), main_fit$day)
-  if (nrow(main_fit) && length(days)) {
-    t5 <- bind_rows(if (!is.null(mg)) primary_fit(mg) %>% mutate(col = when),
-                    main_fit %>% filter(day %in% days) %>% mutate(col = paste("Day", day))) %>%
+  if (!is.null(mg) && nrow(primary_fit(mg))) {
+    t5 <- primary_fit(mg) %>% mutate(col = when) %>%
       mutate(cell = paste0(ci_text(est, lo_, hi_), if_else(is.na(k), "", paste0("; k = ", k))),
              marker = factor(marker, unique(c(names(MARKER), marker))),
              adjustment = factor(adjustment, unique(c("adjusted", "unadjusted", adjustment)))) %>%
@@ -303,9 +299,9 @@ if (!is.null(lc) && nrow(lc)) {
       pivot_wider(names_from = col, values_from = cell) %>%
       arrange(marker, adjustment) %>%
       transmute(Marker = marker_lab, Fit = fit, Adjustment = as.character(adjustment),
-                across(starts_with("Mean")), across(starts_with("Day ")))
+                across(starts_with("Mean")))
     write_item(t5, "Table 5")
-  } else note("Table 5", "no pooled joint-model contrast at days 1, 3, 5 or 7")
+  } else note("Table 5", "no pooled joint-model mean gap (a site run before Dec 17 has no jm_mean_gap_ table: rerun 08 there)")
   s4 <- bind_rows(
     if (!is.null(mg)) mg %>% transmute(Family = "Mean gap (joint model)", marker, Marker = marker_lab, Fit = fit,
                                        Adjustment = adjustment, When = when, est, lo_, hi_, k, i2, re_est, re_l, re_h),

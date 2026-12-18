@@ -9,6 +9,8 @@
 #   surrogate_identifiability_<site>.csv    T3 what is left of lambda after each adjustment
 #   surrogate_fig1_*, surrogate_fig2_*      the two figures
 #   surrogate_dosing_<site>.csv             T9 the site's tidal-volume dosing rule (supplement: PBWPFVC_SUPPLEMENT=1)
+#   surrogate_ratio_dist_{hist,moments,fits}_<site>.csv   PBW:PFVC (kg/L) by sex, race, age and height
+#                                           band, aggregate only (pooled Figure 2; lib/distribution_figure.R)
 # =============================================================================
 
 SCRIPT <- "02_size_comparison"
@@ -24,6 +26,14 @@ cohort_tab <- d_all %>% group_by(cohort) %>% summarise(
   with_compliance_n = sum(!is.na(crs)), with_psv_n = sum(!is.na(psv_vt)), deaths_n = sum(deceased == 1, na.rm = TRUE),
   .groups = "drop") %>% mutate(site = site, .before = 1)
 write_out(cohort_tab, "cohort")
+
+# ---- Figure 2 tables: PBW:PFVC (kg of PBW per litre of predicted FVC), ventilated cohort --
+source(file.path("code", "lib", "distribution_figure.R"))
+ratio_tabs <- distribution_tables(vent$pbw / vent$pfvc, if_else(vent$female == 1, "Female", "Male"), vent$race3,
+                                  vent$age, vent$height_cm, bin_edges = seq(8, 40, by = 0.25), site = site)
+write_out(ratio_tabs$hist, "ratio_dist_hist")
+write_out(ratio_tabs$moments, "ratio_dist_moments", group_estimates = dist_group_estimates)
+write_out(ratio_tabs$fits, "ratio_dist_fits", group_estimates = dist_group_estimates)
 
 # ---- T2/T3 distribution and identifiability (no outcome) -------------------------
   dv <- vent %>% mutate(
