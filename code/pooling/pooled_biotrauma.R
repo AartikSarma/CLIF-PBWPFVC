@@ -262,35 +262,26 @@ canonical_term <- function(term) map_chr(str_split(term, ":"), ~ paste(sort(.x),
 # (0.1 log units is about a 10% smaller predicted lung). VT/PFVC needs no
 # conversion: vtpfvc_c is per percentage point of predicted FVC everywhere.
 PER_LOG_PFVC <- 0.1
-PFVC25_UNIT <- paste0("per ", PER_LOG_PFVC, " log PFVC at age 25")   # Figure S4's unit
 sc <- read_family("^jm_scale_.*\\.csv$")
 pfvc_sd <- if (nrow(sc)) sc %>% filter(cohort == "imv") %>%
   # the panel tag comes from the file name (jm_scale_48h_*, jm_scale_7d_*), as for every
   # other family: horizon_days would turn a 48-hour panel into "2d" and miss its estimates
-  transmute(site, panel_h = str_match(file, "^jm_scale_(\\d+[hd])_")[, 2], sd_log_pfvc,
-            # the SD of log PFVC at age 25 (the pfvc25 form), over the same panel
-            sd_log_pfvc25 = if ("sd_log_pfvc25" %in% names(sc)) as.numeric(sd_log_pfvc25) else NA_real_) %>%
-  distinct() else
-  tibble(site = character(), panel_h = character(), sd_log_pfvc = double(), sd_log_pfvc25 = double())
+  transmute(site, panel_h = str_match(file, "^jm_scale_(\\d+[hd])_")[, 2], sd_log_pfvc) %>% distinct() else
+  tibble(site = character(), panel_h = character(), sd_log_pfvc = double())
 # Scale the estimates that are per SD of log PFVC (`per_sd`, one value per row)
 # to per PER_LOG_PFVC log units, leaving every other row as it is with the unit
-# the caller names. `age25` marks the rows per SD of log PFVC at age 25 (the pfvc25
-# form, opt-in): they are scaled by that SD and carry their own unit, so they never
-# pool with the ordinary PFVC rows. A site with no scale table keeps its per-SD
-# estimate and is labelled, so it never joins a pool of converted ones: `unit` is a
-# grouping key in every pool below.
-to_log_units <- function(d, per_sd, other_unit, age25 = FALSE) {
-  d %>% mutate(.per_sd = per_sd, .other_unit = other_unit, .age25 = age25) %>%
+# the caller names. A site with no scale table keeps its per-SD estimate and is
+# labelled, so it never joins a pool of converted ones: `unit` is a grouping key
+# in every pool below.
+to_log_units <- function(d, per_sd, other_unit) {
+  d %>% mutate(.per_sd = per_sd, .other_unit = other_unit) %>%
     left_join(pfvc_sd, by = c("site", "panel_h")) %>%
-    mutate(.sd = if_else(.age25, sd_log_pfvc25, sd_log_pfvc),
-           scale_factor = if_else(.per_sd & !is.na(.sd), PER_LOG_PFVC / .sd, 1),
+    mutate(scale_factor = if_else(.per_sd & !is.na(sd_log_pfvc), PER_LOG_PFVC / sd_log_pfvc, 1),
            unit = case_when(!.per_sd ~ .other_unit,
-                            !is.na(.sd) & .age25 ~ PFVC25_UNIT,
-                            !is.na(.sd) ~ paste0("per ", PER_LOG_PFVC, " log PFVC"),
-                            .age25 ~ "per site SD of log PFVC at age 25 (not harmonised)",
+                            !is.na(sd_log_pfvc) ~ paste0("per ", PER_LOG_PFVC, " log PFVC"),
                             TRUE ~ "per site SD of log PFVC (not harmonised)"),
            across(any_of(c("estimate", "se", "lo", "hi")), ~ .x * scale_factor)) %>%
-    select(-.per_sd, -.other_unit, -.age25, -.sd, -any_of("sd_log_pfvc25"))
+    select(-.per_sd, -.other_unit)
 }
 
 # Vasopressors are a two-part outcome: any_pressor (on/off, log-odds) and pressor_dose
@@ -322,9 +313,8 @@ if (nrow(lc)) {
                       arm_tag = jm_arm(file, "jm_level_contrast"),
                       form = jm_form(file, "jm_level_contrast", "pfvc"), panel_h = jm_panel(file, "jm_level_contrast")) %>%
     drop_ldisc_sd("exposure", "level contrasts") %>%
-    to_log_units(per_sd = .$exposure %in% c("log_pfvc_sd", "log_pfvc25_sd"),
-                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"),
-                 age25 = .$exposure == "log_pfvc25_sd")
+    to_log_units(per_sd = .$exposure == "log_pfvc_sd",
+                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"))
   lc_dropped <- lc %>% filter(!converged) %>% distinct(site, marker, adjustment, arm_tag, form, panel_h, size_terms_rhat)
   if (nrow(lc_dropped)) message("level contrasts left out of the pool, lung-size terms not converged:\n  ",
                                 paste(with(lc_dropped, sprintf("%s %s %s (%s%s %s, size R-hat %.2f)", site, marker, adjustment,
@@ -344,9 +334,8 @@ if (nrow(mg)) {
                       arm_tag = jm_arm(file, "jm_mean_gap"),
                       form = jm_form(file, "jm_mean_gap", "pfvc"), panel_h = jm_panel(file, "jm_mean_gap")) %>%
     drop_ldisc_sd("exposure", "mean gaps") %>%
-    to_log_units(per_sd = .$exposure %in% c("log_pfvc_sd", "log_pfvc25_sd"),
-                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"),
-                 age25 = .$exposure == "log_pfvc25_sd")
+    to_log_units(per_sd = .$exposure == "log_pfvc_sd",
+                 other_unit = if_else(.$exposure == "vtpfvc_c", "per point of VT/PFVC", "per site unit of the exposure"))
   pooled$mean_gap <- pool_by(mg %>% filter(converged), marker, model, adjustment, exposure, unit, panel_h, summary,
                              from_day, to_day, grid, arm_tag, form) %>%
     mutate(scale = marker_scale(marker))
@@ -373,7 +362,7 @@ if (nrow(es)) {
   # written with the interaction components in either order; canonical_term sorts them
   # (ldisc_sd and its slope are not keys: see drop_ldisc_sd)
   key <- canonical_term(c("l_vtpbw_within", "l_vtpbw_within:ldisc_c", "l_vtpbw_within:age10_c",
-           "log_pfvc_sd", "log_pfvc_sd:vent_day", "log_pfvc25_sd", "log_pfvc25_sd:vent_day",
+           "log_pfvc_sd", "log_pfvc_sd:vent_day",
            "vtpfvc_c", "vtpfvc_c:vent_day",
            "ers_pfvc_0:l_vtpbw_within", "vtpbw_idx",
            CHANNELS, paste0(CHANNELS, ":vent_day")))
@@ -397,9 +386,8 @@ if (nrow(es)) {
   if (nrow(dropped)) message("longitudinal terms dropped, lung-size R-hat > ", RHAT_GATE, ":\n  ",
                              paste(dropped$what, collapse = "\n  "))
   es <- es %>% filter(size_gate) %>%
-    to_log_units(per_sd = str_detect(.$term, "log_pfvc(25)?_sd"),
-                 other_unit = if_else(str_detect(.$term, "vtpfvc_c"), "per point of VT/PFVC", "per site unit of the term"),
-                 age25 = str_detect(.$term, "log_pfvc25_sd"))
+    to_log_units(per_sd = str_detect(.$term, "log_pfvc_sd"),
+                 other_unit = if_else(str_detect(.$term, "vtpfvc_c"), "per point of VT/PFVC", "per site unit of the term"))
   pooled$longitudinal_terms <- pool_by(es, marker, model, adjustment, term, unit, panel_h, grid, arm_tag, form) %>%
     mutate(scale = marker_scale(marker))
 }
@@ -418,11 +406,11 @@ is_gap_term <- function(term) grepl("^mean gap days ", term)
 lmec <- read_family("^jm_lme_check_.*\\.csv$")
 lme_check_sites <- unique(lmec$site)
 if (nrow(lmec)) {
-  lmec <- lmec %>% filter(is_gap_term(term), exposure %in% c("log_pfvc_sd", "log_pfvc25_sd")) %>%
+  lmec <- lmec %>% filter(is_gap_term(term), exposure == "log_pfvc_sd") %>%
     mutate(arm_tag = jm_arm(file, "jm_lme_check"), form = jm_form(file, "jm_lme_check", "pfvc"),
            panel_h = jm_panel(file, "jm_lme_check"), estimator = LME_METHOD,
            estimate = lme_estimate, se = lme_se) %>%
-    to_log_units(per_sd = TRUE, other_unit = NA_character_, age25 = .$exposure == "log_pfvc25_sd")
+    to_log_units(per_sd = TRUE, other_unit = NA_character_)
   if (nrow(lmec)) pooled$divergence_lme <- pool_by(lmec, marker, model, adjustment, estimator, term, unit,
                                                    panel_h, arm_tag, form) %>%
     mutate(scale = paste0("mean gap by lung size over the days named in term, longitudinal submodel alone, ", marker_scale(marker)))
@@ -537,11 +525,7 @@ if (nrow(fd_check)) {
 #     figure and named under it, and so is a site that returned no jm_mean_gap_ table.
 #     Output: All sites/Figure_4_injury_biomarkers_joint_model.pdf
 source(here("code", "lib", "jm_main_figure.R"))   # marker names and picks
-# Figure S4 (opt-in) is the same figure for the joint models fitted with PFVC at age 25
-# (form "pfvc25", 08 --age25): sites that ran them are drawn, the others are named.
-draw_pooled_jm_figure <- function(jm_form_id = "pfvc", exposure_id = "log_pfvc_sd", unit_id = PFVC_UNIT,
-                                  item = "Figure 4", size_words = "predicted lung") {
-  what <- if (item == "Figure 4") "pooled joint-model figure" else paste0("pooled joint-model figure (", item, ")")
+draw_pooled_jm_figure <- function() {
   if (!nrow(lc) || is.null(pooled$mean_gap) || !nrow(pooled$mean_gap)) {
     message("pooled joint-model figure: no pooled mean gaps to draw ",
             "(a site run before Dec 17 has no jm_mean_gap_ table: rerun 08 there; nothing is refitted)")
@@ -553,16 +537,13 @@ draw_pooled_jm_figure <- function(jm_form_id = "pfvc", exposure_id = "log_pfvc_s
   # creatinine's primary fit is the one with dialysis as a third cause, where a site returned it
   rrt_sites <- unique(lc$site[lc$marker == "creatinine" & lc$arm_tag == "rrtcause_" & lc$panel_h == panel])
   primary_arm <- function(d) d %>%
-    filter(form == jm_form_id, model == "main", panel_h == panel, unit == unit_id,
+    filter(form == "pfvc", model == "main", panel_h == panel, unit == PFVC_UNIT,
            arm_tag == if_else(marker == "creatinine" & length(rrt_sites) > 0, "rrtcause_", ""))
-  pool_gap <- pooled$mean_gap %>% filter(exposure == exposure_id) %>% primary_arm()
-  site_gap <- mg %>% filter(exposure == exposure_id) %>% primary_arm()
+  pool_gap <- pooled$mean_gap %>% filter(exposure == "log_pfvc_sd") %>% primary_arm()
+  site_gap <- mg %>% filter(exposure == "log_pfvc_sd") %>% primary_arm()
   pick <- jm_fig_markers(unique(pool_gap$marker))
-  if (!length(pick$present)) { message(what, ": no marker has a pooled mean gap"); return(invisible(NULL)) }
-  if (length(pick$missing)) message(what, ": no pooled mean gap for: ", paste(pick$missing, collapse = ", "))
-  # sites that returned mean gaps but none of this form (Figure S4: did not run 08 --age25)
-  form_missing <- if (jm_form_id == "pfvc") character() else
-    setdiff(unique(mg$site[mg$form == "pfvc"]), unique(site_gap$site))
+  if (!length(pick$present)) { message("pooled joint-model figure: no marker has a pooled mean gap"); return(invisible(NULL)) }
+  if (length(pick$missing)) message("pooled joint-model figure: no pooled mean gap for: ", paste(pick$missing, collapse = ", "))
   gap_days <- paste0("days ", min(pool_gap$from_day), " to ", max(pool_gap$to_day))
   # a site whose lung-size terms did not converge is left out of the pool and of the
   # figure, and named under it
@@ -582,32 +563,23 @@ draw_pooled_jm_figure <- function(jm_form_id = "pfvc", exposure_id = "log_pfvc_s
   notes <- c(
     if (length(missing_gap)) paste0("No mean-difference table (rerun 08 there; nothing is refitted): ",
                                     paste(missing_gap, collapse = ", ")),
-    if (length(form_missing)) paste0("Did not run the opt-in age-25 models: ",
-                                     paste(sort(form_missing), collapse = ", ")),
     if (nrow(left_out)) paste0("Left out (lung-size R-hat > ", RHAT_GATE, "): ",
                                paste(sprintf("%s, %s %s", left_out$site, gsub("\n.*", "", MARKER_LABELS[left_out$marker]),
                                              left_out$adjustment), collapse = "; ")),
     if (length(pick$missing)) paste0("No pooled estimate for: ",
                                      paste(gsub("\n.*", "", JM_FIG_LABEL[pick$missing]), collapse = ", ")))
   p <- draw_forest(d,
-    title = paste0("Organ-injury markers by ", if (jm_form_id == "pfvc") "predicted lung size" else "predicted lung size at age 25",
-                   " at the same VT/PBW, joint model: mean difference over ", gap_days),
+    title = paste0("Organ-injury markers by predicted lung size at the same VT/PBW, joint model: mean difference over ", gap_days),
     subtitle = paste0(n_sites, " site", if (n_sites == 1) "" else "s",
                       "; each site's joint model (death and extubation modelled; dialysis too, for creatinine)",
                       "\nthe marker difference averaged over ", gap_days, " at the same day-0 value (first 24 h after intubation), in percent, 95% CI",
-                      if (jm_form_id == "pfvc") "\nper 10% smaller predicted lung (0.1 log units of PFVC); injury to the right for every marker"
-                      else paste0("\nper 10% smaller predicted lung at age 25 (0.1 log units of GLI PFVC at the patient's sex, height and race, age fixed at 25)",
-                                  "\nadjusted fits still include age, sex and race; injury to the right for every marker"),
+                      "\nper 10% smaller predicted lung (0.1 log units of PFVC); injury to the right for every marker",
                       "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; dashed line = null (0)",
                       if (length(notes)) paste0("\n", paste(notes, collapse = "\n")) else ""),
-    x_label = paste0("% mean difference over ", gap_days, " toward injury, per 10% smaller ", size_words, " (95% CI)"))
-  out <- ms_path(out_dir, item)
+    x_label = paste0("% mean difference over ", gap_days, " toward injury, per 10% smaller predicted lung (95% CI)"))
+  out <- ms_path(out_dir, "Figure 4")
   ggsave(out, p, width = 11, height = forest_height(d) + 0.5 + 0.2 * length(notes), limitsize = FALSE)
-  message(what, " (", paste(pick$present, collapse = ", "), ") -> ", out)
+  message("pooled joint-model figure (", paste(pick$present, collapse = ", "), ") -> ", out)
 }
 draw_pooled_jm_figure()
-# Figure S4: drawn only where a site ran the opt-in age-25 joint models
-if (!is.null(pooled$mean_gap) && any(pooled$mean_gap$form == "pfvc25" & pooled$mean_gap$unit == PFVC25_UNIT)) {
-  draw_pooled_jm_figure("pfvc25", "log_pfvc25_sd", PFVC25_UNIT, "Figure S4", "predicted lung at age 25")
-} else message("Figure S4 (PFVC at age 25): no site returned the opt-in age-25 joint models (08 --age25); skipped")
 message("pooled_biotrauma complete -> ", out_dir)

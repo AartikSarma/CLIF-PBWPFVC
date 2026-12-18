@@ -40,13 +40,7 @@
 #
 # The control comparison is in 06_injury_slopes.R (on the ICU-admission clock), not here:
 # the joint models compare ventilated patients with each other only.
-# --age25 (opt-in; the runner's joint_model_age25 stage) fits the same models with
-# predicted FVC at age 25 in place of predicted FVC: GLI 2012 at the patient's sex,
-# height and race with age fixed at 25 (PBWPFVC_JM_MODIFIER=pfvc25, exposure
-# log_pfvc25_sd), so the exposure carries no age. The adjusted fits keep the age spline,
-# sex and race. Its fits and tables are tagged pfvc25 beside the primary ones, which it
-# never touches; pooling draws them as Figure S4 and adds them to Table S4. No figure.
-# Joint models with the other lung sizes (alveolar volume, TLC) stay in
+# Joint models with the other lung sizes (PFVC at 25, alveolar volume, TLC) stay in
 # code/dev/injury_jm.R, off the site run.
 #
 # Fits already on disk are reused (joint_model/fit.R), so a rerun after a failure, or
@@ -59,7 +53,7 @@
 #   can need 60-100 GB: lower PAR on a smaller machine), FIGURE (0),
 #   MARKERS (platelets,creatinine,pressor_dose,osi: any of these, in any order; also
 #   any_pressor, the hurdle's on/off part, two more fits).
-# Usage: uvr run code/08_injury_joint_model.R   [-- --dry-run] [--age25]
+# Usage: uvr run code/08_injury_joint_model.R   [-- --dry-run]
 # =============================================================================
 
 get_script_path <- function() {
@@ -74,10 +68,6 @@ ITER   <- knob("ITER", "5000"); BURNIN <- knob("BURNIN", "1000"); CHAINS <- knob
 THIN   <- knob("THIN", "5");    PAR    <- knob("PAR", "4")
 FIGURE <- knob("FIGURE", "0") == "1"
 DRY <- "--dry-run" %in% commandArgs(trailingOnly = TRUE)
-AGE25 <- "--age25" %in% commandArgs(trailingOnly = TRUE)   # opt-in: PFVC at age 25 (Figure S4)
-unknown_args <- setdiff(commandArgs(trailingOnly = TRUE), c("--dry-run", "--age25"))
-if (length(unknown_args)) stop("[08] unknown argument(s): ", paste(unknown_args, collapse = " "), "; use --dry-run, --age25")
-if (AGE25 && FIGURE) { message("[08] --age25 draws no site figure (FIGURE ignored); pooling draws Figure S4"); FIGURE <- FALSE }
 JM_MARKERS <- c("platelets", "creatinine", "any_pressor", "osi", "pressor_dose")
 MARKERS <- unique(trimws(strsplit(knob("MARKERS", "platelets,creatinine,pressor_dose,osi"), ",")[[1]]))
 if (!length(MARKERS) || !all(MARKERS %in% JM_MARKERS))
@@ -89,19 +79,18 @@ Sys.unsetenv(c("PBWPFVC_COHORT", "PBWPFVC_VTPBW_GATE"))
 cfg_env <- new.env()
 source(file.path("utils", "config.R"), local = cfg_env)
 site <- cfg_env$config$site_name
-LOG_DIR <- file.path(cfg_env$config$output_directory, site,
-                     paste0("joint_model_", if (AGE25) "age25_" else "", format(Sys.time(), "%Y%m%d_%H%M%S")))
+LOG_DIR <- file.path(cfg_env$config$output_directory, site, paste0("joint_model_", format(Sys.time(), "%Y%m%d_%H%M%S")))
 if (!DRY) dir.create(LOG_DIR, recursive = TRUE, showWarnings = FALSE)
 if (!DRY && !file.exists(file.path(cfg_env$config$intermediate_site, "analysis_cross_sectional.parquet")))
   stop("The ventilated cohort is not built; run the cohorts stage first (code/01_build_cohorts.R).")
 
 # settings every step shares
 Sys.setenv(PBWPFVC_JM_CLOCK = "index", PBWPFVC_JM_GRID = "daily", PBWPFVC_JM_HORIZON = "7",
-           PBWPFVC_JM_MODIFIER = if (AGE25) "pfvc25" else "pfvc",
+           PBWPFVC_JM_MODIFIER = "pfvc",
            PBWPFVC_JM_REPLACE_TABLES = "1",   # each marker writes its tables whole: no stale rows
            PBWPFVC_JM_ITER = ITER, PBWPFVC_JM_BURNIN = BURNIN, PBWPFVC_JM_CHAINS = CHAINS,
            PBWPFVC_JM_THIN = THIN, PBWPFVC_JM_PAR = PAR)
-message("[08] site ", site, if (AGE25) "; PFVC at age 25 (opt-in)" else "", "; ", paste(MARKERS, collapse = ", "), "; chains ", ITER, "/", BURNIN, " x ", CHAINS, ", ", PAR, " at a time")
+message("[08] site ", site, "; ", paste(MARKERS, collapse = ", "), "; chains ", ITER, "/", BURNIN, " x ", CHAINS, ", ", PAR, " at a time")
 
 rscript_bin <- file.path(R.home("bin"), "Rscript")
 FAILED <- character(0)
@@ -132,8 +121,8 @@ if (run_step("panel", "code/joint_model/panel.R")) {
   for (g in names(groups)) {
     if (!length(groups[[g]])) next
     env <- c(PBWPFVC_JM_MARKERS = paste(groups[[g]], collapse = ","), if (g == "creatinine") c(PBWPFVC_JM_RRT_EVENT = "1"))
-    if (run_step(paste0(g, "_fit", if (AGE25) "_age25" else ""), "code/joint_model/fit.R", env))
-      run_step(paste0(g, "_report", if (AGE25) "_age25" else ""), "code/joint_model/report.R", env)
+    if (run_step(paste0(g, "_fit"), "code/joint_model/fit.R", env))
+      run_step(paste0(g, "_report"), "code/joint_model/report.R", env)
   }
   if (FIGURE) run_step("figure", "code/joint_model/figures.R",
                        c(PBWPFVC_JM_WITH_RRT = "1", PBWPFVC_FIG_MARKERS = paste(MARKERS, collapse = ",")))

@@ -7,12 +7,9 @@
 # anonymise a site. The numbers are made up: this tests the drawing, not the models.
 # Site 3 (if there is one) gets an OSI fit whose lung-size terms did not converge, and
 # masked death counts ("<10"), so the hollow and masked paths are drawn too.
-# An optional third argument names the sites that also ran the opt-in age-25 models
-# (08 --age25): they get the same tables tagged pfvc25 (exposure log_pfvc25_sd) and
-# sd_log_pfvc25 in their scale table, for Figure S4 and Table S4.
 #
 # Usage (from the repository root):
-#   Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B,SITE_C [SITE_A,SITE_B]
+#   Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B,SITE_C
 # then, for one site:
 #   PBWPFVC_SITE_NAME=SITE_A PBWPFVC_FIG_DIR=<results_root>/SITE_A/injury PBWPFVC_JM_WITH_RRT=1 \
 #     Rscript code/joint_model/figures.R
@@ -21,10 +18,9 @@
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(readr); library(purrr) })
 args <- commandArgs(trailingOnly = TRUE)
-if (!length(args) %in% 2:3) stop("usage: Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B [age-25 sites]")
+if (length(args) != 2) stop("usage: Rscript code/dev/jm_figure_mock.R <results_root> SITE_A,SITE_B")
 root <- args[[1]]
 sites <- strsplit(args[[2]], ",")[[1]]
-age25_sites <- if (length(args) == 3) strsplit(args[[3]], ",")[[1]] else character()
 set.seed(20261217)
 markers <- c(platelets = 0.004, creatinine = -0.0015, pressor_dose = -0.006, osi = -0.003)   # rate per SD higher log PFVC
 days <- 0:7
@@ -35,7 +31,7 @@ for (i in seq_along(sites)) {
   n_cohort <- c(7000, 3500, 1200)[min(i, 3)]
   write_csv(tibble(site = site, step_order = 1:2, step = c("all", "analytic"), n_remaining = c(n_cohort * 2, n_cohort)),
             file.path(xs, paste0("attrition_log_", site, ".csv")))
-  write_csv(tibble(cohort = "imv", horizon_days = 7, sd_log_pfvc = 0.18 + 0.02 * i, sd_log_pfvc25 = 0.15 + 0.02 * i),
+  write_csv(tibble(cohort = "imv", horizon_days = 7, sd_log_pfvc = 0.18 + 0.02 * i),
             file.path(inj, paste0("jm_scale_7d_", site, ".csv")))
   fits <- expand_grid(marker = names(markers), adjustment = c("adjusted", "unadjusted")) %>%
     mutate(level = rnorm(n(), 0, 0.005) + if_else(adjustment == "unadjusted", 0.006, 0),
@@ -84,27 +80,14 @@ for (i in seq_along(sites)) {
            lme_lo = lme_estimate - 1.96 * lme_se, lme_hi = lme_estimate + 1.96 * lme_se,
            jm_minus_lme = jm_estimate - lme_estimate, jm_minus_lme_in_lme_se = jm_minus_lme / lme_se,
            grid = "daily", horizon_days = 7, site = site)
-  write_form <- function(form, tables) {
-    write_tag <- function(d, family, rrt)
-      write_csv(d, file.path(inj, paste0("jm_", family, "_", if (rrt) "rrtcause_" else "", form, "_7d_", site, ".csv")))
-    for (family in names(tables)) {
-      write_tag(tables[[family]] %>% filter(marker != "creatinine"), family, FALSE)
-      write_tag(tables[[family]] %>% filter(marker == "creatinine"), family, TRUE)
-    }
-  }
-  tables <- list(level_contrast = level, mean_gap = gap, estimates = est, lme_check = lme)
-  write_form("pfvc", tables)
-  if (site %in% age25_sites) {
-    # the age-25 form: same layout, exposure log_pfvc25_sd, made-up estimates a little
-    # off the primary ones (the unadjusted fit carries the sex contrast too)
-    shift <- function(d, cols) d %>% mutate(across(any_of(cols), ~ .x * if_else(adjustment == "unadjusted", 1.2, 0.95)))
-    age25 <- list(
-      level_contrast = shift(level, c("estimate", "lo", "hi")) %>% mutate(exposure = "log_pfvc25_sd"),
-      mean_gap = shift(gap, c("estimate", "lo", "hi")) %>% mutate(exposure = "log_pfvc25_sd"),
-      estimates = shift(est, c("estimate", "lo", "hi")) %>% mutate(term = sub("log_pfvc_sd", "log_pfvc25_sd", term, fixed = TRUE)),
-      lme_check = shift(lme, c("jm_estimate", "lme_estimate", "jm_lo", "jm_hi", "lme_lo", "lme_hi")) %>%
-        mutate(exposure = "log_pfvc25_sd"))
-    write_form("pfvc25", age25)
-  }
+  write_tag <- function(d, family, rrt) write_csv(d, file.path(inj, paste0("jm_", family, "_", if (rrt) "rrtcause_" else "", "pfvc_7d_", site, ".csv")))
+  write_tag(level %>% filter(marker != "creatinine"), "level_contrast", FALSE)
+  write_tag(level %>% filter(marker == "creatinine"), "level_contrast", TRUE)
+  write_tag(gap %>% filter(marker != "creatinine"), "mean_gap", FALSE)
+  write_tag(gap %>% filter(marker == "creatinine"), "mean_gap", TRUE)
+  write_tag(est %>% filter(marker != "creatinine"), "estimates", FALSE)
+  write_tag(est %>% filter(marker == "creatinine"), "estimates", TRUE)
+  write_tag(lme %>% filter(marker != "creatinine"), "lme_check", FALSE)
+  write_tag(lme %>% filter(marker == "creatinine"), "lme_check", TRUE)
 }
 message("mock joint-model tables for ", paste(sites, collapse = ", "), " -> ", root)
