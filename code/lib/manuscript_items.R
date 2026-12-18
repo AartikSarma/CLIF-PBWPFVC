@@ -183,7 +183,30 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   "Table S7", "Supplement", "Table_S7_PBW_error_sensitivity_models.csv", "pooling/manuscript_set.R (from surrogate/all/surrogate_pooled_all.csv)",
   "PBW's error and the mechanics outcomes: sensitivity models",
   paste("As Table 4, for the other models each site fits: compliance without conditioning on log VT (coupled),",
-        "and tidal volume restricted to pressure support of 5 cm H2O or less, and any other model returned.")
+        "and tidal volume restricted to pressure support of 5 cm H2O or less, and any other model returned."),
+
+  "Figure S4", "Supplement", "Figure_S4_slopes_before_and_after_intubation.pdf", "pooling/pooled_injury.R",
+  "Negative control: marker slopes before intubation and on the ventilator, by predicted lung size",
+  paste("Script 09. Strain can act only once the ventilator is on, so lung size should not predict how a marker",
+        "moves before intubation. In each ventilated patient with measurements in both periods (two at least 6 h",
+        "apart in each), the slope of the log marker (vasopressor dose: of its log mean, zeros kept) is read in the",
+        "3 days before the first invasive-ventilation record and from it to extubation or day 7. Points: the",
+        "lung-size gradient before intubation and on the ventilator; diamond: its change at intubation; each per",
+        "10% smaller predicted lung (0.1 log units), toward injury, in percent per day, common-effect pooled",
+        "estimate, 95% CI. Page 1: PBW/PFVC at a fixed PBW (log PBW in the model); page 2: PFVC alone (no PBW term).",
+        "Columns: severity only (index SOFA and S/F), then that with one of age, sex or race, and height for PFVC",
+        "alone, each allowed its own slope in each period. A flat gradient before intubation with a change at",
+        "intubation argues against confounding by age or frailty; a gradient before intubation as large as the one",
+        "after argues for it. Patients intubated soon after arrival (emergency department, operating room) have no",
+        "period before and are not in this analysis; Table S8 gives the numbers."),
+
+  "Table S8", "Supplement", "Table_S8_slopes_before_and_after_intubation.csv", "pooling/manuscript_set.R (from estimates/injury/pooled_prepost.csv)",
+  "Negative control: marker slopes before intubation and on the ventilator, pooled, with coverage",
+  paste("Figure S4's estimates for every marker, exposure, adjustment and period, per 10% smaller predicted lung",
+        "(0.1 log units) x100, toward injury: common-effect pooled estimate (95% CI), k, I2 (I-squared), patients",
+        "summed over sites. Coverage: ventilated patients, those with measurements before intubation, and those with",
+        "both periods (vasopressor dose: and any dose before intubation, the only patients its conditional model",
+        "reads), summed over the sites that released them.")
 )
 
 # The numbered item's path in the pooled folder; ext overrides the registered one.

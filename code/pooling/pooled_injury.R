@@ -28,8 +28,11 @@
 #   pooled_injury_slopes.csv            06 per arm
 #   pooled_injury_slopes_control.csv    06 ventilated minus control, ICU clock
 #   pooled_injury_lag.csv               07
+#   pooled_prepost.csv                  09, before and after intubation, per period
+#   pooled_prepost_coverage.csv         09's coverage, summed over sites (and by site)
 # and <root>/All sites/Figure_S3_injury_slopes.pdf, the forest of the unadjusted 06
-# slopes and contrasts (lib/manuscript_items.R names it).
+# slopes and contrasts, and Figure_S4_slopes_before_and_after_intubation.pdf (09; one
+# page per exposure) (lib/manuscript_items.R names them).
 #
 # Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
 #        PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_injury.R
@@ -59,7 +62,7 @@ read_site_table <- function(prefix) {
     f <- file.path(root, s, "surrogate", paste0(prefix, site_name, ".csv"))
     if (!file.exists(f)) return(NULL)
     hdr <- names(read_csv(f, n_max = 0, show_col_types = FALSE))
-    as_text <- intersect(c("n", "n_events", "n_patients"), hdr)
+    as_text <- grep("^n(_|$)", hdr, value = TRUE)   # every count column, masked or not
     read_csv(f, show_col_types = FALSE, guess_max = 1e5,
              col_types = do.call(cols, c(setNames(as.list(rep("c", length(as_text))), as_text),
                                          list(.default = col_guess())))) %>%
@@ -177,5 +180,61 @@ if (nrow(lag_tbl)) {
     left_join(counts, by = c("marker", "alt", "lag", "model", "adjustment", "term", "units"))
   write_pooled(pooled_lag, "pooled_injury_lag")
 }
-if (!nrow(slopes) && !nrow(lag_tbl)) message("pooled_injury: no site returned injury_quick_ or injury_lag_ tables; nothing pooled")
+# --- 09: before and after intubation (the within-patient negative control) ----------
+pp <- read_site_table("prepost_")
+cov_tbl <- read_site_table("prepost_coverage_")
+if (nrow(cov_tbl)) {
+  cov_cols <- intersect(c("n_ventilated", "n_pre", "n_on", "n_both", "n_both_pre_nonzero"), names(cov_tbl))
+  cov_tbl <- cov_tbl %>% mutate(across(all_of(cov_cols), as.character))
+  pooled_cov <- cov_tbl %>% group_by(marker) %>%
+    summarise(k_sites = n_distinct(site), across(all_of(cov_cols), ~ if (all(is.na(.x))) NA_real_ else count_total(.x), .names = "{.col}_total"),
+              n_sites_masked = count_masked(n_both), .groups = "drop")
+  write_pooled(pooled_cov, "pooled_prepost_coverage")
+  # each site's own counts, for judging coverage site by site (already masked)
+  write_pooled(cov_tbl %>% select(site, marker, all_of(cov_cols), any_of(c("pre_days", "on_days"))), "prepost_coverage_by_site")
+}
+if (nrow(pp)) {
+  PP_PERIODS <- c("before intubation", "on the ventilator", "change at intubation")
+  counts <- pp %>% group_by(marker, form, exposure, adjustment, period) %>%
+    summarise(n_total = count_total(n_patients), n_sites_masked = count_masked(n_patients), .groups = "drop")
+  pooled_pp <- pool_by(pp, marker, form, exposure, adjustment, period) %>%
+    left_join(counts, by = c("marker", "form", "exposure", "adjustment", "period")) %>%
+    mutate(effect_01 = 0.1 * pooled, lo_01 = 0.1 * lo, hi_01 = 0.1 * hi,
+           unit = "per 0.1 log units of a smaller predicted lung, toward injury")
+  write_pooled(pooled_pp, "pooled_prepost")
+
+  # Figure S4: one page per exposure; markers by adjustment, the three periods in each
+  PP_MARKERS <- c(platelets = "Platelets", creatinine = "Creatinine", pressor_dose = "Vasopressor dose",
+                  pressor_any = "Any vasopressor")
+  PP_ADJ <- c(severity = "Severity only", severity_age = "Severity + age", severity_sex = "Severity + sex",
+              severity_race = "Severity + race", severity_height = "Severity + height")
+  pd_all <- pooled_pp %>% filter(is.finite(pooled), is.finite(se), marker %in% names(PP_MARKERS)) %>%
+    mutate(est = 100 * effect_01, lo = 100 * lo_01, hi = 100 * hi_01,
+           marker = factor(PP_MARKERS[marker], levels = PP_MARKERS),
+           adjustment = factor(PP_ADJ[adjustment], levels = PP_ADJ),
+           period = factor(period, levels = rev(PP_PERIODS)))
+  PREPOST_TITLE <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
+  pages <- lapply(intersect(names(PREPOST_TITLE), unique(pd_all$form)), function(fm) {
+    pd <- pd_all %>% filter(form == fm)
+    ggplot(pd, aes(est, period, xmin = lo, xmax = hi, shape = period == "change at intubation")) +
+      geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+      geom_errorbarh(height = 0.2) + geom_point(size = 2.4, fill = "black") +
+      scale_shape_manual(values = c(`TRUE` = 23, `FALSE` = 16), guide = "none") +
+      facet_grid(marker ~ adjustment, scales = "free_x") +
+      labs(title = paste0(PREPOST_TITLE[[fm]], ": marker slopes before intubation and on the ventilator, pooled"),
+           subtitle = paste0("each ventilated patient with measurements in both periods: the 3 days before intubation, and intubation to extubation or day 7\n",
+                             "change in the daily slope (% per day; vasopressor dose: of its log mean) per 10% smaller predicted lung, toward injury, ",
+                             "common effect, 95% CI; diamond = change at intubation\n",
+                             "strain can act only on the ventilator: a gradient before intubation as large as the one after points to confounding"),
+           x = "% per day toward injury, per 10% smaller predicted lung (95% CI)", y = NULL) +
+      theme_bw(base_size = 9) + theme(strip.background = element_rect(fill = "grey95"))
+  })
+  if (length(pages)) {
+    pdf(ms_path(fig_dir, "Figure S4"), width = 3 + 2.4 * n_distinct(pd_all$adjustment), height = 1.6 + 1.5 * n_distinct(pd_all$marker))
+    for (pg in pages) print(pg)
+    invisible(dev.off())
+    message("Figure S4: ", length(pages), " page(s) -> ", ms_path(fig_dir, "Figure S4"))
+  }
+}
+if (!nrow(slopes) && !nrow(lag_tbl) && !nrow(pp)) message("pooled_injury: no site returned injury_quick_, injury_lag_ or prepost_ tables; nothing pooled")
 message("pooled_injury complete -> ", out_dir)
