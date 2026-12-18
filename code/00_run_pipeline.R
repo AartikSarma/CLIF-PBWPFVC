@@ -36,18 +36,12 @@
 #                                            dropout (hours; final/injury/)
 #   supplement     supplement/xsec_dp_vtpfvc_additive.R (both cohorts)
 #                  and xsec_vtpbw_gate_collider.R (final/supplement/); not run by default
-#   joint_model_age25  08_injury_joint_model.R --age25: the same joint models with
-#                  predicted FVC at age 25 (GLI at the patient's sex, height and race),
-#                  for Figure S4 and Table S4 (final/injury/, tagged pfvc25). Opt-in: run
-#                  only when named, never by default or by "all" (eight more fits, hours);
-#                  the primary fits on disk are not touched or refitted
 #
 # The default is every stage but the supplement. Name stages to run fewer, e.g.
 #   --stages size,vt,outcomes,mechanics,injury_slopes,injury_lag   (all but cohorts and JM)
 #
 # Options:
-#   --stages a,b     the stages to run (above), or all (with the supplement, not
-#                    joint_model_age25, which runs only when named)
+#   --stages a,b     the stages to run (above), or all (with the supplement)
 #   --sensitivity    add the other estimates of lung size (PFVC at age 25, alveolar
 #                    volume, TLC) to 02, 04, 05, 06 and 07 (PBWPFVC_SIZES=all; needs the
 #                    GitHub rspiro pinned in uvr.lock). PFVC alone by default.
@@ -90,7 +84,6 @@
 #   uvr run code/00_run_pipeline.R -- --site_name my_site --site_path /data/clif [--file_type parquet]
 #   uvr run code/00_run_pipeline.R -- --stages vt
 #   uvr run code/00_run_pipeline.R -- --sensitivity --supplement
-#   uvr run code/00_run_pipeline.R -- --stages joint_model_age25   (opt-in: Figure S4)
 #   uvr run code/00_run_pipeline.R -- --plan
 #
 # Each script is standalone: it reads its inputs from disk and writes its outputs back,
@@ -151,10 +144,8 @@ parse_pipeline_args <- function(args) {
   }
   out
 }
-ALL_STAGES  <- c("cohorts", "size", "vt", "outcomes", "mechanics", "injury_slopes", "injury_lag", "joint_model",
-                 "joint_model_age25", "supplement")
-OPT_IN_STAGES <- "joint_model_age25"                    # run only when named in --stages
-CORE_STAGES <- setdiff(ALL_STAGES, c("supplement", OPT_IN_STAGES))
+ALL_STAGES  <- c("cohorts", "size", "vt", "outcomes", "mechanics", "injury_slopes", "injury_lag", "joint_model", "supplement")
+CORE_STAGES <- setdiff(ALL_STAGES, "supplement")
 cli_args <- parse_pipeline_args(commandArgs(trailingOnly = TRUE))
 take_flag <- function(name) { v <- isTRUE(cli_args[[name]]); cli_args[[name]] <<- NULL; v }
 analysis_only <- take_flag("analysis_only")
@@ -164,7 +155,7 @@ sensitivity   <- take_flag("sensitivity")
 supplement    <- take_flag("supplement")
 stages <- if (!is.null(cli_args$stages)) trimws(strsplit(cli_args$stages, ",")[[1]]) else
   c(CORE_STAGES, if (supplement) "supplement")
-if (identical(stages, "all")) stages <- setdiff(ALL_STAGES, OPT_IN_STAGES)
+if (identical(stages, "all")) stages <- ALL_STAGES
 if (!all(stages %in% ALL_STAGES))
   stop("Unknown stage: ", paste(setdiff(stages, ALL_STAGES), collapse = ", "), "; stages are ", paste(ALL_STAGES, collapse = ", "))
 if (analysis_only) stages <- setdiff(stages, "cohorts")
@@ -313,8 +304,7 @@ if (on_mac && !identical(Sys.getenv("PBWPFVC_SKIP_OPENMP_CHECK"), "1") && nzchar
 # --- 2. The steps -------------------------------------------------------------------
 # Each step is an R script in code/ and the gate it runs with: "1" the paper's cohort,
 # "0" the ungated one (PBWPFVC_VTPBW_GATE, set for that step only).
-# `args` are passed to the script after its path (e.g. 08's --age25).
-step <- function(scripts, gate = "1", args = "") data.frame(script = scripts, gate = gate, args = args, stringsAsFactors = FALSE)
+step <- function(scripts, gate = "1") data.frame(script = scripts, gate = gate, stringsAsFactors = FALSE)
 SUPPLEMENT_BOTH <- c("supplement/xsec_dp_vtpfvc_additive.R")
 stage_steps <- list(
   cohorts       = step("01_build_cohorts.R"),
@@ -325,13 +315,11 @@ stage_steps <- list(
   injury_slopes = step("06_injury_slopes.R"),
   injury_lag    = step("07_injury_lag.R"),
   joint_model   = step("08_injury_joint_model.R"),
-  joint_model_age25 = step("08_injury_joint_model.R", args = "--age25"),
   supplement    = rbind(step(c(SUPPLEMENT_BOTH, "supplement/xsec_vtpbw_gate_collider.R"), "1"),
                         step(SUPPLEMENT_BOTH, "0")))
 pipeline_steps <- do.call(rbind, stage_steps[stages])
 rownames(pipeline_steps) <- NULL
-step_label <- function(i) paste0(pipeline_steps$script[i], if (nzchar(pipeline_steps$args[i])) paste0(" ", pipeline_steps$args[i]) else "",
-                                  if (pipeline_steps$gate[i] == "0") " (ungated cohort)" else "")
+step_label <- function(i) paste0(pipeline_steps$script[i], if (pipeline_steps$gate[i] == "0") " (ungated cohort)" else "")
 
 # the site's folders, from the same configuration every script reads (utils/config.R)
 cfg_env <- new.env()
@@ -418,8 +406,7 @@ for (i in seq_len(nrow(pipeline_steps))) {
   if (pipeline_steps$gate[i] == "0") Sys.setenv(PBWPFVC_VTPBW_GATE = "0")
   threads_before <- Sys.getenv(THREAD_ENV, unset = NA)
   if (length(STEP_THREAD_ENV)) do.call(Sys.setenv, as.list(setNames(rep("1", length(STEP_THREAD_ENV)), STEP_THREAD_ENV)))
-  status <- system2(rscript_bin, c(shQuote(file.path("code", script_name)),
-                                   if (nzchar(pipeline_steps$args[i])) strsplit(pipeline_steps$args[i], " ")[[1]]))
+  status <- system2(rscript_bin, shQuote(file.path("code", script_name)))
   for (v in THREAD_ENV) if (is.na(threads_before[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, setNames(list(threads_before[[v]]), v))
   Sys.unsetenv("PBWPFVC_VTPBW_GATE")
   if (!identical(status, 0L))

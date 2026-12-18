@@ -11,7 +11,8 @@
 #       no-support control at the ventilated severity: hypoxemic on room air or nasal
 #       cannula after ICU admission, never invasively ventilated; the ventilated
 #       patients on IMV at ICU admission; and ventilated all),
-#       adjusted beside unadjusted; and the posterior probability of harm by day
+#       severity only beside severity + age, + sex and + race (lib/jm_main_figure.R's
+#       JM_ARM_LEVELS); and the posterior probability of harm by day
 #   biotrauma_fig_checks_{tag}.pdf   the pfvc form's unrestricted run: every
 #       marker against the control (and against the separate hypoxemic arm when
 #       HYPOXEMIC_CONTROL_MARKERS refits it; since 2026-12-12 the control is itself
@@ -147,7 +148,7 @@ level_contrast_ventilated <- level_contrasts %>% filter(exposure == size_exposur
          inj_lo = if_else(worse[marker] == "higher", -hi, lo),
          inj_hi = if_else(worse[marker] == "higher", -lo, hi),
          p_harm = if_else(worse[marker] == "higher", 1 - p_gt0, p_gt0),
-         adjustment = factor(adjustment, c("adjusted", "unadjusted")),
+         adjustment = factor(adjustment, c(JM_ARM_LEVELS, "unadjusted", "adjusted")),
          horizon = factor(paste(horizon_h, "h"), paste(sort(unique(horizon_h)), "h")),
          marker_lab = paste0(lab[marker], "\n(worse = ", worse[marker], "; n = ", n_patients, ", deaths = ", n_deaths, ")"),
          p_lab = sprintf("P(harm) %.2f", p_harm))
@@ -165,8 +166,8 @@ if (!nrow(level_contrast_ventilated)) stop("no level contrasts for exposure ", s
 #         (a level plus a rate times time), and the line is the result: the level at
 #         hour 0 moves with adjustment, the slope does not.
 #      B  the summary of A: the difference averaged over days 1 to 7 (the area under
-#         A's curve over the trajectory days; jm_mean_gap_), adjusted beside
-#         unadjusted. It replaced the rate per day on Dec 17, because a gap that opens
+#         A's curve over the trajectory days; jm_mean_gap_), severity only beside
+#         severity + age, + sex and + race. It replaced the rate per day on Dec 17, because a gap that opens
 #         by day 1 and then holds (creatinine, OSI) is all level and no rate.
 #      C  the posterior probability that the contrast lies in the injury direction,
 #         by horizon: where the evidence starts and where it ends up.
@@ -181,21 +182,21 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
     filter(block == "longitudinal", model == "main", marker %in% names(lab),
            term %in% c(paste0(size_exposure_term, ":vent_day"), paste0("vent_day:", size_exposure_term))) %>%
     left_join(fit_convergence(est, MOD_FORM), by = c("marker", "model", "adjustment")) %>%
-    transmute(marker, adjustment = factor(adjustment, c("adjusted", "unadjusted")),
+    transmute(marker, adjustment = factor(adjustment, c(JM_ARM_LEVELS, "unadjusted", "adjusted")),
               s = inj_sign(marker), e = s * estimate, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
               size_terms_rhat, hazard_rhat, ok = size_gate)
   rate <- rate_rows(joint_estimates)
   # panel B's estimates: one arm's mean gap over days 1 to H, with its fit's lung-size gate
   gap_rows <- function(mg) mg %>%
     filter(exposure == size_exposure_term, model == "main", marker %in% names(lab)) %>%
-    transmute(marker, adjustment = factor(adjustment, c("adjusted", "unadjusted")),
+    transmute(marker, adjustment = factor(adjustment, c(JM_ARM_LEVELS, "unadjusted", "adjusted")),
               s = inj_sign(marker), e = s * estimate, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
               ok = as.logical(rhat_gate))
   if (is.null(mean_gaps)) stop("24_biotrauma_figures: no jm_mean_gap_ table for ", tag,
                                " (rerun 08: the cached fits are reused, nothing is refitted)")
   gap <- gap_rows(mean_gaps)
   gap_days <- paste0("days ", min(mean_gaps$from_day), " to ", max(mean_gaps$to_day))
-  rhat_notes <- rate %>% arrange(marker, adjustment) %>% group_by(marker) %>%
+  rhat_notes <- rate %>% filter(adjustment %in% JM_ARM_LEVELS) %>% arrange(marker, adjustment) %>% group_by(marker) %>%
     summarise(note = paste0("\nsize-term R-hat ", paste(sprintf("%s %.2f", adjustment, size_terms_rhat), collapse = ", "),
                             "\nhazard R-hat ", paste(sprintf("%s %.2f", adjustment, hazard_rhat), collapse = ", "),
                             if_else(all(ok), "", "\nlung-size terms not converged")),
@@ -333,7 +334,7 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
                    " days of ventilation"),
     subtitle = paste0(site_name, ": joint model, ", hazards, " modelled", if ("creatinine" %in% intersect(RRT_MARKERS, present)) " (dialysis too, for creatinine)" else "", "; ", unit_lower,
                       ".\nB is A averaged over ", gap_days, " (the area under A's curve over those days, divided by their number).",
-                      "\nA mean difference unmoved by adjustment for age, sex and race is not the age channel. ",
+                      "\nSeverity only = ", JM_ARM_SEVERITY_LINES, ";\nthe other arms add one of age, sex or race to it. ",
                       "Row counts are the ventilated cohort's.\nHollow = the lung-size terms did not converge (R-hat > 1.1); ",
                       "the hazard links are reported in the manifest and in each row's label.",
                       if (length(fig_pick$missing)) paste0("\nNo joint-model estimates in this site's tables for: ",
@@ -343,7 +344,7 @@ if (n_distinct(level_contrast_ventilated$horizon_h) >= 3) {
     rate_y_label = paste0("mean difference toward injury,\n", gap_days, " (the row's scale)"),
     rate_subtitle = paste(c(if (has_ctrl) "controls: no respiratory support",
                             if ("day0" %in% names(arms)) "ventilated at ICU admission",
-                            if (!nrow(arm_rate)) "adjusted vs\nunadjusted"), collapse = "; "),
+                            if (!nrow(arm_rate)) "severity only,\n+ age, + sex, + race"), collapse = "; "),
     p_subtitle = "posterior; dotted lines at 0.025 and 0.975",
     unit_text = unit_lower)
   fig_size <- jm_fig_size(length(present), n_distinct(rate_arms$arm))

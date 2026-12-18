@@ -10,11 +10,18 @@
 #                           + log PFVC (per SD of this cohort) + log PFVC x day
 #                           + (previous-day VT/PBW minus the index VT/PBW)
 #                           + the index VT/PBW + log baseline marker (its day-0
-#                           value) + previous-day log SF and pressor flag (not the
-#                           marker's own; none with PBWPFVC_JM_NO_LAGS=1)
-#                           + non-respiratory SOFA
+#                           value) + the arm's severity terms:
+#                           severity arm    non-respiratory SOFA less the marker's
+#                                           own component + day-0 log SF (not for
+#                                           the SF-based markers); the severity_age,
+#                                           _sex and _race arms add ns(age, 4), sex
+#                                           or race, one at a time
+#                           unadjusted arm  non-respiratory SOFA + previous-day log
+#                                           SF and pressor flag (not the marker's
+#                                           own; none with PBWPFVC_JM_NO_LAGS=1)
+#                           adjusted arm    the unadjusted arm's + ns(age, 4) + sex
+#                                           + race (opt-in, PBWPFVC_JM_ARMS)
 #                           [+ BMI, driving pressure only]
-#                           [+ ns(age, 4) + sex + race, the adjusted fit]
 #                           random intercept per patient, and a random slope in
 #                           day for the markers whose `random` entry below has one.
 #                           The control cohort has no VT/PBW terms.
@@ -36,9 +43,12 @@
 #   Markers: creatinine, platelets, bilirubin, sf, osi, pressor_dose, and others
 #   that the paper does not use.
 #
-# Model set per marker: the main model on the full cohort, adjusted (age spline,
-# sex, race) and unadjusted. Each marker's model excludes its OWN lag (the SF
-# model drops lagged SF, the NE-equivalent model drops the lagged pressor flag).
+# Model set per marker: the main model on the full cohort, in the arms that
+# PBWPFVC_JM_ARMS names (default severity, severity_age, severity_sex, severity_race;
+# unadjusted and adjusted are opt-in). Each
+# marker's model excludes its OWN lag (the SF model drops lagged SF, the
+# NE-equivalent model drops the lagged pressor flag) and, in the severity arm, its
+# own SOFA component.
 # Random-effects structure is
 # fixed per marker in advance; a fit that fails is reported as failed, never
 # refit with a smaller model.
@@ -87,6 +97,8 @@
 #   PBWPFVC_JM_SF_BAND      unset | "lo,hi"   index SF band, lo <= SF < hi
 #   PBWPFVC_JM_CLOCK        index | icu   the panel's time zero (above)
 #   PBWPFVC_JM_ICU_DAY0     0 | 1   icu_day0 patients only (the comparison arm; icu clock)
+#   PBWPFVC_JM_ARMS         severity,severity_age,severity_sex,severity_race   the arms
+#                           fitted; also unadjusted, adjusted (see SEVERITY_ARM_DEMO)
 #   PBWPFVC_JM_NO_LAGS      0 | 1   no previous-day SF and pressor terms (sensitivity)
 #   PBWPFVC_JM_ANCHOR_ONLY  0 | 1   write the severity-anchor tables and stop
 #   PBWPFVC_JM_SHAPE_ONLY   0 | 1   no joint models: the longitudinal shape check
@@ -249,7 +261,34 @@ SIZE_EXPOSURE <- switch(MOD_FORM, disc_level = "ldisc_sd", vtpfvc = "vtpfvc_c", 
                         disc25_level = "ldisc25_sd", disc_tlc = "ldisc_tlc_sd", disc_va = "ldisc_va_sd",
                         agedose = "agecomp_sd",
                         if (LAMBDA_FORM) "ldisc_lambda_sd" else if (TWOTERM_FORM) TWOTERM_FORMS[[MOD_FORM]] else "log_pfvc_sd")
-adj_label <- function(adjusted) if (MOD_FORM == "channels") "channels" else if (adjusted) "adjusted" else "unadjusted"
+# The arm's label: "adjusted", "unadjusted" or "severity" (a logical TRUE/FALSE still
+# means adjusted/unadjusted, as before the severity arm existed)
+adj_label <- function(arm) if (MOD_FORM == "channels") "channels" else
+  if (is.logical(arm)) (if (arm) "adjusted" else "unadjusted") else arm
+# The arms each marker is fitted in (PBWPFVC_JM_ARMS, comma-separated). Since Dec 18
+# the default is the severity-only model and one demographic at a time, as in the
+# mortality analyses; the two older arms are opt-in and their cached fits are kept.
+#   severity       severity only, the mortality model's set: non-respiratory SOFA less
+#                  the marker's own SOFA component (coagulation for platelets, renal for
+#                  creatinine, cardiovascular for the pressor markers; ANCHOR_DROP,
+#                  lib/biotrauma_grid.R) and day-0 log S/F; no previous-day S/F or
+#                  pressor terms; no demographics
+#   severity_age   severity + ns(age, 4)
+#   severity_sex   severity + sex
+#   severity_race  severity + race (left out inside the White reference-volume stratum)
+#   unadjusted     daily severity: non-respiratory SOFA, previous-day log S/F and
+#                  pressor flag (less the marker's own); no demographics (opt-in)
+#   adjusted       the unadjusted arm plus ns(age, 4), sex and race (opt-in)
+# Age, sex and race stay in the hazard in every arm: it is the dropout model, the same
+# nuisance model throughout (see HAZARD_SPEC), and carries no lung-size term.
+SEVERITY_ARM_DEMO <- c(severity = "", severity_age = "ns(age10, 4)", severity_sex = "sex_category",
+                       severity_race = "race_category")
+JM_ARMS_ALL <- c(names(SEVERITY_ARM_DEMO), "unadjusted", "adjusted")
+JM_ARMS <- trimws(strsplit(Sys.getenv("PBWPFVC_JM_ARMS", paste(names(SEVERITY_ARM_DEMO), collapse = ",")), ",")[[1]])
+JM_ARMS <- JM_ARMS[nzchar(JM_ARMS)]
+if (!length(JM_ARMS) || !all(JM_ARMS %in% JM_ARMS_ALL))
+  stop("PBWPFVC_JM_ARMS must name one or more of ", paste(JM_ARMS_ALL, collapse = ", "),
+       "; got '", Sys.getenv("PBWPFVC_JM_ARMS"), "'")
 # The survival submodel. Its job is the correction for who leaves the
 # panel (death, extubation, escalation), not the size effect, which the mortality
 # analyses estimate. It carries the severity covariates (non-respiratory SOFA,
@@ -591,6 +630,14 @@ DEMO_RHS_HAZARD <- function() paste0(if (HAZARD_AGE == "spline") "ns(age10, 4)" 
 BASE_RHS  <- "np_sofa"
 PRESSURE_MARKERS <- c("dp")
 base_rhs_for <- function(y) if (y %in% PRESSURE_MARKERS) paste(BASE_RHS, "+ bmi") else BASE_RHS
+# The severity arm (PBWPFVC_JM_ARMS): the mortality model's severity set, fixed at day
+# 0. sev_sofa is non-respiratory SOFA less the marker's own component, so the
+# marker's own day-0 value enters once (log_y0), not twice; day-0 log S/F is left
+# out for the markers built on S/F or that drop the previous-day S/F (sf, osi, oi),
+# as their own lag is.
+own_sofa_component <- function(marker) { c_ <- unname(ANCHOR_DROP[marker]); if (length(c_) && !is.na(c_)) c_ else NA_character_ }
+severity_rhs_for <- function(mk) c(if (mk$y %in% PRESSURE_MARKERS) "sev_sofa + bmi" else "sev_sofa",
+                                   if (!identical(mk$own_lag, "l_log_sf")) "log_sf_0")
 
 # =============================================================================
 # 22f0. Shape check of the divergence (PBWPFVC_JM_SHAPE_ONLY=1)
@@ -737,7 +784,7 @@ placebo_check <- function(ld, rhs, random_spec, mk, counts, stamp) {
 # read from the same patients the fits use. Each entry step is stamped (rows,
 # patients) and goes to the manifest as n_rows_after_<step> and
 # n_patients_after_<step>.
-prepare_fit_data <- function(mk, stamp) {
+prepare_fit_data <- function(mk, stamp, severity = FALSE) {
   # --- cohort restriction (reference-volume stratum, ICU day 0, index SF band)
   if (nzchar(REF_STRATUM) || ICU_DAY0 || nzchar(SF_BAND) || TWOTERM_FORM) {
     n_cohort <- nrow(surv_all)
@@ -777,13 +824,23 @@ prepare_fit_data <- function(mk, stamp) {
     inner_join(surv_all %>% select(hospitalization_id, np_sofa, bmi, age10, sex_category,
                                    race_category, vtpfvc_pt_mean, vtpbw_idx,
                                    ldisc_c, log_pbw, log_pfvc, log_pfvc_sd, ldisc_sd, log_pfvc25_sd, ldisc25_sd, vtpfvc_c, vtpfvc_idx,
-                                   ldisc_tlc_sd, ldisc_va_sd, ldisc_lambda_sd, agecomp_sd, lpbw_sd, all_of(CHANNELS), all_of(mk$y0)),
+                                   ldisc_tlc_sd, ldisc_va_sd, ldisc_lambda_sd, agecomp_sd, lpbw_sd, all_of(CHANNELS), all_of(mk$y0),
+                                   any_of(c("sf_0", ANCHOR_POOL))),   # any_of: the sf marker's y0 is sf_0 already
                by = "hospitalization_id") %>%
+    # the severity arm's covariates: day-0 log S/F, and non-respiratory SOFA less the
+    # marker's own component (none for markers with no SOFA component of their own)
+    mutate(log_sf_0 = log(sf_0),
+           sev_sofa = np_sofa - (if (is.na(own_sofa_component(mk$name))) 0 else .data[[own_sofa_component(mk$name)]])) %>%
     filter(!is.na(np_sofa),
            if (DOSE_ROWS) !is.na(vtpbw_idx) else TRUE,
            if (DOSE_ROWS) !is.na(l_vtpbw_within) else TRUE,
            if (mk$y %in% PRESSURE_MARKERS) !is.na(bmi) else TRUE) %>%
     note_step("covariates", "SOFA, dose terms and (pressure markers) BMI observed")
+  # the severity arm needs the marker's own day-0 SOFA component (to take it out of
+  # non-respiratory SOFA) and the day-0 S/F; the other arms keep their rows
+  if (severity) ld <- ld %>% filter(is.finite(sev_sofa), is.finite(log_sf_0)) %>%
+    note_step("severity", paste0("day-0 S/F and ", if (is.na(own_sofa_component(mk$name))) "SOFA" else
+                                   own_sofa_component(mk$name), " observed (severity arm)"))
   # severity standardisation (PBWPFVC_JM_SEV_CENTER, lib/biotrauma_grid.R): the marker's
   # own anchor, centred at the ventilated cohort's mean, so the size divergence
   # (log_pfvc_sd:vent_day, or ldisc_sd:vent_day in the disc_level form) is the rate at
@@ -906,9 +963,11 @@ if (identical(Sys.getenv("PBWPFVC_JM_ANCHOR_ONLY", "0"), "1")) {
 # =============================================================================
 # 22f. One fit
 # =============================================================================
-fit_one <- function(mk, model = "main", adjusted = TRUE) {
+fit_one <- function(mk, model = "main", arm = "adjusted") {
   model <- match.arg(model)
-  adj_lab <- adj_label(adjusted)
+  adj_lab <- adj_label(arm)
+  adjusted <- identical(adj_lab, "adjusted")
+  severity <- adj_lab %in% names(SEVERITY_ARM_DEMO)
   tag <- paste(mk$name, model, adj_lab, sep = "_")
   stamp <- function(...) message(sprintf("  [%s] %s: %s", format(Sys.time(), "%H:%M:%S"), tag, paste0(...)))
   stamp("start")
@@ -928,8 +987,12 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
           " iterations; delete its jm_result_ and jm_fit_ files to refit)")
     return(r)
   }
-  fit_data <- prepare_fit_data(mk, stamp)
+  fit_data <- prepare_fit_data(mk, stamp, severity)
   ld <- fit_data$ld; sd_ <- fit_data$sd_; entry_steps <- fit_data$entry_steps
+  if (severity) stamp("severity arm: non-respiratory SOFA less ",
+                      if (is.na(own_sofa_component(mk$name))) "nothing (no SOFA component is this marker's)" else own_sofa_component(mk$name),
+                      ", day-0 log S/F", if (identical(mk$own_lag, "l_log_sf")) " left out (the marker's own)" else "",
+                      "; no previous-day terms")
   sev_center <- fit_data$sev_center; use_rrt <- fit_data$use_rrt
   lv <- levels(ld$id)
   if (isTRUE(mk$positive) || isTRUE(mk$zero_baseline)) {
@@ -958,6 +1021,7 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
                           if (TWOTERM_FORM) "lpbw_sd", CHANNELS, CUM_TERM,
                           if (MOD_FORM == "vtpfvc") "vtpfvc_c",
                           "l_log_sf", "l_pressor", "np_sofa", "sev_anchor_c", if (mk$y %in% PRESSURE_MARKERS) "bmi",
+                          if (severity) c("sev_sofa", "log_sf_0"),
                           "age10"), names(ld))
   n_bad <- vapply(num_cols, function(v) sum(!is.finite(ld[[v]])), integer(1))
   if (any(n_bad > 0))
@@ -974,7 +1038,7 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
   # --- longitudinal submodel
   # previous-day log SF and pressor flag, less the marker's own lag; none in the
   # PBWPFVC_JM_NO_LAGS sensitivity
-  lag_terms <- if (NO_LAGS) character(0) else setdiff(c("l_log_sf", "l_pressor"), mk$own_lag)
+  lag_terms <- if (NO_LAGS || severity) character(0) else setdiff(c("l_log_sf", "l_pressor"), mk$own_lag)
   # The clinician's dose in every form: l_vtpbw_within = yesterday's VT/PBW minus the
   # index VT/PBW (the dose change, identified within patient) and vtpbw_idx = the
   # index VT/PBW (the between-patient dose level). Both are fixed by the index and
@@ -1025,7 +1089,8 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
   rhs <- c(time_term, mod_terms, sev_terms, if (HAS_DOSE) "vtpbw_idx", CUM_TERM,
            if (!is.null(mk$y0) && BASELINE_FORM == "free") "log_y0",
            if ((isTRUE(mk$positive) || isTRUE(mk$zero_baseline)) && n_distinct(ld$on_y0) > 1) "on_y0",
-           lag_terms, base_rhs_for(mk$y), if (adjusted && MOD_FORM != "channels") DEMO_RHS,
+           lag_terms, if (severity) c(severity_rhs_for(mk), if (nzchar(SEVERITY_ARM_DEMO[[adj_lab]])) SEVERITY_ARM_DEMO[[adj_lab]]) else base_rhs_for(mk$y),
+           if (adjusted && MOD_FORM != "channels") DEMO_RHS,
            if (adjusted && DEMO_TREND) DEMO_TREND_RHS)
   lme_formula <- as.formula(paste("log_y ~", paste(rhs, collapse = " + ")))
   stamp("longitudinal: ", deparse1(lme_formula))
@@ -1041,7 +1106,7 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
                                        counts = counts, entry_steps = entry_steps))
     shape <- shape_check(ld, rhs, random_spec, mk, adj_lab, counts, stamp)
     stamp("shape check done")
-    placebo <- if (PLACEBO_N > 0L && !adjusted) placebo_check(ld, rhs, random_spec, mk, counts, stamp) else NULL
+    placebo <- if (PLACEBO_N > 0L && adj_lab == "unadjusted") placebo_check(ld, rhs, random_spec, mk, counts, stamp) else NULL
     return(list(status = "shape", reason = NA_character_, counts = counts, entry_steps = entry_steps,
                 lme_formula = deparse1(lme_formula), shape = shape, placebo = placebo))
   }
@@ -1187,7 +1252,7 @@ fit_one <- function(mk, model = "main", adjusted = TRUE) {
   mf_terms <- terms(model.frame(lme_formula, data = ld))
   saveRDS(list(jm = list(mcmc = jm_fit$mcmc[intersect(c("betas1", "alphas", "gammas"), names(jm_fit$mcmc))], acc_rates = jm_fit$acc_rates),
                lme = lme_fit, marker = mk, model = model, binary = isTRUE(mk$binary),
-               adjusted = adjusted, counts = counts, long_data = ld,
+               adjusted = adjusted, arm = adj_lab, counts = counts, long_data = ld,
                lme_formula = lme_formula, mf_terms = mf_terms, assoc_form = ASSOC_FORM,
                mod_form = MOD_FORM, baseline_form = BASELINE_FORM, horizon = JM_HORIZON,
                n_iter = N_ITER, n_burnin = N_BURNIN, n_thin = N_THIN),
@@ -1212,16 +1277,18 @@ RUN_START <- Sys.time()
 # =============================================================================
 # 22g. Run the model set
 # =============================================================================
-jobs <- expand_grid(marker = names(markers), model = "main", adjusted = c(TRUE, FALSE)) %>%
-  filter(!(MOD_FORM == "channels" & adjusted))          # channels: one arm, the pieces are the demographics
-if (DEMO_TREND) jobs <- jobs %>% filter(adjusted)            # the trends are demographic terms: adjusted fits only
-run_job <- function(marker, model, adjusted) {
-  tryCatch(fit_one(markers[[marker]], model, adjusted),
+job_arms <- if (MOD_FORM == "channels") "unadjusted" else   # channels: one arm, the pieces are the demographics
+            if (DEMO_TREND) "adjusted" else                   # the trends are demographic terms: adjusted fits only
+            setdiff(JM_ARMS, if (REF_STRATUM == "white") "severity_race")   # one race level inside the White stratum
+jobs <- expand_grid(marker = names(markers), model = "main", arm = job_arms)
+message("Arms: ", paste(job_arms, collapse = ", "), " (PBWPFVC_JM_ARMS)")
+run_job <- function(marker, model, arm) {
+  tryCatch(fit_one(markers[[marker]], model, arm),
            error = function(e) {
-             message(sprintf("  %s/%s/%s FAILED: %s", marker, model, adj_label(adjusted), conditionMessage(e)))
+             message(sprintf("  %s/%s/%s FAILED: %s", marker, model, adj_label(arm), conditionMessage(e)))
              list(status = "failed", reason = conditionMessage(e),
                   counts = tibble(marker = markers[[marker]]$name, model = model,
-                                  adjustment = adj_label(adjusted)))
+                                  adjustment = adj_label(arm)))
            })
 }
 # Fits run in parallel across PSOCK workers, each fit using one core per chain,
@@ -1236,18 +1303,18 @@ if (N_FITS_PAR > 1L) {
     library(tidyverse); library(splines); library(nlme); library(survival); library(JMbayes2)
   }))
   clusterExport(cl, setdiff(ls(envir = .GlobalEnv), "cl"), envir = .GlobalEnv)
-  results <- tryCatch(clusterMap(cl, run_job, jobs$marker, jobs$model, jobs$adjusted, SIMPLIFY = FALSE, USE.NAMES = FALSE),
+  results <- tryCatch(clusterMap(cl, run_job, jobs$marker, jobs$model, jobs$arm, SIMPLIFY = FALSE, USE.NAMES = FALSE),
                       error = function(e) {
                         message("\nCLUSTER FAILED while collecting results (", conditionMessage(e),
                                 "); collecting the per-fit result files written during this run instead")
                         NULL
                       })
   try(stopCluster(cl), silent = TRUE)
-  if (is.null(results)) results <- pmap(jobs, function(marker, model, adjusted) {
-    f <- result_file(markers[[marker]]$name, model, adj_label(adjusted))
+  if (is.null(results)) results <- pmap(jobs, function(marker, model, arm) {
+    f <- result_file(markers[[marker]]$name, model, adj_label(arm))
     if (file.exists(f)) readRDS(f) else
       list(status = "failed", reason = "cluster failed before this fit's result was written; rerun (finished fits are cached)",
-           counts = tibble(marker = markers[[marker]]$name, model = model, adjustment = adj_label(adjusted)))
+           counts = tibble(marker = markers[[marker]]$name, model = model, adjustment = adj_label(arm)))
   })
 } else {
   results <- pmap(jobs, run_job)
@@ -1313,7 +1380,7 @@ if (SHAPE_ONLY) {
   write_csv(shape, shape_path)
   placebo <- map_dfr(results, "placebo")
   if (PLACEBO_N > 0L) {
-    if (!nrow(placebo)) stop("PBWPFVC_JM_PLACEBO_N > 0 but no unadjusted shape check ran, so there are no placebo fits")
+    if (!nrow(placebo)) stop("PBWPFVC_JM_PLACEBO_N > 0 but no unadjusted shape check ran (PBWPFVC_JM_ARMS must include unadjusted), so there are no placebo fits")
     placebo_path <- file.path(final_dir, paste0("jm_placebo_", out_tag, ".csv"))
     if (file.exists(placebo_path))   # merge on write: keep other markers' rows
       placebo <- bind_as_text(read_csv(placebo_path, show_col_types = FALSE) %>% filter(!marker %in% placebo$marker), placebo)
