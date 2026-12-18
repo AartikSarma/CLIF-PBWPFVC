@@ -5,7 +5,7 @@
 # holds one subfolder per site (each site's final/ renamed to the site name,
 # PBWPFVC_RESULTS_ROOT, default results/). The pooled tables go to All sites/
 # estimates/biotrauma/ and the figures to All sites/ under their manuscript numbers
-# (Figure 4, S2, S3; lib/manuscript_items.R). All sites/ is excluded from discovery.
+# (Figure 4 and S2; lib/manuscript_items.R). All sites/ is excluded from discovery.
 #
 # How the pooling is done:
 #   units   log_pfvc_sd is standardised inside each site's own panel, so a per-SD
@@ -26,7 +26,7 @@
 #           1.1. The level contrasts use the rhat_gate column of the site's own table
 #           (the size gate, joint_model/report.R); the longitudinal terms use the
 #           fit's size gate computed from its estimates.
-#           A site left out is named, and drawn hollow in the level-contrast forest.
+#           A site left out is named under the figure that would have drawn it.
 #           The hazard-link convergence is reported by each site (hazard_rhat) and read
 #           with the longitudinal-only comparison. The association hazard ratios are
 #           pooled without a gate, because the hazard links of the 7-day fits do not
@@ -94,11 +94,9 @@ REAL_SITE_NAMES <- unique(c(alias_tbl$table$site, alias_tbl$table$folder))
 # the coordinator's cross-sectional pooling script uses the same palette and ordering: Okabe-Ito
 # by cohort, largest first, so a cohort keeps its colour across every pooled figure;
 # the pooled estimate is a black diamond on a row at the foot of each panel
-okabe_ito <- c("#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#000000")
-POOLED_LABEL <- "Pooled (CE)"        # common effect (see pool_one)
-site_colors <- if (length(site_levels) > length(okabe_ito))
-  setNames(grDevices::colorRampPalette(okabe_ito)(length(site_levels)), site_levels) else
-  setNames(okabe_ito[seq_along(site_levels)], site_levels)
+source(here("code", "lib", "site_forest.R"))   # one forest style and site palette for the paper
+POOLED_LABEL <- "Pooled (CE)"        # common effect (see pool_one); drawn as "Pooled"
+site_colors <- site_forest_colours(site_levels)[site_levels]
 forest_palette <- c(site_colors, setNames("#000000", POOLED_LABEL))
 okabe <- c("#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F0E442", "#000000")
 
@@ -132,7 +130,7 @@ toward_injury <- function(d) {
 # is drawn as a hollow point.
 draw_forest <- function(d, title, subtitle, x_label) {
   if (!"converged" %in% names(d)) d$converged <- NA
-  d <- d %>% mutate(site = factor(site, levels = c(POOLED_LABEL, rev(site_levels))),
+  d <- d %>% mutate(site = factor(site, levels = c(POOLED_LABEL, site_levels)),
                     kind = case_when(site == POOLED_LABEL ~ "Pooled",
                                      !is.na(converged) & !converged ~ "Site, not converged",
                                      TRUE ~ "Site"))
@@ -142,8 +140,8 @@ draw_forest <- function(d, title, subtitle, x_label) {
     is_bottom <- row_label == last(row_labels)
     row_data <- d %>% filter(marker_label == row_label) %>% mutate(marker_label = droplevels(marker_label))
     ggplot(row_data, aes(x = estimate, y = site, colour = site)) +
-      geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
-      geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.25, orientation = "y") +
+      geom_vline(xintercept = 0, linetype = "dashed", colour = "grey45") +
+      geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.3, orientation = "y", linewidth = 0.6) +
       geom_point(aes(size = kind, shape = kind)) +
       # a pool built from fewer sites than the panel shows says so beside its diamond
       { if ("k" %in% names(row_data))
@@ -151,16 +149,15 @@ draw_forest <- function(d, title, subtitle, x_label) {
                                         paste0("k = ", k), "")),
                     vjust = -1.1, size = 2.7, colour = "grey30", show.legend = FALSE) } +
       facet_grid(marker_label ~ column, drop = FALSE) +
-      scale_y_discrete(limits = levels(droplevels(d$site))) +
+      scale_y_discrete(limits = levels(droplevels(d$site)), labels = c(setNames(SITE_FOREST_POOLED, POOLED_LABEL), setNames(site_levels, site_levels))) +
       scale_colour_manual(values = forest_palette, guide = "none") +
       scale_shape_manual(values = c(Site = 16, `Site, not converged` = 1, Pooled = 18), guide = "none") +
-      scale_size_manual(values = c(Site = 2.3, `Site, not converged` = 2.3, Pooled = 3.4), guide = "none") +
+      scale_size_manual(values = c(Site = 2.6, `Site, not converged` = 2.6, Pooled = 5), guide = "none") +
       labs(x = if (is_bottom) x_label else NULL, y = NULL) +
-      theme_minimal(base_size = 11) +
+      site_forest_theme(11) +
       theme(strip.text.x = if (is_top) element_text(face = "bold") else element_blank(),
             strip.text.y = element_text(face = "bold", angle = 0),
-            panel.spacing = unit(0.6, "lines"),
-            panel.border = element_rect(colour = "grey60", fill = NA, linewidth = 0.5))
+            panel.spacing = unit(0.6, "lines"))
   }
   patchwork::wrap_plots(map(row_labels, forest_row), ncol = 1) +
     patchwork::plot_annotation(title = title, subtitle = subtitle)
@@ -396,7 +393,7 @@ if (nrow(es)) {
 }
 
 # The injury summary is read two ways: the joint model's mean gap is pooled in section
-# 1b (the joint-model figure's panel B), and the same mean gap from its longitudinal
+# 1b (Figure 4), and the same mean gap from its longitudinal
 # submodel fitted alone (no death correction) is pooled here, under `estimator`, for
 # the divergence check figure.
 LME_METHOD <- "longitudinal only"
@@ -454,11 +451,11 @@ for (nm in names(pooled)) {
 #     size over days 1 to 7 (the injury summary) read from each fit's longitudinal
 #     submodel alone, with no death correction, site by site and pooled; one file per
 #     adjustment. Main model, the daily panel, per 0.1 log units of PFVC.
-#     It checks the joint model's mean gap (panel B of Figure 4,
+#     It checks the joint model's mean gap (Figure 4,
 #     below): a fit whose joint model failed to converge still has a longitudinal
 #     submodel, so this figure fills cells the joint-model figure leaves empty.
 #     Until Dec 17 this figure showed the rate per day times 7; it now shows the same
-#     quantity as panel B. A site run before then has no mean-gap row in its
+#     quantity as Figure 4. A site run before then has no mean-gap row in its
 #     jm_lme_check_ table and is named and left out until 08 is rerun there.
 #     Output: All sites/Figure_S2_divergence_check_longitudinal_only.pdf (adjusted, then unadjusted)
 CHECK_COLUMN <- "Ventilated cohort:\nmean difference by predicted lung size"
@@ -500,7 +497,7 @@ if (nrow(fd_check)) {
                      " of ventilation, longitudinal submodel alone (", adj, ")"),
       subtitle = paste0("each site's marker model fitted without the death and extubation parts of its joint model: ",
                         "no death correction, and no R-hat to fail;",
-                        "\ncompare panel B of Figure 4 (the same mean difference, from the joint model)",
+                        "\ncompare Figure 4 (the same mean difference, from the joint model)",
                         "\nthe marker difference averaged over ", days, ", in percent",
                         if (any(d$marker == "any_pressor")) " (log-odds x 100 for the any-vasopressor row)" else "",
                         ", 95% CI; injury upward for every marker",
@@ -515,58 +512,22 @@ if (nrow(fd_check)) {
   save_pages(ms_path(out_dir, "Figure S2"), check_pages, width = 11, height = check_height)
 }
 
-# --- forests: the PFVC-level contrast per marker and horizon, per site and pooled,
-#     one file per adjustment
-if (nrow(lc) && any(lc$form == "pfvc" & lc$arm_tag == "" & lc$panel_h == paste0(lc$horizon_h, "h"))) {
-  # the primary read: the full ventilated cohort's pfvc-form contrast at each contrast
-  # horizon, from the panel of the same length
-  primary_contrast <- function(d) d %>%
-    filter(exposure == "log_pfvc_sd", model == "main", form == "pfvc", arm_tag == "", panel_h == paste0(horizon_h, "h"))
-  fd <- lc %>% primary_contrast() %>%
-    transmute(marker, adjustment, horizon_h, unit, site, estimate, lo, hi, converged) %>%
-    bind_rows(pooled$level_contrast %>% primary_contrast() %>%
-                transmute(marker, adjustment, horizon_h, unit, site = POOLED_LABEL, estimate = pooled, lo, hi)) %>%
-    filter(unit == PFVC_UNIT) %>%
-    mutate(column = factor(paste0("Marker difference at ", horizon_h, " h"),
-                           levels = paste0("Marker difference at ", sort(unique(horizon_h)), " h"))) %>%
-    toward_injury()
-  lc_pages <- list(); lc_width <- 0; lc_height <- 0
-  for (adj in c("adjusted", "unadjusted")) {
-    d <- fd %>% filter(adjustment == adj)
-    if (!nrow(d)) next
-    p <- draw_forest(d,
-      title = paste0("Marker difference by predicted lung size at the horizon, joint model (", adj, ")"),
-      subtitle = paste0("log marker per 10% smaller predicted lung (", PER_LOG_PFVC, " log units of PFVC), 95% CI, death before the horizon modelled; ",
-                        "injury upward for every marker;\nblack diamond = common-effect pooled estimate; dashed line = null (0); ",
-                        "any-vasopressor rows are log-odds; hollow point = the site's lung-size terms did not converge (R-hat > 1.1; not pooled)"),
-      x_label = "difference toward injury per 10% smaller predicted lung (95% CI)")
-    lc_pages[[adj]] <- p
-    lc_width <- max(lc_width, 4 + 3.5 * n_distinct(d$horizon_h)); lc_height <- max(lc_height, forest_height(d))
-  }
-  # Figure S1: one page per adjustment, adjusted first
-  save_pages(ms_path(out_dir, "Figure S1"), lc_pages, width = lc_width, height = lc_height)
-}
-# --- the joint-model injury figure, pooled: the site figure (joint_model/figures.R,
-#     biotrauma_fig_main_*) drawn from the pooled estimates, with the same drawing
-#     (lib/jm_main_figure.R). One row per marker: platelets, creatinine (its dialysis-as-
-#     third-cause fit), vasopressor dose and OSI, and any other marker some site returned
-#     except the any-vasopressor sensitivity (PBWPFVC_FIG_MARKERS picks the rows, as at a
-#     site). The full ventilated cohort, pfvc form, main model, the daily panel; per 0.1
-#     log units LOWER PFVC (about a 10% smaller predicted lung), toward injury.
-#       A  the pooled difference toward injury by day (common effect), 95% CI
-#       B  the mean difference over days 1 to 7 (jm_mean_gap_; the rate per day until
-#          Dec 17): each site that entered the pool, and the pooled estimate (diamond),
-#          adjusted beside unadjusted
-#       C  P(difference in the injury direction) = pnorm(estimate / SE) of the pool, the
-#          normal approximation in place of a site's posterior
-#     A site whose lung-size terms did not converge is left out of the pool, as in every
-#     pooled table, and the row's label names it. Counts are summed over the sites in
-#     the pool (a masked count, "<10", is not added, and the sum is marked "at least").
+# --- Figure 4, the joint-model injury figure, pooled: the mean difference toward injury
+#     over days 1 to 7 (jm_mean_gap_), one row per marker (platelets, creatinine with
+#     dialysis as a third cause, vasopressor dose, OSI, and any other marker some site
+#     returned except the any-vasopressor sensitivity; PBWPFVC_FIG_MARKERS picks the
+#     rows), adjusted beside unadjusted, each site and the common-effect pool. The full
+#     ventilated cohort, pfvc form, main model, the daily panel; per 0.1 log units LOWER
+#     PFVC (about a 10% smaller predicted lung). Until Dec 18 this figure also drew the
+#     difference by day and P(injury direction) by day; the time term is linear, so the
+#     mean carries what the line did, and both were dropped from the paper set.
+#     A site whose lung-size terms did not converge is left out of the pool and the
+#     figure and named under it, and so is a site that returned no jm_mean_gap_ table.
 #     Output: All sites/Figure_4_injury_biomarkers_joint_model.pdf
-source(here("code", "lib", "jm_main_figure.R"))
+source(here("code", "lib", "jm_main_figure.R"))   # marker names and picks
 draw_pooled_jm_figure <- function() {
-  if (!nrow(lc) || is.null(pooled$level_contrast) || is.null(pooled$mean_gap)) {
-    message("pooled joint-model figure: no level contrasts or mean gaps to draw ",
+  if (!nrow(lc) || is.null(pooled$mean_gap) || !nrow(pooled$mean_gap)) {
+    message("pooled joint-model figure: no pooled mean gaps to draw ",
             "(a site run before Dec 17 has no jm_mean_gap_ table: rerun 08 there; nothing is refitted)")
     return(invisible(NULL))
   }
@@ -578,71 +539,46 @@ draw_pooled_jm_figure <- function() {
   primary_arm <- function(d) d %>%
     filter(form == "pfvc", model == "main", panel_h == panel, unit == PFVC_UNIT,
            arm_tag == if_else(marker == "creatinine" & length(rrt_sites) > 0, "rrtcause_", ""))
-  sign_of <- function(m) if_else(JM_FIG_WORSE[m] == "higher", -1, 1)   # toward injury, per unit LOWER PFVC
-  pool_trend <- pooled$level_contrast %>% filter(exposure == "log_pfvc_sd") %>% primary_arm() %>%
-    mutate(s = sign_of(marker), inj = s * pooled, inj_lo = pmin(s * lo, s * hi), inj_hi = pmax(s * lo, s * hi),
-           p_harm = pnorm(inj / se), day = horizon_h / 24, ok = TRUE)
-  # panel B: the mean gap over days 1 to 7 of each site that entered the pool (its
-  # lung-size terms converged), and the pool
-  pool_rate <- pooled$mean_gap %>% filter(exposure == "log_pfvc_sd") %>% primary_arm() %>%
-    mutate(s = sign_of(marker), e = s * pooled, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
-           arm = POOLED_LABEL, kind = "Pooled", ok = TRUE)
-  site_rate <- mg %>% filter(exposure == "log_pfvc_sd", converged) %>% primary_arm() %>%
-    mutate(s = sign_of(marker), e = s * estimate, l = pmin(s * lo, s * hi), h = pmax(s * lo, s * hi),
-           arm = site, kind = "Site", ok = TRUE)
-  gap_days <- paste0("days ", min(pool_rate$from_day), " to ", max(pool_rate$to_day))
-  pick <- jm_fig_markers(intersect(unique(pool_trend$marker), unique(pool_rate$marker)))
-  if (!length(pick$present)) { message("pooled joint-model figure: no marker has both a pooled contrast and a pooled mean gap"); return(invisible(NULL)) }
-  if (length(pick$missing)) message("pooled joint-model figure: no pooled joint-model estimate for: ", paste(pick$missing, collapse = ", "))
-  rate <- bind_rows(site_rate, pool_rate) %>% filter(marker %in% pick$present) %>%
-    mutate(arm = factor(arm, c(intersect(site_levels, unique(site_rate$arm)), POOLED_LABEL))) %>%
-    select(marker, adjustment, arm, e, l, h, ok, kind)
-  trend <- pool_trend %>% filter(marker %in% pick$present) %>%
-    select(marker, adjustment, day, inj, inj_lo, inj_hi, p_harm, ok)
-  # each row's label: the sites in the pool, the counts summed over them, and the sites
-  # left out because their lung-size terms did not converge
-  site_rows <- lc %>% filter(exposure == "log_pfvc_sd", horizon_h == 0) %>% primary_arm() %>% filter(marker %in% pick$present)
-  number <- function(x) suppressWarnings(as.numeric(x))
-  counts <- site_rows %>% filter(converged, adjustment == "adjusted") %>% group_by(marker) %>%
-    summarise(k = n_distinct(site),
-              n = sum(number(n_patients), na.rm = TRUE), n_masked = any(is.na(number(n_patients))),
-              d = sum(number(n_deaths), na.rm = TRUE), d_masked = any(is.na(number(n_deaths))), .groups = "drop")
-  left_out <- site_rows %>% filter(!converged) %>% group_by(marker) %>%
-    summarise(note = paste0("\nleft out (lung-size R-hat > ", RHAT_GATE, "): ",
-                            paste(sprintf("%s %s", site, adjustment), collapse = ", ")), .groups = "drop")
-  k_by_adj <- pool_rate %>% filter(marker %in% pick$present) %>% group_by(marker) %>%
-    summarise(k_note = paste(sprintf("%s k = %d", adjustment, k), collapse = ", "), .groups = "drop")
-  right_label <- setNames(map_chr(pick$present, function(m) {
-    cnt <- counts[counts$marker == m, ]
-    paste0(JM_FIG_LABEL[m], "\n(worse = ", JM_FIG_WORSE[m], ")",
-           if (m == "creatinine" && length(rrt_sites)) "\ndialysis modelled as a third cause" else "",
-           "\nsites in the pool: ", coalesce(k_by_adj$k_note[match(m, k_by_adj$marker)], "none"),
-           if (nrow(cnt)) sprintf("\nn = %s%s, deaths = %s%s (adjusted fit's sites)",
-                                  if (cnt$n_masked) "at least " else "", jm_fig_count(cnt$n),
-                                  if (cnt$d_masked) "at least " else "", jm_fig_count(cnt$d)) else "",
-           coalesce(left_out$note[match(m, left_out$marker)], ""))
-  }), pick$present)
-  n_sites <- n_distinct(site_rate$arm)
-  p <- draw_jm_main_figure(
-    trend, rate, markers = pick$present, right_label = right_label,
-    title = paste0("A smaller predicted lung, at the same VT/PBW, and organ-injury markers over ",
-                   sub("d$", "", panel), " days of ventilation: all sites pooled"),
+  pool_gap <- pooled$mean_gap %>% filter(exposure == "log_pfvc_sd") %>% primary_arm()
+  site_gap <- mg %>% filter(exposure == "log_pfvc_sd") %>% primary_arm()
+  pick <- jm_fig_markers(unique(pool_gap$marker))
+  if (!length(pick$present)) { message("pooled joint-model figure: no marker has a pooled mean gap"); return(invisible(NULL)) }
+  if (length(pick$missing)) message("pooled joint-model figure: no pooled mean gap for: ", paste(pick$missing, collapse = ", "))
+  gap_days <- paste0("days ", min(pool_gap$from_day), " to ", max(pool_gap$to_day))
+  # a site whose lung-size terms did not converge is left out of the pool and of the
+  # figure, and named under it
+  left_out <- site_gap %>% filter(marker %in% pick$present, !converged) %>%
+    distinct(marker, adjustment, site) %>% arrange(marker, adjustment, site)
+  adj_cols <- c(adjusted = "Adjusted", unadjusted = "Unadjusted")
+  # A log difference times 100 is a percentage difference to within a point here, and
+  # for the yes/no any-vasopressor sensitivity it is log-odds times 100.
+  d <- bind_rows(
+    site_gap %>% filter(converged) %>% transmute(marker, adjustment, site, estimate, lo, hi, converged),
+    pool_gap %>% transmute(marker, adjustment, site = POOLED_LABEL, k, estimate = pooled, lo, hi)) %>%
+    filter(marker %in% pick$present, adjustment %in% names(adj_cols)) %>%
+    mutate(column = factor(adj_cols[adjustment], levels = adj_cols)) %>%
+    toward_injury() %>%
+    mutate(across(c(estimate, lo, hi), ~ .x * 100))
+  n_sites <- n_distinct(d$site[d$site != POOLED_LABEL])
+  notes <- c(
+    if (length(missing_gap)) paste0("No mean-difference table (rerun 08 there; nothing is refitted): ",
+                                    paste(missing_gap, collapse = ", ")),
+    if (nrow(left_out)) paste0("Left out (lung-size R-hat > ", RHAT_GATE, "): ",
+                               paste(sprintf("%s, %s %s", left_out$site, gsub("\n.*", "", MARKER_LABELS[left_out$marker]),
+                                             left_out$adjustment), collapse = "; ")),
+    if (length(pick$missing)) paste0("No pooled estimate for: ",
+                                     paste(gsub("\n.*", "", JM_FIG_LABEL[pick$missing]), collapse = ", ")))
+  p <- draw_forest(d,
+    title = paste0("Organ-injury markers by predicted lung size at the same VT/PBW, joint model: mean difference over ", gap_days),
     subtitle = paste0(n_sites, " site", if (n_sites == 1) "" else "s",
-                      ", common-effect pool of each site's joint model (death and extubation modelled; dialysis too, for creatinine); ",
-                      "per 0.1 log units lower PFVC (about a 10% smaller predicted lung).",
-                      "\nA site enters a marker's pool only if its lung-size terms converged (R-hat <= ", RHAT_GATE, "); ",
-                      "the row's label names any site left out. Row counts are the ventilated cohorts', summed.",
-                      if (length(pick$missing)) paste0("\nNo pooled joint-model estimate for: ",
-                                                       paste(gsub("\n.*", "", JM_FIG_LABEL[pick$missing]), collapse = ", "),
-                                                       " (no site returned a converged fit)") else ""),
-    rate_title = paste0("Mean difference,\n", gap_days, ", by site"),
-    rate_subtitle = "each site in the pool; diamond = pooled;\nA averaged over those days (area / days)",
-    rate_y_label = paste0("mean difference toward injury,\n", gap_days, " (the row's scale)"),
-    p_subtitle = "pooled: pnorm(estimate / SE); dotted lines at 0.025 and 0.975",
-    unit_text = "per 0.1 log lower PFVC")
-  fig_size <- jm_fig_size(length(pick$present), nlevels(rate$arm))
+                      "; each site's joint model (death and extubation modelled; dialysis too, for creatinine)",
+                      "\nthe marker difference averaged over ", gap_days, ", in percent, 95% CI",
+                      "\nper 10% smaller predicted lung (0.1 log units of PFVC); injury to the right for every marker",
+                      "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; dashed line = null (0)",
+                      if (length(notes)) paste0("\n", paste(notes, collapse = "\n")) else ""),
+    x_label = paste0("% mean difference over ", gap_days, " toward injury, per 10% smaller predicted lung (95% CI)"))
   out <- ms_path(out_dir, "Figure 4")
-  ggsave(out, p, width = fig_size[["width"]], height = fig_size[["height"]], limitsize = FALSE)
+  ggsave(out, p, width = 11, height = forest_height(d) + 0.5 + 0.2 * length(notes), limitsize = FALSE)
   message("pooled joint-model figure (", paste(pick$present, collapse = ", "), ") -> ", out)
 }
 draw_pooled_jm_figure()
