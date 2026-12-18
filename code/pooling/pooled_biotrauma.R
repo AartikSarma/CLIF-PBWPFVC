@@ -594,7 +594,7 @@ draw_pooled_jm_figure <- function(jm_form_id = "pfvc", exposure_id = "log_pfvc_s
                    " at the same VT/PBW, joint model: mean difference over ", gap_days),
     subtitle = paste0(n_sites, " site", if (n_sites == 1) "" else "s",
                       "; each site's joint model (death and extubation modelled; dialysis too, for creatinine)",
-                      "\nthe marker difference averaged over ", gap_days, ", in percent, 95% CI",
+                      "\nthe marker difference averaged over ", gap_days, " at the same day-0 value (first 24 h after intubation), in percent, 95% CI",
                       if (jm_form_id == "pfvc") "\nper 10% smaller predicted lung (0.1 log units of PFVC); injury to the right for every marker"
                       else paste0("\nper 10% smaller predicted lung at age 25 (0.1 log units of GLI PFVC at the patient's sex, height and race, age fixed at 25)",
                                   "\nadjusted fits still include age, sex and race; injury to the right for every marker"),

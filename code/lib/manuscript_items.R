@@ -88,7 +88,9 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
         "units lower PFVC (about 10% smaller predicted lung) at a fixed PBW, toward injury; adjusted beside",
         "unadjusted. Points: sites; diamond: common-effect pooled estimate; 95% CIs. Site fits whose lung-size terms",
         "did not converge (R-hat > 1.1), and sites that returned no mean difference, are left out and named. The",
-        "any-vasopressor sensitivity analysis and the difference on each day are in Table S4."),
+        "any-vasopressor sensitivity analysis and the difference on each day are in Table S4.",
+        "Every fit adjusts for the marker's day-0 value (the first 24 h after intubation) and models days 1 to 7, so the",
+        "difference compares patients who started at the same day-0 value; a patient with no day-0 value leaves that fit."),
 
   "Table 5", "Main", "Table_5_injury_biomarkers_joint_model.csv", "pooling/manuscript_set.R (from estimates/biotrauma/pooled_biotrauma_mean_gap.csv)",
   "Injury biomarkers by predicted lung size: joint-model gap, pooled",
@@ -97,7 +99,9 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
         "1 to 7 (the injury summary; the difference on each day is in Table S4);",
         "full ventilated cohort, main model, x100 (for a log marker, about a % difference; any vasopressor: log-odds). Lower platelets and",
         "higher creatinine, vasopressor dose and OSI mean more injury. Pooled: common-effect meta-analysis of converged",
-        "site fits; k, sites pooled. Any vasopressor is in Table S4."),
+        "site fits; k, sites pooled. Any vasopressor is in Table S4.",
+        "Every fit adjusts for the marker's day-0 value (the first 24 h after intubation) and models days 1 to 7, so the",
+        "difference compares patients who started at the same day-0 value; a patient with no day-0 value leaves that fit."),
 
   # ---- supplement --------------------------------------------------------
   "Table S1", "Supplement", "Table_S1_cohort_ungated.csv", "pooling/manuscript_set.R (from each site's ungated/cross_sectional/table1_)",
@@ -136,7 +140,8 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
         "dialysis as a competing cause) and the longitudinal lung-size terms. Per 0.1 log units lower PFVC at a fixed",
         "PBW, x100. Rows with lung size 'PFVC at age 25' come from the opt-in joint models of Figure S4 (sites that",
         "ran them only), per 0.1 log units lower PFVC at age 25. Common-effect pooled estimate (95% CI), k, I2",
-        "(I-squared), and the REML random-effects estimate where k \u2265 3."),
+        "(I-squared), and the REML random-effects estimate where k \u2265 3. Every joint-model estimate here is at the",
+        "same day-0 marker value (the first 24 h after intubation), as in Figure 4."),
 
   "Figure S3", "Supplement", "Figure_S3_injury_slopes.pdf", "pooling/pooled_injury.R",
   "Injury slopes by PBW's error, with the no-support control as a negative control",
@@ -153,7 +158,8 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
         "unadjusted fits carry the sex, height and race contrasts only. The marker difference averaged over days 1 to",
         "7, in percent, per 10% smaller predicted lung at age 25 (0.1 log units), toward injury; points: sites;",
         "diamond: common-effect pooled estimate. Drawn from the sites that ran the opt-in step (08 --age25), which",
-        "are named; the estimates are in Table S4."),
+        "are named; the estimates are in Table S4. As in Figure 4, every fit adjusts for the marker's day-0 value",
+        "(the first 24 h after intubation), so the difference compares patients who started at the same day-0 value."),
 
   "Table S5", "Supplement", "Table_S5_injury_slopes.csv", "pooling/manuscript_set.R (from estimates/injury/)",
   "Injury slopes by PBW's error, pooled, with the negative control",
