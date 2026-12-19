@@ -18,6 +18,7 @@
 #   Table S2     lambda left after each adjustment (02 surrogate_identifiability_)
 #   Table S3     E-values (03 evalues_)
 #   Table S5, S6 the injury slopes and day-by-day changes (estimates/injury/)
+#   Table S8     slopes before and after intubation, with coverage (estimates/injury/)
 #
 # Every table goes through write_masked_csv (lib/masking.R). Sites are anonymised as
 # they are read ("Site A" = the largest cohort), and the script stops if a real site
@@ -399,6 +400,37 @@ if (!is.null(lag) && nrow(lag)) {
               `Common effect (95% CI)` = ci_text(pooled, lo, hi, 4), k, `I2` = i2_text(i2))
   write_item(s6, "Table S6")
 } else note("Table S6", "no pooled day-by-day table (estimates/injury/); run the injury step")
+
+# =============================================================================
+# Table S8: before and after intubation (script 09), with coverage
+# =============================================================================
+pp <- read_pooled(inj_dir, "pooled_prepost.csv")
+ppc <- read_pooled(inj_dir, "pooled_prepost_coverage.csv")
+if (!is.null(pp) && nrow(pp)) {
+  tot <- function(n, masked) if_else(is.na(n), paste0("masked at ", masked, " site(s)"),
+                                     paste0(n, if_else(masked > 0, paste0(" (", masked, " site(s) masked)"), "")))
+  cov_cols <- if (!is.null(ppc) && nrow(ppc)) ppc %>%
+    transmute(marker, `Ventilated patients` = n_ventilated_total, `With a period before intubation` = n_pre_total,
+              `With both periods` = n_both_total,
+              `Both, with a vasopressor before intubation` = if ("n_both_pre_nonzero_total" %in% names(ppc)) n_both_pre_nonzero_total else NA_real_) else
+    tibble(marker = character())
+  PP_PERIODS <- c("before intubation", "on the ventilator", "change at intubation")
+  s8 <- pp %>% mutate(marker = as.character(marker)) %>%
+    left_join(cov_cols %>% mutate(marker = as.character(marker)), by = "marker") %>%
+    mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))),
+           form = factor(form, c("twoterm_pfvc", "pfvc")), period = factor(period, PP_PERIODS),
+           adjustment = factor(adjustment, unique(c(JM_ARM_LEVELS, adjustment)))) %>%
+    arrange(marker, form, adjustment, period) %>%
+    transmute(Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Exposure = exposure,
+              Adjustment = coalesce(unname(JM_ARM_SHORT[as.character(adjustment)]), as.character(adjustment)),
+              Period = as.character(period),
+              `Per 10% smaller predicted lung (0.1 log units) x100, toward injury, common effect (95% CI)` =
+                ci_text(100 * effect_01, 100 * lo_01, 100 * hi_01, 2),
+              k, `I2` = i2_text(i2), `Patients in the model (summed)` = tot(n_total, n_sites_masked),
+              across(any_of(c("Ventilated patients", "With a period before intubation", "With both periods",
+                              "Both, with a vasopressor before intubation"))))
+  write_item(s8, "Table S8")
+} else note("Table S8", "no pooled before-and-after-intubation table (estimates/injury/pooled_prepost.csv); run 09 at the sites, then the injury step")
 
 # =============================================================================
 # The figures the other steps draw, and INDEX.md

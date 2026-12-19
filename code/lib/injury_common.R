@@ -271,3 +271,69 @@ analyse_aki <- function(patients, states) {
     })) %>% dplyr::mutate(vtpbw = if (v) "held" else "dropped")
   }))
 }
+
+# ---- Before and after intubation (09_pre_post_intubation.R) ---------------------------
+# The within-patient negative control. Lung size can act through strain only once the
+# ventilator is on, so it should not predict how a marker moves in the days before
+# intubation. Each ventilated patient's slope of the marker is read twice, in the pre
+# phase ([-PRE_DAYS, 0) days from the first invasive-ventilation record) and in the on
+# phase ([0, min(extubation, ON_DAYS))), within patient-phase as every design here is:
+#     slope = on * (severity + adjustment + exposure) + lv_on
+# so the exposure's coefficient is its pre-intubation gradient, and on:exposure is how
+# much the gradient changes at intubation (the estimate). Only patients with both phases
+# (two measurements at least MIN_SPAN_D apart in each) enter.
+# Exposures, as the joint models' two forms, both per log unit of a SMALLER predicted lung:
+#   twoterm_pfvc   ldisc = log(PBW / PFVC) beside log PBW (lpbw): at a fixed PBW
+#   pfvc           lsmall = -log PFVC (centred), with no PBW term: PFVC alone
+PREPOST_FORMS <- c(twoterm_pfvc = "ldisc", pfvc = "lsmall")
+PREPOST_FORM_LABELS <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
+PREPOST_ADJ <- c(severity = "", severity_age = "splines::ns(age10, 4)", severity_sex = "sex_category",
+                 severity_race = "race_category", severity_height = "splines::ns(height_cm, 3)")
+PREPOST_SEVERITY <- "sofa_z + sf_z"    # index SOFA and S/F, as the slopes of 06
+prepost_arms <- function(form) setdiff(names(PREPOST_ADJ), if (form != "pfvc") "severity_height")
+with_lsmall <- function(patients) {
+  lp <- log(patients$pfvc)
+  patients$lsmall <- -(lp - mean(lp[patients$vent == 1], na.rm = TRUE))
+  patients
+}
+# One marker, exposure form and adjustment: the gradient before intubation, on the
+# ventilator, and the change between them, each in the direction of injury (sign: the
+# marker's injury direction) per log unit of a smaller predicted lung.
+fit_prepost <- function(patients, panel, form, arm, family = "gaussian", sign = 1, vtpbw = TRUE) {
+  x <- PREPOST_FORMS[[form]]
+  expo <- if (form == "twoterm_pfvc") "lpbw + ldisc" else "lsmall"
+  rhs <- paste(c(PREPOST_SEVERITY, if (nzchar(PREPOST_ADJ[[arm]])) PREPOST_ADJ[[arm]], expo), collapse = " + ")
+  design <- tibble::tibble(design = paste(form, arm), arms = list("ventilated"), phases = list(c("pre", "on")),
+                           formula = paste0("~ on * (", rhs, ")", if (vtpbw) " + lv_on" else ""),
+                           target = paste0("on:", x), sign = 1, fails_if = "")
+  na <- tibble::tibble(form = form, adjustment = arm, n_patients = NA_integer_, n_obs = NA_integer_,
+                       period = c("before intubation", "on the ventilator", "change at intubation"),
+                       estimate = NA_real_, se = NA_real_)
+  prep <- tryCatch(prepare_design(design, patients, panel, raw = family == "poisson"), error = function(e) list(ok = FALSE))
+  if (!isTRUE(prep$ok)) { if (!is.null(prep$n_patients)) na$n_patients <- prep$n_patients; return(na) }
+  fit <- fit_coefs(prep, align_outcome(prep, panel), family)
+  na$n_patients <- prep$n_patients; na$n_obs <- prep$n_obs
+  if (is.null(fit)) return(na)
+  key <- sorted_term(names(fit$beta))
+  kx <- which(key == sorted_term(x)); kd <- which(key == sorted_term(design$target))
+  if (length(kx) != 1 || length(kd) != 1) return(na)
+  b <- fit$beta; V <- fit$V
+  na$estimate <- sign * c(b[[kx]], b[[kx]] + b[[kd]], b[[kd]])
+  na$se <- sqrt(c(V[kx, kx], V[kx, kx] + V[kd, kd] + 2 * V[kx, kd], V[kd, kd]))
+  na
+}
+# How many ventilated patients each marker can use: a pre phase (two values at least
+# MIN_SPAN_D apart before intubation), an on phase, both, and (vasopressor dose) a pre
+# phase with any dose above zero, the only pre phases its conditional model reads.
+prepost_coverage <- function(patients, panel, marker) {
+  v <- patients$id[patients$vent == 1]
+  p <- panel[panel$id %in% v, , drop = FALSE]
+  ids <- function(ph) unique(p$id[p$phase == ph])
+  pre <- ids("pre"); on <- ids("on")
+  pos_pre <- unique(p$id[p$phase == "pre" & p$y > 0])
+  tibble::tibble(marker = marker, n_ventilated = length(v), n_pre = length(pre), n_on = length(on),
+                 n_both = length(intersect(pre, on)),
+                 n_both_pre_nonzero = if (marker == "pressor_dose") length(intersect(intersect(pre, on), pos_pre)) else NA_integer_,
+                 n_pre_measurements = sum(p$phase == "pre"),
+                 pre_days = PRE_DAYS, on_days = ON_DAYS)
+}

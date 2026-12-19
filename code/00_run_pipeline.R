@@ -34,11 +34,14 @@
 #                                            days: VT/PBW x log PBW/PFVC (final/surrogate/)
 #   joint_model    08_injury_joint_model.R   one joint model per marker for informative
 #                                            dropout (hours; final/injury/)
+#   pre_post       09_pre_post_intubation.R  negative control: platelet, creatinine and
+#                                            vasopressor slopes before intubation against
+#                                            on the ventilator, by lung size (final/surrogate/)
 #   supplement     supplement/xsec_dp_vtpfvc_additive.R (both cohorts)
 #                  and xsec_vtpbw_gate_collider.R (final/supplement/); not run by default
 #
 # The default is every stage but the supplement. Name stages to run fewer, e.g.
-#   --stages size,vt,outcomes,mechanics,injury_slopes,injury_lag   (all but cohorts and JM)
+#   --stages size,vt,outcomes,mechanics,injury_slopes,injury_lag,pre_post   (all but cohorts and JM)
 #
 # Options:
 #   --stages a,b     the stages to run (above), or all (with the supplement)
@@ -144,7 +147,7 @@ parse_pipeline_args <- function(args) {
   }
   out
 }
-ALL_STAGES  <- c("cohorts", "size", "vt", "outcomes", "mechanics", "injury_slopes", "injury_lag", "joint_model", "supplement")
+ALL_STAGES  <- c("cohorts", "size", "vt", "outcomes", "mechanics", "injury_slopes", "injury_lag", "joint_model", "pre_post", "supplement")
 CORE_STAGES <- setdiff(ALL_STAGES, "supplement")
 cli_args <- parse_pipeline_args(commandArgs(trailingOnly = TRUE))
 take_flag <- function(name) { v <- isTRUE(cli_args[[name]]); cli_args[[name]] <<- NULL; v }
@@ -315,6 +318,7 @@ stage_steps <- list(
   injury_slopes = step("06_injury_slopes.R"),
   injury_lag    = step("07_injury_lag.R"),
   joint_model   = step("08_injury_joint_model.R"),
+  pre_post      = step("09_pre_post_intubation.R"),
   supplement    = rbind(step(c(SUPPLEMENT_BOTH, "supplement/xsec_vtpbw_gate_collider.R"), "1"),
                         step(SUPPLEMENT_BOTH, "0")))
 pipeline_steps <- do.call(rbind, stage_steps[stages])
@@ -364,8 +368,8 @@ if (!"cohorts" %in% stages) {
 # writes to it runs in this pass. Cleared just before its first writer runs:
 #   final/cross_sectional/ and final/ungated/cross_sectional/  before 03 (the vt stage),
 #     keeping the cohort build's own tables (attrition_log_*, dist_*)
-#   final/surrogate/   before 02, when size, outcomes, mechanics, injury_slopes and
-#     injury_lag all run (02, 04, 05, 06 and 07 write there)
+#   final/surrogate/   before 02, when size, outcomes, mechanics, injury_slopes,
+#     injury_lag and pre_post all run (02, 04, 05, 06, 07 and 09 write there)
 #   final/supplement/ and final/ungated/supplement/   before the supplement stage
 # final/injury/ is never cleared: the joint models cache their fits and write each
 # marker's tables whole (PBWPFVC_JM_REPLACE_TABLES=1). The control's own folder
@@ -383,7 +387,7 @@ clear_before <- list(
   "03_vt_pfvc_vs_vt_pbw.R" = function() clear_block(file.path(fr, c("cross_sectional", "ungated/cross_sectional")),
                                                      keep = "^(attrition_log_|dist_)"),
   "02_size_comparison.R" = function()
-    if (all(c("size", "outcomes", "mechanics", "injury_slopes", "injury_lag") %in% stages))
+    if (all(c("size", "outcomes", "mechanics", "injury_slopes", "injury_lag", "pre_post") %in% stages))
       clear_block(file.path(fr, "surrogate")),
   "supplement/xsec_dp_vtpfvc_additive.R" = function() clear_block(file.path(fr, c("supplement", "ungated/supplement"))))
 
