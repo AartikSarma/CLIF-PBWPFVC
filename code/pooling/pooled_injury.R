@@ -181,56 +181,75 @@ if (nrow(lag_tbl)) {
   write_pooled(pooled_lag, "pooled_injury_lag")
 }
 # --- 09: before and after intubation (the within-patient negative control) ----------
-pp <- read_site_table("prepost_")
-cov_tbl <- read_site_table("prepost_coverage_")
+# Two windows after intubation: matched (72 h, the primary) and to_day7 (sensitivity).
+# A site run before the windows were added returned only the day-7 window, unlabelled.
+PP_WINDOW_LABELS <- c(matched = "72 h before and 72 h after intubation (primary)",
+                      to_day7 = "72 h before intubation, to day 7 after (sensitivity)")
+with_window <- function(d) {
+  if (!nrow(d)) return(d)
+  if (!"window" %in% names(d)) d$window <- NA_character_
+  d %>% mutate(window = coalesce(window, "to_day7"), window_label = unname(PP_WINDOW_LABELS[window]))
+}
+pp <- with_window(read_site_table("prepost_"))
+cov_tbl <- with_window(read_site_table("prepost_coverage_"))
 if (nrow(cov_tbl)) {
   cov_cols <- intersect(c("n_ventilated", "n_pre", "n_on", "n_both", "n_both_pre_nonzero"), names(cov_tbl))
   cov_tbl <- cov_tbl %>% mutate(across(all_of(cov_cols), as.character))
-  pooled_cov <- cov_tbl %>% group_by(marker) %>%
+  pooled_cov <- cov_tbl %>% group_by(marker, window, window_label) %>%
     summarise(k_sites = n_distinct(site), across(all_of(cov_cols), ~ if (all(is.na(.x))) NA_real_ else count_total(.x), .names = "{.col}_total"),
               n_sites_masked = count_masked(n_both), .groups = "drop")
   write_pooled(pooled_cov, "pooled_prepost_coverage")
   # each site's own counts, for judging coverage site by site (already masked)
-  write_pooled(cov_tbl %>% select(site, marker, all_of(cov_cols), any_of(c("pre_days", "on_days"))), "prepost_coverage_by_site")
+  write_pooled(cov_tbl %>% select(site, marker, window, window_label, all_of(cov_cols), any_of(c("pre_days", "on_days"))),
+               "prepost_coverage_by_site")
 }
 if (nrow(pp)) {
   PP_PERIODS <- c("before intubation", "on the ventilator", "change at intubation")
-  counts <- pp %>% group_by(marker, form, exposure, adjustment, period) %>%
+  keys <- c("marker", "window", "window_label", "form", "exposure", "adjustment", "period")
+  counts <- pp %>% group_by(across(all_of(keys))) %>%
     summarise(n_total = count_total(n_patients), n_sites_masked = count_masked(n_patients), .groups = "drop")
-  pooled_pp <- pool_by(pp, marker, form, exposure, adjustment, period) %>%
-    left_join(counts, by = c("marker", "form", "exposure", "adjustment", "period")) %>%
+  pooled_pp <- pool_by(pp, across(all_of(keys))) %>%
+    left_join(counts, by = keys) %>%
     mutate(effect_01 = 0.1 * pooled, lo_01 = 0.1 * lo, hi_01 = 0.1 * hi,
            unit = "per 0.1 log units of a smaller predicted lung, toward injury")
   write_pooled(pooled_pp, "pooled_prepost")
 
-  # Figure S4: one page per exposure; markers by adjustment, the three periods in each
+  # Figure S4: one page per exposure; markers by adjustment, the three periods in each,
+  # the primary window in black and the day-7 sensitivity window in grey beside it
   PP_MARKERS <- c(platelets = "Platelets", creatinine = "Creatinine", pressor_dose = "Vasopressor dose",
                   pressor_any = "Any vasopressor")
   PP_ADJ <- c(severity = "Severity only", severity_age = "Severity + age", severity_sex = "Severity + sex",
               severity_race = "Severity + race", severity_height = "Severity + height")
+  WIN_SHORT <- c(matched = "72 h each side (primary)", to_day7 = "after: to day 7 (sensitivity)")
   pd_all <- pooled_pp %>% filter(is.finite(pooled), is.finite(se), marker %in% names(PP_MARKERS)) %>%
     mutate(est = 100 * effect_01, lo = 100 * lo_01, hi = 100 * hi_01,
            marker = factor(PP_MARKERS[marker], levels = PP_MARKERS),
            adjustment = factor(PP_ADJ[adjustment], levels = PP_ADJ),
-           period = factor(period, levels = rev(PP_PERIODS)))
+           period = factor(period, levels = rev(PP_PERIODS)),
+           window = factor(WIN_SHORT[window], levels = rev(WIN_SHORT)))
   PREPOST_TITLE <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
+  dodge <- position_dodge(width = 0.55)
   pages <- lapply(intersect(names(PREPOST_TITLE), unique(pd_all$form)), function(fm) {
     pd <- pd_all %>% filter(form == fm)
-    ggplot(pd, aes(est, period, xmin = lo, xmax = hi, shape = period == "change at intubation")) +
+    ggplot(pd, aes(est, period, xmin = lo, xmax = hi, colour = window, group = window,
+                   shape = period == "change at intubation")) +
       geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
-      geom_errorbarh(height = 0.2) + geom_point(size = 2.4, fill = "black") +
-      scale_shape_manual(values = c(`TRUE` = 23, `FALSE` = 16), guide = "none") +
+      geom_errorbarh(height = 0.2, position = dodge) + geom_point(aes(fill = window), size = 2.4, position = dodge) +
+      scale_shape_manual(values = c(`TRUE` = 23, `FALSE` = 21), guide = "none") +
+      scale_colour_manual(values = setNames(c("black", "grey60"), WIN_SHORT), breaks = WIN_SHORT, name = NULL) +
+      scale_fill_manual(values = setNames(c("black", "grey60"), WIN_SHORT), guide = "none") +
       facet_grid(marker ~ adjustment, scales = "free_x") +
       labs(title = paste0(PREPOST_TITLE[[fm]], ": marker slopes before intubation and on the ventilator, pooled"),
-           subtitle = paste0("each ventilated patient with measurements in both periods: the 3 days before intubation, and intubation to extubation or day 7\n",
+           subtitle = paste0("each ventilated patient with measurements in both periods: the 72 h before intubation, and the 72 h after (black; primary) ",
+                             "or to day 7 (grey; sensitivity), each to extubation if earlier\n",
                              "change in the daily slope (% per day; vasopressor dose: of its log mean) per 10% smaller predicted lung, toward injury, ",
                              "common effect, 95% CI; diamond = change at intubation\n",
                              "strain can act only on the ventilator: a gradient before intubation as large as the one after points to confounding"),
            x = "% per day toward injury, per 10% smaller predicted lung (95% CI)", y = NULL) +
-      theme_bw(base_size = 9) + theme(strip.background = element_rect(fill = "grey95"))
+      theme_bw(base_size = 9) + theme(strip.background = element_rect(fill = "grey95"), legend.position = "bottom")
   })
   if (length(pages)) {
-    pdf(ms_path(fig_dir, "Figure S4"), width = 3 + 2.4 * n_distinct(pd_all$adjustment), height = 1.6 + 1.5 * n_distinct(pd_all$marker))
+    pdf(ms_path(fig_dir, "Figure S4"), width = 3 + 2.4 * n_distinct(pd_all$adjustment), height = 2 + 1.7 * n_distinct(pd_all$marker))
     for (pg in pages) print(pg)
     invisible(dev.off())
     message("Figure S4: ", length(pages), " page(s) -> ", ms_path(fig_dir, "Figure S4"))

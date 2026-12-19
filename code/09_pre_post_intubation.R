@@ -17,13 +17,18 @@
 # with a flat pre-intubation gradient argues against confounding by age or frailty;
 # a pre-intubation gradient as large as the one on the ventilator argues for it.
 #
-# Windows (lib/causal_common.R): before = the 3 days (72 h) before the first invasive-
-# ventilation record of the stay (PBWPFVC_CAUSAL_PRE_DAYS); on = from that record to
-# extubation or day 7 (PBWPFVC_CAUSAL_ON_DAYS). Each phase needs two measurements at
-# least 6 h apart, and a patient enters only with both phases. 72 h is the library's
-# pre phase, wide enough to catch two routine daily labs before most ward
-# intubations; patients intubated in the ED or operating room soon after arrival have
-# no pre phase and drop out (the coverage table counts them).
+# Windows (lib/causal_common.R, lib/injury_common.R's PREPOST_WINDOWS): before = the 3
+# days (72 h) before the first invasive-ventilation record of the stay
+# (PBWPFVC_CAUSAL_PRE_DAYS). After, two windows, each ending at extubation if earlier:
+#   matched (primary)   the same 72 h after intubation, so both slopes cover stretches
+#                       of the same length (a 7-day slope averages the steep first
+#                       days with a later plateau or recovery and dilutes the gradient)
+#   to_day7 (sensitivity) to day 7 (PBWPFVC_CAUSAL_ON_DAYS), the window of 06 and 08
+# Each phase needs two measurements at least 6 h apart, and a patient enters only with
+# both phases. 72 h is the library's pre phase, wide enough to catch two routine daily
+# labs before most ward intubations; patients intubated in the ED or operating room
+# soon after arrival have no pre phase and drop out (the coverage table counts them,
+# per window).
 # Markers: platelets (fall), creatinine (rise), vasopressor dose (rise; the highest
 #   norepinephrine-equivalent rate in each 6 h bin, 0 when none, as 06). No OSI: it
 #   needs a ventilator. PBWPFVC_PREPOST_MARKERS overrides.
@@ -35,9 +40,9 @@
 #   its own slope before and on the ventilator.
 #
 # Outputs (final/surrogate/, masked when written: counts under min_cell_size read "<10"):
-#   prepost_<site>.csv            per marker, exposure, adjustment and period: the
+#   prepost_<site>.csv            per marker, window, exposure, adjustment and period: the
 #                                 gradient toward injury per log unit, its SE, patients
-#   prepost_coverage_<site>.csv   per marker: ventilated patients; with a pre phase, an
+#   prepost_coverage_<site>.csv   per marker and window: ventilated patients; with a pre phase, an
 #                                 on phase, both; (vasopressor dose) both with any dose
 #                                 before intubation, the only ones its model reads
 # Usage: uvr run code/09_pre_post_intubation.R
@@ -59,20 +64,25 @@ markers <- trimws(strsplit(Sys.getenv("PBWPFVC_PREPOST_MARKERS", "platelets,crea
 markers <- intersect(markers, c("platelets", "creatinine", "pressor_dose", "pressor_any"))   # markers with a pre-intubation record
 
 patients <- with_lsmall(as.data.frame(load_causal_patients(config)))
-message("pre_post [", site, "]: ", sum(patients$vent == 1), " ventilated patients; before = ", PRE_DAYS,
-        " days before intubation, on = to extubation or day ", ON_DAYS)
+message("pre_post [", site, "]: ", sum(patients$vent == 1), " ventilated patients; before = ", 24 * PRE_DAYS,
+        " h before intubation; after = ", 24 * PRE_DAYS, " h (primary) or to day ", ON_DAYS, " (sensitivity), each to extubation")
 
 rows <- list(); coverage <- list()
 for (m in markers) {
-  panel <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m)), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
-  if (is.null(panel) || !nrow(panel)) next
+  panel_all <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m)), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
+  if (is.null(panel_all) || !nrow(panel_all)) next
   sign <- INJURY_OUTCOMES$sign[INJURY_OUTCOMES$marker == m]
   family <- INJURY_OUTCOMES$family[INJURY_OUTCOMES$marker == m]
-  coverage[[m]] <- prepost_coverage(patients, panel, m)
-  message("  ", m, ": ", coverage[[m]]$n_both, " ventilated patients with measurements before and on the ventilator")
-  for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
-    rows[[length(rows) + 1]] <- fit_prepost(patients, panel, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>%
-      mutate(marker = m, .before = 1)
+  for (w in names(PREPOST_WINDOWS)) {
+    panel <- prepost_window_panel(panel_all, w)
+    coverage[[paste(m, w)]] <- prepost_coverage(patients, panel, m) %>%
+      mutate(window = w, window_label = prepost_window_label(w), on_days = PREPOST_WINDOWS[[w]], .after = marker)
+    message("  ", m, ", ", prepost_window_label(w), ": ", coverage[[paste(m, w)]]$n_both,
+            " ventilated patients with measurements in both periods")
+    for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
+      rows[[length(rows) + 1]] <- fit_prepost(patients, panel, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>%
+        mutate(marker = m, window = w, window_label = prepost_window_label(w), .before = 1)
+  }
 }
 res <- bind_rows(rows)
 if (nrow(res)) res <- res %>%
