@@ -12,9 +12,12 @@
 #   final/jm_mean_gap_{tag}.csv         the injury summary: the marker difference per SD
 #       of log PFVC averaged over trajectory days 1 to H (the area under the
 #       difference-by-day curve divided by its length), from the same posterior draws,
-#       so its interval is exact. Each trajectory starts on day 1 (day 0 is the
-#       baseline), so day 0 is not in the average. With the lung-size term linear in
-#       time it is the level plus the rate times the mean day (4 on a 7-day panel); it
+#       so its interval is exact. Since Dec 22 it is the CHANGE in that difference
+#       since day 0 (day 0 is the first outcome row, joint_model/fit.R): with the
+#       lung-size term linear in time, the rate times the mean day (4 on a 7-day
+#       panel). The difference already there on day 0, which ventilation cannot
+#       explain, is beside it (day0_estimate, day0_lo, day0_hi). In the free form
+#       (PBWPFVC_JM_BASELINE=free) it is the level plus the rate times the mean day. It
 #       replaces the rate per day as the figures' summary (Dec 17), the rate staying in
 #       jm_estimates_ and jm_lme_check_
 #   final/jm_movement_{tag}.csv         the observed mean change from baseline by
@@ -54,7 +57,7 @@
 #   PBWPFVC_JM_SF_BAND     "lo,hi": the index SF band (the hypoxemic control; default none)
 #   PBWPFVC_JM_NO_LAGS     1 = the fit without the previous-day SF and pressor terms (default 0)
 #   PBWPFVC_JM_GRID, PBWPFVC_JM_HORIZON   grid and window (default daily, 7 days)
-#   PBWPFVC_JM_BASELINE    baseline form (default free)
+#   PBWPFVC_JM_BASELINE    baseline form (default outcome)
 # The restrictions, grid and window are read through lib/biotrauma_grid.R, which builds
 # the tag from them (day0_, sevstd_, sf<lo>to<hi>_, nolag_, nodose_, in that order).
 # PBWPFVC_VTPBW_GATE=0 (the ungated cohort) changes the folder, final/ungated/, not the tag.
@@ -83,7 +86,8 @@ source(here("code", "lib", "masking.R"))   # every exported table is masked
 write_csv <- function(x, file, ...) write_masked_csv(x, file, site_min_cell(config), extra_counts = JM_EXTRA_COUNTS)
 JM_EXTRA_COUNTS <- c("patient_days", "nonpositive_set_missing", "esrd_censored_day0", "rrt_before_index", "rrt_within_horizon",
                      "creatinine_days_removed_rrt", "lag_missing_rows", "plateau_subset_ge2")   # JM_GRID, STEP, JM_HORIZON, N_PERIODS, h_suffix
-BASELINE_FORM <- Sys.getenv("PBWPFVC_JM_BASELINE", "free")
+BASELINE_FORM <- Sys.getenv("PBWPFVC_JM_BASELINE", "outcome")
+DAY0_OUTCOME  <- BASELINE_FORM == "outcome"
 MOD_FORM      <- Sys.getenv("PBWPFVC_JM_MODIFIER", "pfvc")   # figure 4
 # RRT as a third competing cause (creatinine only): its own tables and its own
 # bundles, so the two-cause primary is never overwritten by the sensitivity
@@ -91,7 +95,7 @@ RRT_EVENT     <- identical(Sys.getenv("PBWPFVC_JM_RRT_EVENT", "0"), "1")
 stopifnot(MOD_FORM %in% c("disc", "saturated", "none", "pfvc", "disc_level", "channels", "vtpfvc", "pfvc_dose", "pfvc25", "disc25_level",
                         "twoterm_pfvc"))   # twoterm_pfvc: log PBW/PFVC (ldisc_sd) at a fixed PBW
 out_tag  <- paste0(if (RRT_EVENT) "rrtcause_" else "", restrict_tag,
-                   if (BASELINE_FORM == "offset") "offset_" else "",
+                   if (BASELINE_FORM != "outcome") paste0(BASELINE_FORM, "_") else "",
                    if (MOD_FORM != "disc") paste0(MOD_FORM, "_") else "",
                    h_suffix, "_", site_name)
 N_DRAWS <- 1000L
@@ -179,7 +183,10 @@ level_rows <- list(); movement_rows <- list(); lme_check_rows <- list(); gap_row
 # The contrast there is the level term alone, which is an extrapolation: no
 # marker row exists at day 0 (the day-0 value is the baseline, and each trajectory
 # starts on day 1), so read it as the model's anchor, not as data.
-LEVEL_HOURS <- sort(unique(c(0, seq(24, floor(JM_HORIZON) * 24, by = 24), JM_HORIZON * 24)))
+# With day 0 as an outcome the contrast is the change since day 0, which is 0 at t = 0
+# by definition, so that row is left out.
+LEVEL_HOURS <- sort(unique(c(if (!DAY0_OUTCOME) 0, seq(24, floor(JM_HORIZON) * 24, by = 24), JM_HORIZON * 24)))
+CONTRAST_REFERENCE <- if (DAY0_OUTCOME) "change since day 0" else "same day-0 value"
 # The injury summary (jm_mean_gap_): the difference averaged over trajectory days 1 to
 # H, the days that hold marker rows. The average of the daily contrasts is the area
 # under the difference-by-day curve over those days divided by their number; it reads
@@ -235,7 +242,7 @@ for (i in seq_len(nrow(usable))) {
   #      that they are equal (equal = lung size is the operative quantity).
   contrast_draws <- function(ex, hh) {
     tcol <- intersect(c(paste0(ex, ":vent_day"), paste0("vent_day:", ex)), colnames(draws))   # R orders the pair by appearance
-    draws[, ex] + (if (length(tcol)) draws[, tcol[1]] else 0) * hh / 24
+    (if (DAY0_OUTCOME) 0 else draws[, ex]) + (if (length(tcol)) draws[, tcol[1]] else 0) * hh / 24
   }
   for (hh in LEVEL_HOURS[LEVEL_HOURS <= JM_HORIZON * 24]) {
     exs <- intersect(c("log_pfvc_sd", "ldisc_sd", "log_pfvc25_sd", "ldisc25_sd", "vtpfvc_c", CHANNELS), colnames(draws))
@@ -266,6 +273,10 @@ for (i in seq_len(nrow(usable))) {
       summary = GAP_TERM, from_day = min(GAP_DAYS), to_day = max(GAP_DAYS),
       estimate = mean(v), lo = quantile(v, 0.025), hi = quantile(v, 0.975),
       p_gt0 = mean(v > 0), per_sd_marker = if (binary) NA_real_ else mean(v) / sd_log_y,
+      reference = CONTRAST_REFERENCE,
+      day0_estimate = if (DAY0_OUTCOME) mean(draws[, ex]) else NA_real_,
+      day0_lo = if (DAY0_OUTCOME) quantile(draws[, ex], 0.025) else NA_real_,
+      day0_hi = if (DAY0_OUTCOME) quantile(draws[, ex], 0.975) else NA_real_,
       unit = if (ex %in% CHANNELS) "per log unit of the piece" else if (ex == "vtpfvc_c") "per point of VT/PFVC (% of predicted FVC)" else "per SD of the exposure",
       scale = if (binary) "log-odds of any pressor" else "log marker",
       n_patients = u$n_patients, n_deaths = u$n_deaths,
@@ -298,7 +309,7 @@ for (i in seq_len(nrow(usable))) {
       for (tm in c(ex, rate, if (gap_ok) "gap")) {
         if (tm == "gap") {
           gap_terms <- c(ex, head(rate, 1))
-          w <- setNames(c(1, rep(mean(GAP_DAYS), length(gap_terms) - 1)), gap_terms)
+          w <- setNames(c(if (DAY0_OUTCOME) 0 else 1, rep(mean(GAP_DAYS), length(gap_terms) - 1)), gap_terms)
           v <- as.vector(draws[, names(w), drop = FALSE] %*% w)
           lme_est <- sum(w * fe[names(w)])
           lme_se  <- sqrt(as.numeric(t(w) %*% as.matrix(fe_v[names(w), names(w)]) %*% w))
@@ -362,7 +373,7 @@ if (nrow(mean_gap)) {
                         mutate(across(where(is.numeric), ~ signif(., 3)))), row.names = FALSE)
 }
 if (nrow(movement)) report_write(movement, "movement")
-lme_check <- bind_rows(lme_check_rows) %>% mutate(grid = JM_GRID, horizon_days = JM_HORIZON, site = site_name)
+lme_check <- bind_rows(lme_check_rows) %>% mutate(grid = JM_GRID, horizon_days = JM_HORIZON, baseline_form = BASELINE_FORM, site = site_name)
 if (nrow(lme_check)) {
   report_write(lme_check, "lme_check")
   message("--- the size terms with and without the death correction (joint model against the LME alone)")

@@ -17,6 +17,18 @@
 # with a flat pre-intubation gradient argues against confounding by age or frailty;
 # a pre-intubation gradient as large as the one on the ventilator argues for it.
 #
+# Two additions answer what that contrast alone cannot (lib/injury_common.R):
+#   the day-by-day profile   the lung-size gap on each day from 3 days before to 7 days
+#       after intubation, against the last 24 h before it, with a test that the days
+#       before are flat. It needs one measurement in each period, not two, so it reads
+#       more patients.
+#   the comparison event     an illness that steepens at intubation would steepen the
+#       gradient without any strain. Hypoxemic patients who start high-flow oxygen or
+#       non-invasive ventilation and are never intubated also worsen, with no set tidal
+#       volume. The estimate is the change at intubation minus the change at that event.
+# Every estimate carries mde80, the smallest true effect it would find with 80% power: a
+# "flat" pre-intubation gradient rules out only gradients larger than that.
+#
 # Windows (lib/causal_common.R): before = the 3 days (72 h) before the first invasive-
 # ventilation record of the stay (PBWPFVC_CAUSAL_PRE_DAYS); on = from that record to
 # extubation or day 7 (PBWPFVC_CAUSAL_ON_DAYS). Each phase needs two measurements at
@@ -40,6 +52,15 @@
 #   prepost_coverage_<site>.csv   per marker: ventilated patients; with a pre phase, an
 #                                 on phase, both; (vasopressor dose) both with any dose
 #                                 before intubation, the only ones its model reads
+#   prepost_profile_<site>.csv    per marker, exposure, adjustment and day: the gap against
+#                                 the last 24 h before intubation; the mean over days 0 to 6;
+#                                 the test of the days before
+#   prepost_comparison_<site>.csv the change at intubation, the change at HFNC or NIV in the
+#                                 never-intubated, and their difference (S/F as severity),
+#                                 as slopes and as the profiles' mean gaps. "difference in
+#                                 mean gaps" is the design's main estimate: it cancels an
+#                                 illness gradient common to both groups and reads the most
+#                                 patients (code/dev/rigor_prepost_sim.R)
 # Usage: uvr run code/09_pre_post_intubation.R
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(purrr); library(arrow) })
@@ -62,7 +83,12 @@ patients <- with_lsmall(as.data.frame(load_causal_patients(config)))
 message("pre_post [", site, "]: ", sum(patients$vent == 1), " ventilated patients; before = ", PRE_DAYS,
         " days before intubation, on = to extubation or day ", ON_DAYS)
 
-rows <- list(); coverage <- list()
+comparison <- tryCatch(load_comparison_event(config, patients[patients$vent == 1, ]),
+                       error = function(e) { message("  comparison event left out: ", conditionMessage(e)); NULL })
+both <- if (!is.null(comparison) && nrow(comparison)) with_comparison_event(patients, comparison) else NULL
+if (!is.null(both)) message("  comparison event: ", sum(both$vent == 0), " never-intubated hypoxemic patients starting HFNC or NIV")
+
+rows <- list(); coverage <- list(); profile <- list(); contrast <- list()
 for (m in markers) {
   panel <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m)), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
   if (is.null(panel) || !nrow(panel)) next
@@ -73,12 +99,28 @@ for (m in markers) {
   for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
     rows[[length(rows) + 1]] <- fit_prepost(patients, panel, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>%
       mutate(marker = m, .before = 1)
+  # the profile keeps patients with a single measurement in a period
+  loose <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m, complete = FALSE)), error = function(e) NULL)
+  if (!is.null(loose)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
+    profile[[length(profile) + 1]] <- fit_prepost_profile(patients, loose, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
+  if (!is.null(both)) {
+    pl <- tryCatch(as.data.frame(load_injury_outcome(config, both, m, complete = FALSE)), error = function(e) NULL)
+    if (!is.null(pl)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
+      contrast[[length(contrast) + 1]] <- fit_profile_comparison(both, pl, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
+    pb <- tryCatch(as.data.frame(load_injury_outcome(config, both, m)), error = function(e) { message("  ", m, ", comparison: ", conditionMessage(e)); NULL })
+    if (!is.null(pb)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
+      contrast[[length(contrast) + 1]] <- fit_prepost_comparison(both, pb, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
+  }
 }
-res <- bind_rows(rows)
-if (nrow(res)) res <- res %>%
+SLOPE_UNIT <- "per 0.1 log units of a smaller predicted lung, toward injury; slope of the log marker per day (vasopressor dose: of its log mean)"
+GAP_UNIT <- "per 0.1 log units of a smaller predicted lung, toward injury; log marker against the last 24 h before intubation (vasopressor dose: its log mean)"
+finish <- function(d, unit) if (!nrow(d)) d else d %>%
   mutate(exposure = PREPOST_FORM_LABELS[form], .after = form) %>%
   mutate(effect_01 = 0.1 * estimate, lo_01 = 0.1 * (estimate - 1.96 * se), hi_01 = 0.1 * (estimate + 1.96 * se),
-         unit = "per 0.1 log units of a smaller predicted lung, toward injury; slope of the log marker per day (vasopressor dose: of its log mean)")
-write_out(res, "")
+         mde80_01 = 0.1 * mde80(se), unit = unit)
+write_out(finish(bind_rows(rows), SLOPE_UNIT), "")
+if (length(profile)) write_out(finish(bind_rows(profile), GAP_UNIT), "_profile")
+if (length(contrast)) write_out(finish(bind_rows(contrast), SLOPE_UNIT) %>%
+                                  mutate(unit = if_else(grepl("mean gap", quantity), GAP_UNIT, SLOPE_UNIT)), "_comparison")
 write_out(bind_rows(coverage), "_coverage")
 message("pre_post [", site, "]: done in ", round(as.numeric(difftime(Sys.time(), t_start, units = "mins")), 1), " min -> ", out_dir)

@@ -56,7 +56,7 @@ for (i in seq_along(sites)) {
            lo = estimate - 1.96 * sd, hi = estimate + 1.96 * sd, p_gt0 = pnorm(estimate / sd),
            per_sd_marker = NA_real_, unit = "per SD of the exposure", p_equal = NA_real_, scale = "log marker",
            rhat_gate = size_rhat <= 1.1, size_terms_rhat = size_rhat, association_rhat = hazard_rhat,
-           grid = "daily", horizon_days = 7, baseline_form = "free", site = site) %>%
+           grid = "daily", horizon_days = 7, baseline_form = "outcome", site = site) %>%
     select(marker, model, adjustment, exposure, horizon_h, estimate, lo, hi, p_gt0, per_sd_marker, unit, p_equal, scale,
            n_patients, n_deaths, rhat_gate, size_terms_rhat, hazard_rhat, association_rhat, grid, horizon_days, baseline_form, site)
   # the injury summary, as joint_model/report.R writes it: the contrast averaged over
@@ -67,7 +67,7 @@ for (i in seq_along(sites)) {
            lo = estimate - 1.96 * sd, hi = estimate + 1.96 * sd, p_gt0 = pnorm(estimate / sd),
            per_sd_marker = NA_real_, unit = "per SD of the exposure", scale = "log marker",
            rhat_gate = size_rhat <= 1.1, size_terms_rhat = size_rhat, association_rhat = hazard_rhat,
-           grid = "daily", horizon_days = 7, baseline_form = "free", site = site) %>%
+           grid = "daily", horizon_days = 7, baseline_form = "outcome", site = site) %>%
     select(marker, model, adjustment, exposure, summary, from_day, to_day, estimate, lo, hi, p_gt0, per_sd_marker, unit,
            scale, n_patients, n_deaths, rhat_gate, size_terms_rhat, hazard_rhat, association_rhat, grid, horizon_days,
            baseline_form, site)

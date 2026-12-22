@@ -116,7 +116,7 @@ pooled_table <- function(label, channel_, models, adj_keep = c("none", "age", "s
   readr::read_csv(f, show_col_types = FALSE) %>% filter(channel == channel_, model %in% models, adjustment %in% adj_keep,
                                                        term != "gamma (lambda at fixed PBW)") %>%
     transmute(model, alt = lab[alt], adjustment, term = sub(" .*", "", term),
-              cell = sprintf("%.2f (%.2f, %.2f)%s", ce, ce_lo, ce_hi, ifelse(!is.na(I2) & I2 > 50, sprintf(" I2=%.0f%%", I2), ""))) %>%
+              cell = sprintf("%.2f (%.2f, %.2f)%s", pooled, lo, hi, ifelse(!is.na(i2) & i2 > 50, sprintf(" I2=%.0f%%", i2), ""))) %>%
     pivot_wider(names_from = term, values_from = cell) %>% arrange(model, factor(alt, levels = lab), adjustment)
 }
 pool_fig <- function(label) {
@@ -129,7 +129,7 @@ pool_fig <- function(label) {
 md <- c(md, "## 3. Compliance (primary mechanics channel)", "",
         "log Crs on log PBW and log alt, conditioned on log VT (Crs = VT/dP, so without log VT the fit is coupled to the dosing rule), PEEP, severity (z log S/F) and a BMI spline.", "")
 for (p in pools) { t <- pooled_table(p, "compliance", "primary (given log VT)")
-  if (!is.null(t)) md <- c(md, sprintf("**Table 4 (%s, pooled common effect, 95%% CI; I2 shown when > 50%%).**", p), "", kable(t), "") }
+  if (!is.null(t)) md <- c(md, sprintf("**Table 4 (%s, pooled estimate, 95%% CI: random effects from three datasets up; I2 shown when > 50%%).**", p), "", kable(t), "") }
 for (p in pools) { t <- pooled_table(p, "compliance", c("naive (coupled)", "healthier lungs (PEEP<=8, SF top third)"), c("none", "age"))
   if (!is.null(t)) md <- c(md, sprintf("**Table 4b (%s, pooled).** The naive model without log VT, and the healthier-lung stratum.", p), "", kable(t), "") }
 for (s in sites[1]) for (nm in c("fig3_compliance", "fig4_compliance_calibration")) { f <- fig(s, nm); if (!is.null(f)) md <- c(md, sprintf("![%s %s](%s)", nm, s, f), "") }
@@ -189,12 +189,12 @@ if (length(truths)) {
     f <- file.path(root, "All sites", "surrogate", t, paste0("surrogate_pooled_", t, ".csv"))
     if (file.exists(f)) readr::read_csv(f, show_col_types = FALSE) %>% mutate(truth = t) else NULL }))
   md <- c(md, "## 8. Different planted truths (synthetic only)", "",
-          "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (common effect), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). PBW is the biased surrogate in every world and is never the truth. The analysis alternative that is the truth should read 0 / 1 (mechanics); a different alternative shows how far it misses.", "")
+          "The same three sites, each built once per planted truth (true lung size = that size x lognormal noise). Pooled (random effects), no adjustment. Each cell: b1 (log PBW) / b2 (log alternative). PBW is the biased surrogate in every world and is never the truth. The analysis alternative that is the truth should read 0 / 1 (mechanics); a different alternative shows how far it misses.", "")
   if (nrow(pt)) md <- c(md, "**Table 10a.**", "",
     kable(pt %>% filter(adjustment == "none", model %in% c("primary (given log VT)", "all minimal support"),
                         term %in% c("b1 (log PBW)", "b2 (log alternative)")) %>%
-            mutate(term = ifelse(grepl("^b1", term), "b1", "b2")) %>% select(truth, model, alt, term, ce) %>%
-            pivot_wider(names_from = term, values_from = ce) %>%
+            mutate(term = ifelse(grepl("^b1", term), "b1", "b2")) %>% select(truth, model, alt, term, pooled) %>%
+            pivot_wider(names_from = term, values_from = pooled) %>%
             mutate(cell = sprintf("%.2f / %.2f", b1, b2), alt = lab[alt], truth = lab[truth]) %>% select(truth, model, alt, cell) %>%
             pivot_wider(names_from = alt, values_from = cell) %>% select(truth, model, any_of(unname(lab))) %>%
             arrange(model, match(truth, lab))), "")

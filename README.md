@@ -268,7 +268,7 @@ checked, and the command prints which sites each step uses, which folders it ski
 and why (no `surrogate/` folder, a block one folder too deep, a missing table). It then
 runs `surrogate_pool.R` (needs two or more sites), `surrogate_report.R`,
 `pooled_biotrauma.R`, `pooled_injury.R` (the 06 slopes, their ventilated-minus-control
-contrast, and the 07 day-by-day changes), `pooled_displays.R` and `manuscript_set.R` in that
+contrast, the 07 day-by-day changes, and 09's before-and-after-intubation tables), `pooled_displays.R` and `manuscript_set.R` in that
 order. `All sites/` then holds the manuscript set, numbered (`Figure_1_...pdf`,
 `Table_1_...csv`, ..., `Figure_S1_...`, `Table_S1_...`), and `INDEX.md`, which gives each
 item's title, caption-ready legend and the script that makes it, and lists any file an
@@ -290,6 +290,29 @@ masked (`<10`) are read as text: the pooled VT/PFVC histograms count a masked bi
 and give the share over the target as a range, and a site group too small to release
 its moments is left out of the pooled variance decomposition.
 `pooled_estimates.R` is kept local and gitignored.
+
+Every pooled estimate follows one rule (`code/lib/pool_effects.R`): random effects from three
+datasets up, with the prediction interval and the common effect beside it; with two, the
+average of those two datasets, labelled as that.
+
+**Sites that returned only the VT/PFVC against VT/PBW analysis (03).** Their returned tables
+need one update: `evalues_<site>.csv` held the wrong "linear age" column (Table S3). Each reruns
+
+```bash
+uvr run code/00_run_pipeline.R -- --stages cohorts,vt
+```
+
+(the same command in PowerShell) and returns `cross_sectional/` and `ungated/`. The
+coordinator pools those alone with the `manuscript` step, which makes Tables 1, 3, S1 and S3
+and names the items it could not make:
+
+```bash
+PBWPFVC_RESULTS_ROOT=/path/to/results PBWPFVC_POOL_STEPS=manuscript uvr run code/pooling/run_pooling.R
+```
+
+```powershell
+$env:PBWPFVC_RESULTS_ROOT = "C:/path/to/results"; $env:PBWPFVC_POOL_STEPS = "manuscript"; uvr run code/pooling/run_pooling.R
+```
 
 ### Archive
 

@@ -11,7 +11,7 @@
 #   Table 1, S1  cohort characteristics (03 table1_, gated and ungated)
 #   Table 2      PBW's error by subgroup (02 surrogate_distribution_)
 #   Table 3      VT/PFVC and VT/PBW with mortality and VFDs (03 regression_results_long_,
-#                each site's estimates and their common-effect pool)
+#                each site's estimates and their pool)
 #   Table 4, S7  PBW's error with mortality, compliance and PSV (surrogate_pooled_<label>.csv)
 #   Figure 3     the same, by site and pooled (04, 05 surrogate_ tables)
 #   Table 5, S4  the joint models (estimates/biotrauma/)
@@ -19,6 +19,7 @@
 #   Table S3     E-values (03 evalues_)
 #   Table S5, S6 the injury slopes and day-by-day changes (estimates/injury/)
 #   Table S8     slopes before and after intubation, with coverage (estimates/injury/)
+#   Table S9     the day-by-day gap around intubation and the comparison event
 #
 # Every table goes through write_masked_csv (lib/masking.R). Sites are anonymised as
 # they are read ("Site A" = the largest cohort), and the script stops if a real site
@@ -98,16 +99,13 @@ count_text <- function(x) {
   if (masked && tot == 0) "masked" else paste0(if (masked) "\u2265" else "", tot)
 }
 
-# The common-effect pool of one set of site estimates (as the other pooling steps).
-pool_ce <- function(y, se) {
-  ok <- is.finite(y) & is.finite(se) & se > 0; y <- y[ok]; se <- se[ok]
-  k <- length(y)
-  if (!k) return(tibble(k = 0L, est = NA_real_, lo = NA_real_, hi = NA_real_, i2 = NA_real_))
-  if (k == 1) return(tibble(k = 1L, est = y, lo = y - 1.96 * se, hi = y + 1.96 * se, i2 = NA_real_))
-  fe <- rma(yi = y, sei = se, method = "EE")
-  re <- tryCatch(rma(yi = y, sei = se, method = "REML"), error = function(e) NULL)
-  tibble(k = k, est = as.numeric(fe$b), lo = fe$ci.lb, hi = fe$ci.ub, i2 = if (is.null(re)) NA_real_ else re$I2)
-}
+# One pooling rule for every table (lib/pool_effects.R): random effects from three
+# datasets up; with two, the average of those two. The column head says "Pooled", and the
+# Pooling column says which it is.
+source(file.path("code", "lib", "pool_effects.R"))
+pooling_text <- function(k) case_when(is.na(k) | k == 0 ~ "", k >= MIN_K_RANDOM ~ "random effects", k == 2 ~ "average of 2 datasets", TRUE ~ "single dataset")
+# a second interval only where it adds something
+ci_if <- function(show, est, lo, hi, ...) if_else(show & is.finite(est), ci_text(est, lo, hi, ...), "")
 
 # Write one numbered table through the masking rule, after checking no real site name.
 write_item <- function(d, id) {
@@ -189,8 +187,10 @@ if (nrow(reg)) {
     select(all_of(key), site, cell) %>% pivot_wider(names_from = site, values_from = cell)
   pooled <- reg %>% group_by(across(all_of(key))) %>%
     group_modify(function(g, k) {
-      p <- pool_ce(g$y, g$se); r <- g$ratio[1]
-      tibble(Pooled = if (r) ci_text(exp(p$est), exp(p$lo), exp(p$hi)) else ci_text(p$est, p$lo, p$hi),
+      p <- pool_effects(g$y, g$se); r <- g$ratio[1]; f <- if (r) exp else identity
+      tibble(Pooled = ci_text(f(p$pooled), f(p$lo), f(p$hi)), Pooling = pooling_text(p$k),
+             Prediction = ci_if(p$k >= MIN_K_RANDOM, f(p$pooled), f(p$pi_lo), f(p$pi_hi)),
+             Common = ci_if(p$k >= MIN_K_RANDOM, f(p$ce_pooled), f(p$ce_lo), f(p$ce_hi)),
              k = p$k, `I2` = i2_text(p$i2), scale = if (r) paste(g$estimate_type[1], "per unit") else "difference per unit")
     }) %>% ungroup()
   spec_order <- c("VT/PFVC", "VT/PBW", "VT/PFVC + VT/PBW")
@@ -202,7 +202,8 @@ if (nrow(reg)) {
     arrange(analysis, adjustment, model_spec, term) %>%
     transmute(Outcome = as.character(analysis), Scale = scale, Adjustment = coalesce(ADJ[as.character(adjustment)], as.character(adjustment)),
               Model = as.character(model_spec), Exposure = EXPOSURE[as.character(term)],
-              across(any_of(SITE_LABELS)), `Pooled (95% CI)` = Pooled, k, `I2`)
+              across(any_of(SITE_LABELS)), `Pooled (95% CI)` = Pooled, Pooling, k, `I2`,
+              `Pooled (95% prediction interval)` = Prediction, `Sensitivity: common effect (95% CI)` = Common)
   write_item(t3, "Table 3")
 } else note("Table 3", "no site returned cross_sectional/regression_results_long_")
 
@@ -218,17 +219,18 @@ show_scale <- function(channel, x) if_else(channel == "mortality", exp(0.1 * x),
 sp <- read_pooled(root, POOLED_FOLDER, "surrogate", label, paste0("surrogate_pooled_", label, ".csv"))
 if (!is.null(sp)) {
   g <- sp %>% filter(term == "gamma (lambda at fixed PBW)", alt == "pfvc") %>%
-    mutate(est = show_scale(channel, ce), lo = show_scale(channel, ce_lo), hi = show_scale(channel, ce_hi),
-           re_est = show_scale(channel, re), re_l = show_scale(channel, re_lo), re_h = show_scale(channel, re_hi),
+    mutate(est = show_scale(channel, pooled), lo = show_scale(channel, lo), hi = show_scale(channel, hi),
+           ce_est = show_scale(channel, ce_pooled), ce_l = show_scale(channel, ce_lo), ce_h = show_scale(channel, ce_hi),
+           pi_l = show_scale(channel, pi_lo), pi_h = show_scale(channel, pi_hi),
            primary = model == PRIMARY[channel],
            adjustment = factor(adjustment, unique(c(ADJ_ORDER, adjustment))),
            channel = factor(channel, unique(c(names(CHANNEL), channel))))
   surrogate_table <- function(d, with_model) d %>% arrange(channel, model, adjustment) %>%
     transmute(Outcome = coalesce(CHANNEL[as.character(channel)], as.character(channel)),
               Model = model, Adjustment = if_else(adjustment == "none", "Unadjusted", paste("Adjusted for", adjustment)),
-              k, `Per 0.1 log units of lambda, common effect (95% CI)` = ci_text(est, lo, hi),
-              `I2` = i2_text(I2),
-              `Random effects (95% CI)` = if_else(k >= 3, ci_text(re_est, re_l, re_h), "")) %>%
+              k, `Per 0.1 log units of lambda, pooled (95% CI)` = ci_text(est, lo, hi), Pooling = pooling_text(k),
+              `I2` = i2_text(i2), `Pooled (95% prediction interval)` = ci_if(k >= MIN_K_RANDOM, est, pi_l, pi_h),
+              `Sensitivity: common effect (95% CI)` = ci_if(k >= MIN_K_RANDOM, ce_est, ce_l, ce_h)) %>%
     { if (with_model) . else select(., -Model) }
   if (any(g$primary)) write_item(surrogate_table(filter(g, primary), FALSE), "Table 4") else note("Table 4", "no pooled primary model")
   if (any(!g$primary)) write_item(surrogate_table(filter(g, !primary), TRUE), "Table S7") else note("Table S7", "no sensitivity model pooled")
@@ -249,7 +251,7 @@ if (!is.null(sp)) {
       site_forest_panel(fd %>% filter(channel == ch) %>% transmute(site = as.character(who), estimate = est, lo, hi),
                         SITE_LABELS, F3_TITLE[[ch]], F3_X[[ch]], null = if (ch == "mortality") 1 else 0))
     p3 <- patchwork::wrap_plots(panels, nrow = 1) +
-      patchwork::plot_annotation(caption = "Per 0.1 log units of lambda = log(PBW/PFVC) at a fixed PBW, unadjusted; 95% CI; diamond: common-effect pooled estimate")
+      patchwork::plot_annotation(caption = paste0("Per 0.1 log units of lambda = log(PBW/PFVC) at a fixed PBW, unadjusted; 95% CI\ndiamond: ", pool_caption(g$k[g$primary])))
     ggsave(ms_path(out_dir, "Figure 3"), p3, width = 3.6 * length(panels) + 0.6, height = site_forest_height(length(SITE_LABELS)) + 0.3)
     note("Figure 3", "made")
   } else note("Figure 3", "no site estimates for the primary models")
@@ -276,7 +278,7 @@ JM_EXPOSURE_ROWS <- tibble(form = c("twoterm_pfvc", "pfvc"),
                            Exposure = c("PBW/PFVC at a fixed PBW", "PFVC alone (same VT/PBW, no PBW term)"))
 jm_exposure_rows <- function(d) d %>% inner_join(JM_EXPOSURE_ROWS, by = c("form", "unit")) %>%
   mutate(est = sign * pooled, lo_ = pmin(sign * lo, sign * hi), hi_ = pmax(sign * lo, sign * hi),
-         re_est = sign * re_pooled, re_l = pmin(sign * re_lo, sign * re_hi), re_h = pmax(sign * re_lo, sign * re_hi),
+         ce_est = sign * ce_pooled, ce_l = pmin(sign * ce_lo, sign * ce_hi), ce_h = pmax(sign * ce_lo, sign * ce_hi),
          Exposure = factor(Exposure, JM_EXPOSURE_ROWS$Exposure))
 if (!is.null(lc) && nrow(lc)) {
   # the main model's daily panel (the longest), both exposure forms, harmonised units
@@ -317,24 +319,24 @@ if (!is.null(lc) && nrow(lc)) {
   } else note("Table 5", "no pooled joint-model mean gap (a site run before Dec 17 has no jm_mean_gap_ table: rerun 08 there)")
   s4 <- bind_rows(
     if (!is.null(mg)) mg %>% transmute(Family = "Mean gap (joint model)", Exposure, marker, Marker = marker_lab, Fit = fit,
-                                       Adjustment = JM_ARM_SHORT[as.character(adjustment)], When = when, est, lo_, hi_, k, i2, re_est, re_l, re_h),
+                                       Adjustment = JM_ARM_SHORT[as.character(adjustment)], When = when, est, lo_, hi_, k, i2, ce_est, ce_l, ce_h),
     lc %>% transmute(Family = "Level contrast (joint model)", Exposure, marker, Marker = marker_lab, Fit = fit,
                      Adjustment = JM_ARM_SHORT[as.character(adjustment)],
-                     When = paste("Day", day), est, lo_, hi_, k, i2, re_est, re_l, re_h),
+                     When = paste("Day", day), est, lo_, hi_, k, i2, ce_est, ce_l, ce_h),
     if (!is.null(lt) && nrow(lt)) lt %>% mutate(arm_tag = coalesce(arm_tag, "")) %>%
       filter(model == "main") %>% jm_exposure_rows() %>% arm_rows() %>%
       transmute(Family = "Longitudinal lung-size term", Exposure, marker, Marker = coalesce(MARKER[marker], marker),
                 Fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"),
                 Adjustment = JM_ARM_SHORT[as.character(adjustment)],
                 When = if_else(grepl(":", term), "per day (lung size x day)", "at day 0 (lung size)"),
-                est, lo_, hi_, k, i2, re_est, re_l, re_h)) %>%
+                est, lo_, hi_, k, i2, ce_est, ce_l, ce_h)) %>%
     mutate(marker = factor(marker, unique(c(names(MARKER), marker))), Family = factor(Family, unique(Family))) %>%
     mutate(Adjustment = factor(unname(Adjustment), unname(JM_ARM_SHORT[JM_ARM_LEVELS]))) %>%
     arrange(Exposure, Family, marker, Fit, Adjustment) %>%
     mutate(Exposure = as.character(Exposure), Family = as.character(Family), Adjustment = as.character(Adjustment)) %>%
     transmute(Exposure, Family, Marker, Fit, Adjustment, When,
-              `Per 10% smaller predicted lung (0.1 log units) x100, common effect (95% CI)` = ci_text(est, lo_, hi_), k, `I2` = i2_text(i2),
-              `Random effects (95% CI)` = if_else(k >= 3, ci_text(re_est, re_l, re_h), ""))
+              `Per 10% smaller predicted lung (0.1 log units) x100, pooled (95% CI)` = ci_text(est, lo_, hi_), Pooling = pooling_text(k), k, `I2` = i2_text(i2),
+              `Sensitivity: common effect (95% CI)` = ci_if(k >= MIN_K_RANDOM, ce_est, ce_l, ce_h))
   write_item(s4, "Table S4")
 } else for (id in c("Table 5", "Table S4")) note(id, "no pooled joint-model table (estimates/biotrauma/); run the biotrauma step")
 
@@ -384,7 +386,7 @@ if (!is.null(sl) && nrow(sl)) {
     arrange(marker, Arm, adjustment) %>% mutate(Arm = as.character(Arm)) %>%
     transmute(Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Arm,
               Adjustment = as.character(adjustment), Scale = scale, `n (summed)` = n_patients,
-              `Per 0.1 log units of lambda, common effect (95% CI)` = ci_text(effect_01, lo_01, hi_01, 4), k, `I2` = i2_text(i2))
+              `Per 0.1 log units of lambda, pooled (95% CI)` = ci_text(effect_01, lo_01, hi_01, 4), Pooling = pooling_text(k), k, `I2` = i2_text(i2))
   if ("alt" %in% names(sl) && any(sl$alt != "pfvc")) message("Table S5: rows for sizes other than PFVC are kept, labelled by arm only")
   write_item(s5, "Table S5")
 } else note("Table S5", "no pooled injury slopes (estimates/injury/); run the injury step")
@@ -397,7 +399,7 @@ if (!is.null(lag) && nrow(lag)) {
     arrange(marker, model, adjustment, lag, term) %>%
     transmute(Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Model = model,
               Adjustment = as.character(adjustment), `Lag (days)` = lag, Term = as.character(term), Units = units,
-              `Common effect (95% CI)` = ci_text(pooled, lo, hi, 4), k, `I2` = i2_text(i2))
+              `Pooled (95% CI)` = ci_text(pooled, lo, hi, 4), Pooling = pooling_text(k), k, `I2` = i2_text(i2))
   write_item(s6, "Table S6")
 } else note("Table S6", "no pooled day-by-day table (estimates/injury/); run the injury step")
 
@@ -424,13 +426,36 @@ if (!is.null(pp) && nrow(pp)) {
     transmute(Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Exposure = exposure,
               Adjustment = coalesce(unname(JM_ARM_SHORT[as.character(adjustment)]), as.character(adjustment)),
               Period = as.character(period),
-              `Per 10% smaller predicted lung (0.1 log units) x100, toward injury, common effect (95% CI)` =
-                ci_text(100 * effect_01, 100 * lo_01, 100 * hi_01, 2),
+              `Per 10% smaller predicted lung (0.1 log units) x100, toward injury, pooled (95% CI)` =
+                ci_text(100 * effect_01, 100 * lo_01, 100 * hi_01, 2), Pooling = pooling_text(k),
+              `Smallest effect it could find (80% power), x100` = num(100 * mde80_01, 2),
               k, `I2` = i2_text(i2), `Patients in the model (summed)` = tot(n_total, n_sites_masked),
               across(any_of(c("Ventilated patients", "With a period before intubation", "With both periods",
                               "Both, with a vasopressor before intubation"))))
   write_item(s8, "Table S8")
 } else note("Table S8", "no pooled before-and-after-intubation table (estimates/injury/pooled_prepost.csv); run 09 at the sites, then the injury step")
+
+# =============================================================================
+# Table S9: the day-by-day gap around intubation, and the comparison event (script 09)
+# =============================================================================
+ppf <- read_pooled(inj_dir, "pooled_prepost_profile.csv"); ppd <- read_pooled(inj_dir, "pooled_prepost_comparison.csv")
+if (!is.null(ppf) && nrow(ppf)) {
+  s9_row <- function(d) d %>% mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))), form = factor(form, c("twoterm_pfvc", "pfvc")),
+                                     adjustment = factor(adjustment, unique(c(JM_ARM_LEVELS, adjustment)))) %>%
+    transmute(marker, form, adjustment, part, ord, Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Exposure = exposure,
+              Adjustment = coalesce(unname(JM_ARM_SHORT[as.character(adjustment)]), as.character(adjustment)), Analysis = part, Estimate = what,
+              `Per 10% smaller predicted lung x100, toward injury, pooled (95% CI)` = ci_text(100 * effect_01, 100 * lo_01, 100 * hi_01, 2),
+              Pooling = pooling_text(k), k, `I2` = i2_text(i2), `Smallest effect it could find (80% power), x100` = num(100 * mde80_01, 2),
+              `Ventilated patients (summed)` = nv, `Never-intubated patients (summed)` = nc, `Test that the days before are flat, p by site` = pre)
+  n_or_masked <- function(n) if_else(is.na(n), "masked", as.character(n))
+  s9 <- bind_rows(
+    ppf %>% mutate(part = "Gap against the last 24 h before intubation", ord = coalesce(as.numeric(day), 99),
+                   what = if_else(is.na(day), "mean, days 0 to 6", paste("day", day)), nv = n_or_masked(n_total), nc = "", pre = p_pretrend_by_site) %>% s9_row(),
+    if (!is.null(ppd) && nrow(ppd)) ppd %>% mutate(part = if_else(grepl("mean gap", quantity), "Gap after the event, days 0 to 6 (S/F-adjusted)", "Slope per day (S/F-adjusted)"),
+                   ord = 0, what = quantity, nv = n_or_masked(n_ventilated_total), nc = n_or_masked(n_comparison_total), pre = "") %>% s9_row()) %>%
+    arrange(marker, form, adjustment, factor(part, unique(part)), ord) %>% select(-marker, -form, -adjustment, -part, -ord)
+  write_item(s9, "Table S9")
+} else note("Table S9", "no pooled day-by-day table (estimates/injury/pooled_prepost_profile.csv); run 09 at the sites, then the injury step")
 
 # =============================================================================
 # The figures the other steps draw, and INDEX.md

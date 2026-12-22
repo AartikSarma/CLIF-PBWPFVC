@@ -19,6 +19,8 @@
 #   lv_recover G 0.5  A 0.35  BETA 0      the same, with an acute deviation that resolves
 #   lv_strain  G 0    A 0.35  BETA 0.15   true injury, no level difference
 #   lv_both    G 0.5  A 0.35  BETA 0.15
+#   lv_acute   G 0    A 0.35  BETA 0      the acute deviation itself is larger with lambda
+#              (GA 0.5: A_i has mean GA x lambda), then resolves; still no injury
 # Usage: Rscript code/dev/rigor_plant_levels.R <seed>, with the base cohort's
 #        PBWPFVC_SITE_NAME. New sites are <base>_<world><RIGOR_TAG>. Synthetic data only.
 #        Optional: RIGOR_WORLDS (comma-separated subset), RIGOR_TAG (suffix for replicates).
@@ -28,8 +30,9 @@ source("utils/config.R")
 for (f in c("biotrauma_grid", "causal_common")) source(here::here("code", "lib", paste0(f, ".R")))
 if (!grepl("synth", config$site_name)) stop("planting is for synthetic sites only (site_name must contain 'synth')")
 arg <- commandArgs(trailingOnly = TRUE); seed <- if (length(arg)) as.integer(arg[1]) else 1L
-WORLDS <- tibble::tribble(~world, ~G, ~A, ~BETA,
-  "lv_null", 0, 0, 0,  "lv_level", .5, 0, 0,  "lv_recover", .5, .35, 0,  "lv_strain", 0, .35, .15,  "lv_both", .5, .35, .15)
+WORLDS <- tibble::tribble(~world, ~G, ~A, ~BETA, ~GA,
+  "lv_null", 0, 0, 0, 0,  "lv_level", .5, 0, 0, 0,  "lv_recover", .5, .35, 0, 0,  "lv_strain", 0, .35, .15, 0,
+  "lv_both", .5, .35, .15, 0,  "lv_acute", 0, .35, 0, .5)
 MK <- list(platelet_count = list(sign = -1, mu = log(200), u = .45, digits = 0),
            creatinine     = list(sign =  1, mu = log(1.1), u = .45, digits = 2))
 base <- config$intermediate_site
@@ -51,7 +54,7 @@ for (w in which(WORLDS$world %in% keep)) {
       t <- as.numeric(difftime(labs$lab_result_dttm[r], P$t0[j], units = "days"))
       on <- ifelse(P$vent[j] == 1, pmin(pmax(t, 0), coalesce(P$t_off_d[j], Inf)), 0)
       y <- m$mu + m$sign * (W$G * P$ldisc[j] + W$BETA * P$strain[j] * on) + re[[k]]$u[j] +
-           re[[k]]$a[j] * exp(-abs(t) / 3) + rnorm(length(r), 0, .10)
+           (re[[k]]$a[j] + m$sign * W$GA * P$ldisc[j]) * exp(-abs(t) / 3) + rnorm(length(r), 0, .10)
       labs$lab_value_numeric[r] <- pmax(round(exp(y), m$digits), 10^-m$digits)
     }
     write_parquet(labs, file.path(dest, f))

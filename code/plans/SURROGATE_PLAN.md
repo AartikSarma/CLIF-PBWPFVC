@@ -178,8 +178,9 @@ recovery script reads.
 - `code/02_size_comparison.R`: reads only its site's parquet. It is the
   same code for synthetic and real sites and never reads the truth.
 - `code/supplement/surrogate_recovery.R`: synthetic only; the recovery grid.
-- `code/pooling/surrogate_pool.R`: fixed-effect inverse variance as primary, with a
-  REML/Hartung–Knapp random-effects model as sensitivity, plus leave-one-site-out.
+- `code/pooling/surrogate_pool.R`: random effects (REML/Hartung–Knapp) as primary from
+  three datasets up, with the common effect as sensitivity, plus leave-one-site-out
+  (changed December 22, 2026; `code/lib/pool_effects.R`).
 - `code/pooling/surrogate_report.R`: markdown and HTML.
 - `code/supplement/surrogate_tests.R`: exact recovery without noise, refusal of the
   all-inputs adjustment, masking and pooling.
@@ -218,7 +219,7 @@ data, and before any real-site run.
    - both add;
    - not separable: neither adds.
 
-   Pairs are pooled across sites term by term (common effect). The recovery grid
+   Pairs are pooled across sites term by term. The recovery grid
    reports how often the true size is preferred.
 
 2. **Valid ranges.** Each analysis uses the patients for whom its sizes are defined,

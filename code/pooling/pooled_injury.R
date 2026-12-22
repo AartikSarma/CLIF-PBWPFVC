@@ -9,8 +9,11 @@
 #   injury_lag_<site>.csv     07_injury_lag.R: every model, term, lag, size and
 #                             adjustment, already per 0.1 log units and toward injury
 # and pools each estimate across sites:
-#   common effect     inverse variance (primary; with few sites tau^2 is barely estimable)
-#   random effects    REML with the Knapp-Hartung adjustment, from k = 3 (sensitivity)
+#   three or more     random effects: REML, Hartung-Knapp interval never narrower than the
+#                     unmodified one (primary), the 95% prediction interval, and the common
+#                     effect as the sensitivity
+#   two               the average of those two datasets (the spread between settings cannot
+#                     be estimated from two); lib/pool_effects.R holds the one rule
 # with Q, I^2 and tau^2 as descriptions, and the per-site estimates beside each pool.
 # Rows are pooled only within one marker, arm, size, adjustment and scale (06) or one
 # marker, size, lag, model, adjustment, term and units (07), so two scales never mix.
@@ -29,10 +32,13 @@
 #   pooled_injury_slopes_control.csv    06 ventilated minus control, ICU clock
 #   pooled_injury_lag.csv               07
 #   pooled_prepost.csv                  09, before and after intubation, per period
+#   pooled_prepost_profile.csv          09, the day-by-day gap around intubation
+#   pooled_prepost_comparison.csv       09, intubation against HFNC or NIV without intubation
 #   pooled_prepost_coverage.csv         09's coverage, summed over sites (and by site)
 # and <root>/All sites/Figure_S3_injury_slopes.pdf, the forest of the unadjusted 06
 # slopes and contrasts, and Figure_S4_slopes_before_and_after_intubation.pdf (09; one
-# page per exposure) (lib/manuscript_items.R names them).
+# page per exposure) and Figure_S5_day_by_day_around_intubation.pdf (09's profile and
+# comparison event) (lib/manuscript_items.R names them).
 #
 # Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
 #        PBWPFVC_RESULTS_ROOT=/path/to/results uvr run code/pooling/pooled_injury.R
@@ -73,27 +79,10 @@ read_site_table <- function(prefix) {
   bind_rows(got)
 }
 
-# Pool one estimate/SE set into one row (as pooled_biotrauma.R's pool_one)
-pool_one <- function(d) {
-  d <- d %>% filter(is.finite(estimate), is.finite(se), se > 0)
-  k <- nrow(d)
-  if (k == 0) return(tibble())
-  site_cols <- tibble(sites = paste(d$site, collapse = ";"), site_estimates = paste(signif(d$estimate, 4), collapse = ";"))
-  if (k == 1) return(bind_cols(tibble(k = 1L, method = "single site", pooled = d$estimate, se = d$se,
-                                      lo = d$estimate - 1.96 * d$se, hi = d$estimate + 1.96 * d$se,
-                                      q_p = NA_real_, i2 = NA_real_, tau2 = NA_real_,
-                                      re_pooled = NA_real_, re_lo = NA_real_, re_hi = NA_real_, re_status = "k < 3"), site_cols))
-  fe <- rma(yi = d$estimate, sei = d$se, method = "FE")
-  re <- tryCatch(rma(yi = d$estimate, sei = d$se, method = "REML", test = "knha"), error = function(e) conditionMessage(e))
-  re_ok <- inherits(re, "rma")
-  bind_cols(tibble(k = k, method = "common effect", pooled = as.numeric(fe$b), se = fe$se, lo = fe$ci.lb, hi = fe$ci.ub,
-                   q_p = fe$QEp, i2 = if (re_ok) re$I2 else NA_real_, tau2 = if (re_ok) re$tau2 else NA_real_,
-                   re_pooled = if (re_ok && k >= 3) as.numeric(re$b) else NA_real_,
-                   re_lo = if (re_ok && k >= 3) re$ci.lb else NA_real_, re_hi = if (re_ok && k >= 3) re$ci.ub else NA_real_,
-                   re_status = if (!re_ok) paste("random-effects fit failed:", re) else if (k < 3) "k < 3" else "REML, Knapp-Hartung"),
-            site_cols)
-}
-pool_by <- function(d, ...) d %>% group_by(...) %>% group_modify(~ pool_one(.x)) %>% ungroup()
+# Pool one estimate/SE set into one row (lib/pool_effects.R: random effects from three
+# datasets up, the common effect beside it)
+source(file.path("code", "lib", "pool_effects.R"))
+pool_by <- function(d, ...) d %>% group_by(...) %>% group_modify(~ { r <- pool_sites(.x); if (is.null(r)) tibble() else r }) %>% ungroup()
 # the total of a count column across the sites that released it, and how many masked it
 count_total <- function(x) { v <- masked_count(x); if (any(is.na(v) & !is.na(x))) NA_real_ else sum(v, na.rm = TRUE) }
 count_masked <- function(x) sum(is.na(masked_count(x)) & !is.na(x))
@@ -144,14 +133,13 @@ if (nrow(slopes)) {
     slopes %>% filter(arm == "ventilated") %>% transmute(marker, alt, adjustment, column = "Ventilated cohort", site, estimate, se),
     contrast %>% transmute(marker, alt, adjustment, column = paste0("Ventilated minus control\n(", window, ")"), site, estimate, se))
   pool_rows <- bind_rows(
-    pooled_slopes %>% filter(arm == "ventilated") %>% transmute(marker, alt, adjustment, column = "Ventilated cohort", site = "Pooled (CE)", estimate = pooled, se),
+    pooled_slopes %>% filter(arm == "ventilated") %>% transmute(marker, alt, adjustment, column = "Ventilated cohort", site = SITE_FOREST_POOLED, estimate = pooled, se, plo = lo, phi = hi, k),
     if (!is.null(pooled_contrast)) pooled_contrast %>% transmute(marker, alt, adjustment, column = paste0("Ventilated minus control\n(", window, ")"),
-                                                                  site = "Pooled (CE)", estimate = pooled, se))
+                                                                  site = SITE_FOREST_POOLED, estimate = pooled, se, plo = lo, phi = hi, k))
   fd <- bind_rows(site_rows, pool_rows) %>%
     filter(alt == "pfvc", adjustment == "none", marker %in% names(LABELS), is.finite(estimate), is.finite(se)) %>%
-    mutate(across(c(estimate, se), ~ .x * 0.1), lo = estimate - 1.96 * se, hi = estimate + 1.96 * se,
-           marker = droplevels(factor(LABELS[marker], levels = LABELS)),
-           site = if_else(site == "Pooled (CE)", SITE_FOREST_POOLED, site))
+    mutate(across(c(estimate, se), ~ .x * 0.1), lo = coalesce(0.1 * plo, estimate - 1.96 * se), hi = coalesce(0.1 * phi, estimate + 1.96 * se),
+           marker = droplevels(factor(LABELS[marker], levels = LABELS)))
   forest_sites <- sort(setdiff(unique(fd$site), SITE_FOREST_POOLED))
   if (nrow(fd)) {
     p <- ggplot(site_forest_prepare(fd, forest_sites), aes(estimate, site, colour = site)) +
@@ -161,7 +149,8 @@ if (nrow(slopes)) {
                  labeller = labeller(.multi_line = FALSE)) +
       labs(title = "Injury slopes by PBW's error against predicted FVC, pooled (unadjusted)",
            subtitle = paste0("change in the daily slope per 0.1 log units of lambda = log(PBW / PFVC) at a fixed PBW, toward injury, 95% CI\n",
-                             "log markers and vasopressor dose: log units per day; any vasopressor: probability per day; AKI: log hazard ratio"),
+                             "log markers and vasopressor dose: log units per day; any vasopressor: probability per day; AKI: log hazard ratio\n",
+                             "diamond: ", pool_caption(fd$k)),
            x = NULL, y = NULL) +
       site_forest_theme(10)
     ggsave(ms_path(fig_dir, "Figure S3"), p, width = 4 + 3.2 * n_distinct(fd$column),
@@ -199,7 +188,7 @@ if (nrow(pp)) {
     summarise(n_total = count_total(n_patients), n_sites_masked = count_masked(n_patients), .groups = "drop")
   pooled_pp <- pool_by(pp, marker, form, exposure, adjustment, period) %>%
     left_join(counts, by = c("marker", "form", "exposure", "adjustment", "period")) %>%
-    mutate(effect_01 = 0.1 * pooled, lo_01 = 0.1 * lo, hi_01 = 0.1 * hi,
+    mutate(effect_01 = 0.1 * pooled, lo_01 = 0.1 * lo, hi_01 = 0.1 * hi, mde80_01 = 0.1 * mde80,
            unit = "per 0.1 log units of a smaller predicted lung, toward injury")
   write_pooled(pooled_pp, "pooled_prepost")
 
@@ -224,8 +213,9 @@ if (nrow(pp)) {
       labs(title = paste0(PREPOST_TITLE[[fm]], ": marker slopes before intubation and on the ventilator, pooled"),
            subtitle = paste0("each ventilated patient with measurements in both periods: the 3 days before intubation, and intubation to extubation or day 7\n",
                              "change in the daily slope (% per day; vasopressor dose: of its log mean) per 10% smaller predicted lung, toward injury, ",
-                             "common effect, 95% CI; diamond = change at intubation\n",
+                             "95% CI; diamond = change at intubation\n",
                              "strain can act only on the ventilator: a gradient before intubation as large as the one after points to confounding"),
+           caption = paste0("pooled: ", pool_caption(pd$k)),
            x = "% per day toward injury, per 10% smaller predicted lung (95% CI)", y = NULL) +
       theme_bw(base_size = 9) + theme(strip.background = element_rect(fill = "grey95"))
   })
@@ -235,6 +225,68 @@ if (nrow(pp)) {
     invisible(dev.off())
     message("Figure S4: ", length(pages), " page(s) -> ", ms_path(fig_dir, "Figure S4"))
   }
+}
+# --- 09: the day-by-day profile and the comparison event (Figure S5) -------------------
+prof <- read_site_table("prepost_profile_"); cmp <- read_site_table("prepost_comparison_")
+PP_LABEL <- c(platelets = "Platelets", creatinine = "Creatinine", pressor_dose = "Vasopressor dose", pressor_any = "Any vasopressor")
+PP_FORM <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
+per_01 <- function(d) d %>% mutate(effect_01 = 0.1 * pooled, lo_01 = 0.1 * lo, hi_01 = 0.1 * hi, mde80_01 = 0.1 * mde80)
+if (nrow(prof)) {
+  counts <- prof %>% group_by(marker, form, exposure, adjustment, day, summary, unit) %>%
+    summarise(n_total = count_total(n_patients), n_sites_masked = count_masked(n_patients),
+              # each dataset's test that the days before are flat: named, not combined
+              p_pretrend_by_site = paste(paste(site, signif(p_pretrend, 2)), collapse = "; "), .groups = "drop")
+  pooled_prof <- pool_by(prof, marker, form, exposure, adjustment, day, summary, unit) %>%
+    left_join(counts, by = c("marker", "form", "exposure", "adjustment", "day", "summary", "unit")) %>% per_01()
+  write_pooled(pooled_prof, "pooled_prepost_profile")
+}
+if (nrow(cmp)) {
+  counts <- cmp %>% group_by(marker, form, exposure, adjustment, quantity, unit) %>%
+    summarise(n_ventilated_total = count_total(n_ventilated), n_comparison_total = count_total(n_comparison),
+              n_sites_masked = max(count_masked(n_ventilated), count_masked(n_comparison)), .groups = "drop")
+  pooled_cmp <- pool_by(cmp, marker, form, exposure, adjustment, quantity, unit) %>%
+    left_join(counts, by = c("marker", "form", "exposure", "adjustment", "quantity", "unit")) %>% per_01()
+  write_pooled(pooled_cmp, "pooled_prepost_comparison")
+}
+s5_pages <- list()
+s5_theme <- theme_bw(base_size = 11) + theme(panel.grid.minor = element_blank(), panel.grid.major = element_line(colour = "grey92"),
+                                             strip.background = element_rect(fill = "grey95"), strip.text = element_text(face = "bold"))
+if (nrow(prof)) {
+  d <- pooled_prof %>% filter(summary == "day", adjustment == "severity", marker %in% names(PP_LABEL), is.finite(pooled))
+  if (nrow(d)) {
+    # the reference day is drawn at zero: it is the zero every other day is read against
+    ref <- d %>% distinct(marker, form) %>% mutate(day = -1, effect_01 = 0, lo_01 = NA_real_, hi_01 = NA_real_)
+    d <- bind_rows(d, ref) %>% mutate(marker = factor(PP_LABEL[marker], PP_LABEL), form = factor(PP_FORM[form], PP_FORM))
+    s5_pages$profile <- ggplot(d, aes(day, 100 * effect_01)) +
+      geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
+      geom_vline(xintercept = -0.5, colour = "grey70") +
+      geom_errorbar(aes(ymin = 100 * lo_01, ymax = 100 * hi_01), width = 0.2, linewidth = 0.6, na.rm = TRUE) +
+      geom_line(linewidth = 0.5, colour = "grey45") + geom_point(size = 2.6) +
+      facet_grid(marker ~ form, scales = "free_y") + scale_x_continuous(breaks = -3:6) +
+      labs(title = "The lung-size gap on each day around intubation",
+           subtitle = paste0("% difference toward injury per 10% smaller predicted lung, against the last 24 h before intubation (day -1, zero)\n",
+                             "95% CI; severity only; vertical line: intubation. Strain predicts a flat line before it and a rise after"),
+           caption = paste0("pooled: ", pool_caption(d$k)), x = "Day from intubation", y = "% toward injury") + s5_theme
+  }
+}
+if (nrow(cmp)) {
+  Q <- c("mean gap after intubation" = "After intubation", "mean gap after HFNC or NIV" = "After HFNC or NIV\n(never intubated)",
+         "difference in mean gaps" = "Difference")
+  d <- pooled_cmp %>% filter(quantity %in% names(Q), adjustment == "severity", marker %in% names(PP_LABEL), is.finite(pooled)) %>%
+    mutate(marker = factor(PP_LABEL[marker], PP_LABEL), form = factor(PP_FORM[form], PP_FORM), what = factor(Q[quantity], rev(Q)))
+  if (nrow(d)) s5_pages$comparison <- ggplot(d, aes(100 * effect_01, what, shape = what == "Difference")) +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+    geom_errorbar(aes(xmin = 100 * lo_01, xmax = 100 * hi_01), width = 0.2, orientation = "y", linewidth = 0.6) + geom_point(size = 3) +
+    scale_shape_manual(values = c(`TRUE` = 18, `FALSE` = 16), guide = "none") +
+    facet_wrap(vars(marker, form), ncol = 2, scales = "free_x", labeller = labeller(.multi_line = FALSE)) +
+    labs(title = "Is it the ventilator, or getting sicker?",
+         subtitle = paste0("the lung-size gap that opened over the 7 days after intubation, and after starting HFNC or NIV without intubation\n",
+                           "worsening illness would open a gap in both groups; strain only in the ventilated. 95% CI; adjusted for S/F"),
+         caption = paste0("pooled: ", pool_caption(d$k)), x = "% toward injury per 10% smaller predicted lung", y = NULL) + s5_theme
+}
+if (length(s5_pages)) {
+  pdf(ms_path(fig_dir, "Figure S5"), width = 10, height = 8.5); for (pg in s5_pages) print(pg); invisible(dev.off())
+  message("Figure S5: ", length(s5_pages), " page(s) -> ", ms_path(fig_dir, "Figure S5"))
 }
 if (!nrow(slopes) && !nrow(lag_tbl) && !nrow(pp)) message("pooled_injury: no site returned injury_quick_, injury_lag_ or prepost_ tables; nothing pooled")
 message("pooled_injury complete -> ", out_dir)

@@ -15,12 +15,11 @@
 #           site without a scale table is never pooled with a converted one.
 #           VT/PFVC (vtpfvc_c) is per percentage point everywhere and is pooled
 #           as it stands.
-#   method  common-effect inverse variance, because this project has two or three
-#           sites: a random-effects tau2 from k = 2 is not estimable in any
-#           useful sense. Heterogeneity (Q p, I2, tau2) is reported beside every
-#           pooled row, and a REML + Knapp-Hartung estimate is added as a
-#           sensitivity from k = 3. A failed random-effects fit is reported in
-#           re_status, never silently replaced.
+#   method  random effects (REML, Hartung-Knapp) from three datasets up, with the
+#           prediction interval and the common effect as a sensitivity; with two, the
+#           average of those two datasets, labelled as that. One rule for every table:
+#           lib/pool_effects.R. Heterogeneity (Q p, I2, tau2) is beside every row, and a
+#           failed fit is reported in pool_note, never silently replaced.
 #   gate    one gate, on the lung-size terms (lib/biotrauma_grid.R): a site's fit enters
 #           a pool only if the R-hat of its size level and divergence is at or below
 #           1.1. The level contrasts use the rhat_gate column of the site's own table
@@ -32,7 +31,7 @@
 #           pooled without a gate, because the hazard links of the 7-day fits do not
 #           converge (read as descriptive).
 #   arms    each joint-model table's arm tag (day0_, sevstd_, sf<lo>to<hi>_, nolag_,
-#           rrtcause_, offset_; parse_jm_name) is a grouping key, so a restricted or
+#           rrtcause_, free_, offset_; parse_jm_name) is a grouping key, so a restricted or
 #           sensitivity fit pools only with the same arm at other sites; the figures
 #           draw the full ventilated cohort (no tag)
 #   units   rows per SD of log PBW/PFVC (ldisc_sd, the retired disc form) are left
@@ -96,7 +95,7 @@ REAL_SITE_NAMES <- unique(c(alias_tbl$table$site, alias_tbl$table$folder))
 # the pooled estimate is a black diamond on a row at the foot of each panel
 source(here("code", "lib", "site_forest.R"))   # one forest style and site palette for the paper
 source(here("code", "lib", "jm_main_figure.R"))   # marker names and picks; JM_ARM_LEVELS, the arms drawn
-POOLED_LABEL <- "Pooled (CE)"        # common effect (see pool_one); drawn as "Pooled"
+POOLED_LABEL <- "Pooled estimate"    # the row name; drawn as "Pooled" (lib/pool_effects.R)
 site_colors <- site_forest_colours(site_levels)[site_levels]
 forest_palette <- c(site_colors, setNames("#000000", POOLED_LABEL))
 okabe <- c("#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F0E442", "#000000")
@@ -204,45 +203,19 @@ read_family <- function(pattern, folders = c("", "injury")) {
   }))
 }
 
-# Pool one estimate/SE set into one row. The primary pool is common-effect
-# (inverse-variance): with the two or three sites this project has, a
-# random-effects tau2 is estimated from too few studies to mean anything, and
-# Knapp-Hartung on k = 2 gives a t(1) interval so wide it says nothing. The
-# random-effects fit is reported beside it as a sensitivity from k = 3, and its
-# heterogeneity (Q, I2, tau2) is reported at every k so a reader can see when the
-# sites disagree. A failed random-effects fit is recorded in re_status, never
-# swapped silently for another estimator.
-pool_one <- function(d) {
-  d <- d %>% filter(is.finite(estimate), is.finite(se), se > 0)
-  k <- nrow(d)
-  if (k == 0) return(NULL)
-  one_site <- tibble(k = 1L, method = "single site", pooled = d$estimate[1], se = d$se[1],
-                     lo = d$estimate[1] - 1.96 * d$se[1], hi = d$estimate[1] + 1.96 * d$se[1],
-                     q_p = NA_real_, i2 = NA_real_, tau2 = NA_real_,
-                     re_pooled = NA_real_, re_lo = NA_real_, re_hi = NA_real_, re_status = "k < 3")
-  if (k == 1) return(one_site %>% mutate(sites = d$site, site_estimates = as.character(signif(d$estimate, 4))))
-  fe <- rma(yi = d$estimate, sei = d$se, method = "FE")
-  re <- tryCatch(rma(yi = d$estimate, sei = d$se, method = "REML", test = "knha"),
-                 error = function(e) conditionMessage(e))
-  re_ok <- inherits(re, "rma")
-  tibble(k = k, method = "common effect", pooled = as.numeric(fe$b), se = fe$se,
-         lo = fe$ci.lb, hi = fe$ci.ub,
-         q_p = fe$QEp, i2 = if (re_ok) re$I2 else NA_real_, tau2 = if (re_ok) re$tau2 else NA_real_,
-         re_pooled = if (re_ok && k >= 3) as.numeric(re$b) else NA_real_,
-         re_lo = if (re_ok && k >= 3) re$ci.lb else NA_real_,
-         re_hi = if (re_ok && k >= 3) re$ci.ub else NA_real_,
-         re_status = if (!re_ok) paste("random-effects fit failed:", re) else if (k < 3) "k < 3" else "REML, Knapp-Hartung",
-         sites = paste(d$site, collapse = ";"), site_estimates = paste(signif(d$estimate, 4), collapse = ";"))
-}
-pool_by <- function(d, ...) d %>% group_by(...) %>% group_modify(~ pool_one(.x)) %>% ungroup()
+# Pool one estimate/SE set into one row: random effects from three datasets up, with the
+# common effect beside it; see lib/pool_effects.R for the rule and for two datasets.
+source(here("code", "lib", "pool_effects.R"))
+pool_by <- function(d, ...) d %>% group_by(...) %>% group_modify(~ { r <- pool_sites(.x); if (is.null(r)) tibble() else r }) %>% ungroup()
 # A joint-model table is named jm_{table}_{arm tag}{form_}{panel}_{site}.csv (joint_model/fit.R),
 # where the arm tag is, in this order: rrtcause_ (creatinine's dialysis-as-third-cause
 # fit), day0_ (the ICU-day-0 arm of the ventilated-vs-control comparison), sevstd_
 # (severity standardised), sf<lo>to<hi>_ (an index SF band: the hypoxemic control), nolag_ (no previous-day SF
-# and pressor terms), nodose_ (no VT/PBW terms), offset_ (baseline offset). Each arm tag is its own arm: arm_tag is a
+# and pressor terms), nodose_ (no VT/PBW terms), free_ or offset_ (the day-0 value as a covariate or an offset: a different
+# estimand from the primary, whose day 0 is an outcome row and which has no tag). Each arm tag is its own arm: arm_tag is a
 # grouping key in every pool, so a restricted or sensitivity fit never pools with the
 # full ventilated cohort's (arm_tag ""), which is what the figures draw.
-JM_ARM_TAGS <- "(rrtcause_)?(day0_)?(sevstd_)?(sf[0-9.]+to[0-9.]+_)?(nolag_)?(nodose_)?(offset_)?"
+JM_ARM_TAGS <- "(rrtcause_)?(day0_)?(sevstd_)?(sf[0-9.]+to[0-9.]+_)?(nolag_)?(nodose_)?((?:free|offset)_)?"
 parse_jm_name <- function(file, family) {
   parts <- str_match(file, paste0("^", family, "_", JM_ARM_TAGS, "(?:(\\w+?)_)?(\\d+[hd])_"))
   tibble(arm_tag = apply(parts[, 2:8, drop = FALSE], 1, function(tags) paste(na.omit(tags), collapse = "")),
@@ -341,6 +314,17 @@ if (nrow(lc)) {
 #         joint_model/report.R), gated and converted like the level contrasts. A site run
 #         before Dec 17 has no such table: rerunning 08 rewrites it from the cached fits.
 mg <- read_family("^jm_mean_gap_.*\\.csv$")
+# The injury summary became the change since day 0 (December 22, 2026). An untagged table
+# from an earlier run holds the older estimand (the gap at the same day-0 value) under the
+# same name; the two are never pooled together or drawn as one.
+is_old_estimand <- function(d, family) !nzchar(jm_arm(d$file, family)) | !grepl("free_|offset_", jm_arm(d$file, family))
+if (nrow(mg)) {
+  if (!"baseline_form" %in% names(mg)) mg$baseline_form <- NA_character_
+  old <- is_old_estimand(mg, "jm_mean_gap") & (is.na(mg$baseline_form) | mg$baseline_form != "outcome")
+  if (any(old)) message("jm_mean_gap_ rows left out, from a run before the day-0 change (rerun 08 there; the models are refitted): ",
+                        paste(unique(mg$site[old]), collapse = ", "))
+  mg <- mg[!old, ]
+}
 if (nrow(mg)) {
   mg <- mg %>% mutate(se = (hi - lo) / 3.92,
                       grid = if ("grid" %in% names(mg)) grid else NA_character_,
@@ -542,7 +526,7 @@ for (form in names(JM_EXPOSURE_FORMS)) {
                         if (any(d$marker == "any_pressor")) " (log-odds x 100 for the any-vasopressor row)" else "",
                         ", 95% CI; injury upward for every marker",
                         "\n", JM_EXPOSURE_PER[[form]],
-                        "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; ",
+                        "\nblack diamond = pooled: ", pool_caption(d$k[d$site == POOLED_LABEL]), ";\nmarked k where a site is missing; ",
                         "dashed line = null (0)"),
       x_label = paste0("% mean difference over ", days, " toward injury, per 10% smaller predicted lung (95% CI)"))
     check_pages[[paste(form, adj)]] <- p_check; check_height <- max(check_height, forest_height(d))
@@ -556,7 +540,7 @@ if (length(check_pages)) save_pages(ms_path(out_dir, "Figure S2"), check_pages, 
 #     dialysis as a third cause, vasopressor dose, OSI, and any other marker some site
 #     returned except the any-vasopressor sensitivity; PBWPFVC_FIG_MARKERS picks the
 #     rows), severity only beside severity + one of age, sex or race (and height, for
-#     PFVC alone), each site and the common-effect pool. Two pages, one per exposure:
+#     PFVC alone), each site and the pool. Two pages, one per exposure:
 #       page 1  log PBW/PFVC at a fixed PBW (twoterm_pfvc), per 0.1 log units more
 #               PBW/PFVC: a 10% smaller predicted lung at the same PBW
 #       page 2  log PFVC alone at the same VT/PBW (pfvc), per 0.1 log units less PFVC:
@@ -613,10 +597,10 @@ draw_pooled_jm_page <- function(form, panel, rrt_sites) {
                    "joint model, mean difference over ", gap_days),
     subtitle = paste0(n_sites, " site", if (n_sites == 1) "" else "s",
                       "; each site's joint model (death and extubation modelled; dialysis too, for creatinine)",
-                      "\nthe marker difference averaged over ", gap_days, " at the same day-0 value (first 24 h after intubation), in percent, 95% CI",
+                      "\nhow far the marker difference has moved since day 0 (first 24 h after intubation), averaged over ", gap_days, ", in percent, 95% CI",
                       "\n", JM_EXPOSURE_PER[[form]], "; injury to the right for every marker",
                       "\nseverity only = ", JM_ARM_SEVERITY_LINES, ";\n", JM_EXPOSURE_ADJ_TEXT[[form]],
-                      "\nblack diamond = common-effect pooled estimate, marked k where a site is missing; dashed line = null (0)",
+                      "\nblack diamond = pooled: ", pool_caption(d$k[d$site == POOLED_LABEL]), ";\nmarked k where a site is missing; dashed line = null (0)",
                       if (length(notes)) paste0("\n", paste(notes, collapse = "\n")) else ""),
     x_label = paste0("% mean difference over ", gap_days, " toward injury, per 10% smaller predicted lung (95% CI)"))
   list(plot = p, height = forest_height(d) + 0.5 + 0.2 * length(notes), width = 3 + 2 * length(cols), form = form)

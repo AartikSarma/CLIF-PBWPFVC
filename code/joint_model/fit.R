@@ -89,7 +89,9 @@
 #   PBWPFVC_JM_ASSOC        value | value_slope   association on the hazards
 #   PBWPFVC_JM_MALA         0 | 1   gradient-based (MALA) update for the fixed effects
 #   PBWPFVC_JM_CUM          none | mean | days   cumulative-strain term
-#   PBWPFVC_JM_BASELINE     free | offset   offset fixes the baseline coefficient at 1
+#   PBWPFVC_JM_BASELINE     outcome | free | offset   outcome (default): day 0 is the first
+#                           outcome row; free: day 0 is a covariate (files get a free_
+#                           prefix); offset fixes the baseline coefficient at 1
 #                           (log percent change; files get an offset_ prefix)
 #   PBWPFVC_JM_HAZARD_AGE   spline | linear   age in the survival submodel (spline by
 #                           default since 2026-09-29; see HAZARD_AGE below)
@@ -159,13 +161,22 @@ if (is.na(N_CORES)) N_CORES <- max(1L, detectCores() - 2L)
 JM_CORES   <- min(N_CHAINS, N_CORES)
 # How the baseline (the marker's first observed value in the window) enters the
 # longitudinal submodel.
-#   free   (primary): log y_t ~ ... + b * log y_0, b estimated. Nests the ratio model
-#          and lets a noisy single-day baseline regress to the mean instead of
-#          putting that noise into the outcome.
+#   outcome (primary since Dec 22): the day-0 value is the first row of the trajectory,
+#          not a covariate. The lung-size terms are a difference on day 0 (their own
+#          level) and a rate, and the injury summary is the CHANGE in the difference
+#          since day 0, so a marker whose usual level goes with age, sex or race is not
+#          read as injury. The day-0 value's noise stays in the residual, as any other
+#          day's does. Every covariate also gets its own slope (tr_*:vent_day below):
+#          the estimate is a rate, so a main effect alone would not adjust it.
+#          Same patients as the free form, plus their day-0 rows.
+#   free   (primary until Dec 22): log y_t ~ ... + b * log y_0, b estimated. It conditions
+#          on one noisy value, so what that value misses of a patient's usual level
+#          stays in the lung-size terms (code/dev/RIGOR_REVIEW.md, 3.3).
 #   offset (sensitivity): b fixed at 1, so the outcome is log(y_t / y_0), the
 #          log percent change from baseline exactly.
-BASELINE_FORM <- Sys.getenv("PBWPFVC_JM_BASELINE", "free")
-stopifnot(BASELINE_FORM %in% c("free", "offset"))
+BASELINE_FORM <- Sys.getenv("PBWPFVC_JM_BASELINE", "outcome")
+stopifnot(BASELINE_FORM %in% c("outcome", "free", "offset"))
+DAY0_OUTCOME <- BASELINE_FORM == "outcome"
 # Association structure and sampler. ASSOC = "value" (current value on each
 # cause-specific hazard; the default) or "value_slope" (adds the current slope).
 # Over 7 days a control patient's marker barely moves, so its slope carries almost
@@ -297,6 +308,9 @@ JM_ARMS <- JM_ARMS[nzchar(JM_ARMS)]
 if (!length(JM_ARMS) || !all(JM_ARMS %in% JM_ARMS_ALL))
   stop("PBWPFVC_JM_ARMS must name one or more of ", paste(JM_ARMS_ALL, collapse = ", "),
        "; got '", Sys.getenv("PBWPFVC_JM_ARMS"), "'")
+if (DAY0_OUTCOME && any(JM_ARMS %in% c("unadjusted", "adjusted")))
+  stop("the unadjusted and adjusted arms use the previous day's S/F and pressors, which day 0 does not have; ",
+       "set PBWPFVC_JM_BASELINE=free for them")
 # The survival submodel. Its job is the correction for who leaves the
 # panel (death, extubation, escalation), not the size effect, which the mortality
 # analyses estimate. It carries the severity covariates (non-respiratory SOFA,
@@ -317,7 +331,8 @@ HAZARD_SPEC <- paste0("Surv(entry_day, event_time): delayed entry at the first t
 MODEL_SPEC <- paste0(if (HAS_DOSE) "dose: between = index VT/PBW (vtpbw_idx), within = previous-day VT/PBW minus vtpbw_idx; "
                      else "dose: none; ",
                      "cohort: ", if (UNGATED) "ungated (no VT/PBW 6-8 gate)" else "VT/PBW 6-8 gate", "; ",
-                     "baseline: the marker's day-0 value only; ",
+                     if (DAY0_OUTCOME) "baseline: day 0 is the first outcome row, every covariate has its own slope; " else
+                       "baseline: the marker's day-0 value only; ",
                      "entry: first trajectory day, event_time > entry_day; ",
                      "clock: ", CLOCK_SPEC, ", continuous days from t0, no measurement after the event time; ",
                      "lags: ", if (NO_LAGS) "none (previous-day SF and pressor dropped)" else "previous-day log SF and pressor flag")
@@ -937,6 +952,21 @@ prepare_fit_data <- function(mk, stamp, severity = FALSE) {
   ld$id  <- factor(ld$hospitalization_id,  levels = lv)
   sd_$id <- factor(sd_$hospitalization_id, levels = lv)
   sd_ <- sd_ %>% arrange(id)
+  # Day 0 as an outcome (BASELINE_FORM outcome): one row per patient at the time the
+  # day-0 value was observed. It is added after the entry rules, so the patients are
+  # those of the free form and the hazard still starts at the first later row. The
+  # dose change since the index is 0 there; the dose part (positive markers) has a
+  # day-0 row only when a vasopressor ran that day.
+  if (DAY0_OUTCOME) {
+    if (is.null(mk$y0) || !is.null(mk$model)) stop("marker ", mk$name, ": the outcome baseline form is not written for it; set PBWPFVC_JM_BASELINE=free")
+    first_row <- ld %>% group_by(id) %>% slice_min(vent_day, n = 1, with_ties = FALSE) %>% ungroup()
+    day0_rows <- first_row %>%
+      filter(if (isTRUE(mk$positive)) on_y0 == 1 else TRUE) %>%
+      select(-any_of(c("period", "vent_day"))) %>%
+      left_join(surv_all %>% transmute(hospitalization_id, period = .data[[paste0(mk$y0, "_day")]]), by = "hospitalization_id") %>%
+      mutate(vent_day = period * STEP, log_y = log_y0, l_vtpbw_within = 0)
+    ld <- bind_rows(ld, day0_rows) %>% arrange(id, vent_day) %>% note_step("day0", "day-0 values added as outcome rows")
+  }
   list(ld = ld, sd_ = sd_, entry_steps = entry_steps, sev_center = sev_center, use_rrt = use_rrt)
 }
 
@@ -1018,6 +1048,20 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
                       ", day-0 log S/F", if (identical(mk$own_lag, "l_log_sf")) " left out (the marker's own)" else "",
                       "; no previous-day terms")
   sev_center <- fit_data$sev_center; use_rrt <- fit_data$use_rrt
+  # the covariates' own slopes (outcome form): each fixed covariate of the model, and the
+  # index VT/PBW, standardised over patients, times day. Coded as numbers so a factor's
+  # slopes do not repeat the time spline's own linear part.
+  trend_terms <- character(0)
+  if (DAY0_OUTCOME) {
+    demo <- SEVERITY_ARM_DEMO[[adj_lab]]
+    pts <- ld %>% distinct(id, .keep_all = TRUE)
+    Z <- model.matrix(as.formula(paste("~", paste(c(severity_rhs_for(mk), if (nzchar(demo)) demo, if (HAS_DOSE) "vtpbw_idx"), collapse = " + "))), pts)[, -1, drop = FALSE]
+    Z <- Z[, apply(Z, 2, sd) > 0, drop = FALSE]
+    Z <- scale(Z); colnames(Z) <- paste0("tr_", make.names(colnames(Z), unique = TRUE))
+    colnames(Z) <- gsub("\\.+", "_", colnames(Z))
+    ld[colnames(Z)] <- as.data.frame(Z)[match(ld$id, pts$id), , drop = FALSE]
+    trend_terms <- paste0(colnames(Z), ":vent_day")
+  }
   lv <- levels(ld$id)
   if (isTRUE(mk$positive) || isTRUE(mk$zero_baseline)) {
     on0 <- ld %>% distinct(hospitalization_id, on_y0)
@@ -1044,7 +1088,7 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
                           if (MOD_FORM %in% names(REFVOL_FORMS) || LAMBDA_FORM || TWOTERM_FORM || MOD_FORM == "agedose") SIZE_EXPOSURE,
                           if (TWOTERM_FORM) "lpbw_sd", CHANNELS, CUM_TERM,
                           if (MOD_FORM == "vtpfvc") "vtpfvc_c",
-                          "l_log_sf", "l_pressor", "np_sofa", "sev_anchor_c", if (mk$y %in% PRESSURE_MARKERS) "bmi",
+                          if (!severity) c("l_log_sf", "l_pressor"), "np_sofa", "sev_anchor_c", if (mk$y %in% PRESSURE_MARKERS) "bmi",
                           if (severity) c("sev_sofa", "log_sf_0"), if (adj_lab == "severity_height") "height_cm",
                           "age10"), names(ld))
   n_bad <- vapply(num_cols, function(v) sum(!is.finite(ld[[v]])), integer(1))
@@ -1115,7 +1159,7 @@ fit_one <- function(mk, model = "main", arm = "adjusted") {
            if ((isTRUE(mk$positive) || isTRUE(mk$zero_baseline)) && n_distinct(ld$on_y0) > 1) "on_y0",
            lag_terms, if (severity) c(severity_rhs_for(mk), if (nzchar(SEVERITY_ARM_DEMO[[adj_lab]])) SEVERITY_ARM_DEMO[[adj_lab]]) else base_rhs_for(mk$y),
            if (adjusted && MOD_FORM != "channels") DEMO_RHS,
-           if (adjusted && DEMO_TREND) DEMO_TREND_RHS)
+           if (adjusted && DEMO_TREND) DEMO_TREND_RHS, trend_terms)
   lme_formula <- as.formula(paste("log_y ~", paste(rhs, collapse = " + ")))
   stamp("longitudinal: ", deparse1(lme_formula))
   random_spec <- switch(mk$random,
@@ -1404,7 +1448,7 @@ estimates  <- map_dfr(results, "estimates")
 # Output tag: non-default forms (baseline offset, saturated or no modifier) get
 # their own files so a sensitivity run never overwrites the primary's rows.
 out_tag <- paste0(if (RRT_EVENT) "rrtcause_" else "", restrict_tag,
-                  if (BASELINE_FORM == "offset") "offset_" else "",
+                  if (BASELINE_FORM != "outcome") paste0(BASELINE_FORM, "_") else "",
                   if (MOD_FORM != "disc") paste0(MOD_FORM, "_") else "",
                   if (DEMO_TREND) "demotrend_" else "",
                   if (LME_ONLY) "lmeonly_" else "",

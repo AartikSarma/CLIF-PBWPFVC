@@ -337,3 +337,183 @@ prepost_coverage <- function(patients, panel, marker) {
                  n_pre_measurements = sum(p$phase == "pre"),
                  pre_days = PRE_DAYS, on_days = ON_DAYS)
 }
+
+# ---- Before and after intubation: precision ------------------------------------------
+# The smallest true effect a two-sided 5% test finds with 80% power at this standard
+# error. A flat pre-intubation gradient is evidence only against gradients larger than it.
+mde80 <- function(se) (stats::qnorm(0.975) + stats::qnorm(0.80)) * se
+
+# ---- The day-by-day profile (09) ------------------------------------------------------
+# fit_prepost() compares two slopes and needs two measurements in each period. The
+# profile reads the same question one day at a time from every ventilated patient with a
+# measurement in each period:
+#     y_ij = a_i + day + day * (severity + adjustment + exposure) + on-ventilator day * lv0
+# with one intercept per patient (a_i, so everything fixed about a patient drops out),
+# days cut at whole 24 h from intubation, and the last 24 h before intubation (day -1) as
+# the reference. The exposure's coefficient on day d is how much further apart patients
+# with a smaller and a larger predicted lung are on day d than on day -1, toward injury,
+# per log unit. Under strain the days before -1 are flat and the gap grows from day 0.
+# Least squares (vasopressor dose: conditional Poisson, one intercept per patient), with
+# standard errors clustered by patient. Rows returned:
+#   day             one per day except the reference
+#   mean on the ventilator   the mean of the coefficients of days 0 to ON_DAYS - 1
+#   and on every row p_pretrend, the Wald test that the days before -1 are all zero
+# It does not separate strain from an illness that steepens at intubation: that is what
+# the comparison event below is for.
+PROFILE_REF <- -1L
+# group = 0 reads the comparison-event patients instead, and severity names the severity terms.
+fit_prepost_profile <- function(patients, panel, form, arm, family = "gaussian", sign = 1, vtpbw = TRUE,
+                                group = 1, severity = PREPOST_SEVERITY) {
+  x <- PREPOST_FORMS[[form]]
+  days <- setdiff(seq(-ceiling(PRE_DAYS), ceiling(ON_DAYS) - 1L), PROFILE_REF)
+  out <- tibble::tibble(form = form, adjustment = arm, day = c(days, NA_integer_),
+                        summary = c(rep("day", length(days)), "mean on the ventilator"),
+                        estimate = NA_real_, se = NA_real_, p_pretrend = NA_real_, n_patients = NA_integer_, n_obs = NA_integer_)
+  pats <- patients[patients$vent == group, , drop = FALSE]; vtpbw <- vtpbw && group == 1
+  p <- panel[panel$id %in% pats$id & panel$phase %in% c("pre", "on"), , drop = FALSE]
+  has_both <- intersect(unique(p$id[p$phase == "pre"]), unique(p$id[p$phase == "on"]))
+  p <- p[p$id %in% has_both, , drop = FALSE]
+  if (length(has_both) < MIN_PATIENTS) { out$n_patients <- length(has_both); return(out) }
+  i <- match(p$id, pats$id)
+  rhs <- paste(c(severity, if (nzchar(PREPOST_ADJ[[arm]])) PREPOST_ADJ[[arm]],
+                 if (form == "twoterm_pfvc") "lpbw + ldisc" else "lsmall"), collapse = " + ")
+  C <- stats::model.matrix(stats::as.formula(paste("~", rhs)), data = pats)[i, , drop = FALSE]
+  if (vtpbw) C <- cbind(C, lv0 = pats$lv0[i])
+  day <- pmax(floor(p$t), min(days))
+  X <- do.call(cbind, lapply(days, function(d) {
+    keep <- if (d < 0) colnames(C) != "lv0" else rep(TRUE, ncol(C))
+    M <- C[, keep, drop = FALSE] * (day == d); colnames(M) <- paste0("d", d, "|", colnames(M)); M }))
+  g <- match(i, unique(i)); n_g <- tabulate(g)
+  centre <- function(m) m - (rowsum(m, g, reorder = TRUE) / n_g)[g, , drop = FALSE]
+  Z <- centre(X); keep <- which(colSums(Z^2) > 1e-10); q <- qr(Z[, keep, drop = FALSE]); keep <- keep[q$pivot[seq_len(q$rank)]]
+  Z <- Z[, keep, drop = FALSE]
+  prep <- list(ok = TRUE, Z = Z, ZtZ_inv = solve(crossprod(Z)), centre = centre, cluster = g, group = g,
+               Zraw = X[, keep, drop = FALSE], df_resid = nrow(Z) - ncol(Z) - max(g))
+  fit <- tryCatch(fit_coefs(prep, p$y, family), error = function(e) NULL)
+  out$n_patients <- length(has_both); out$n_obs <- nrow(p)
+  if (is.null(fit)) return(out)
+  k <- match(paste0("d", days, "|", x), names(fit$beta)); ok <- !is.na(k)
+  out$estimate[seq_along(days)[ok]] <- sign * fit$beta[k[ok]]
+  out$se[seq_along(days)[ok]] <- sqrt(diag(fit$V)[k[ok]])
+  pre <- k[ok & days < 0]
+  if (length(pre)) {
+    w <- tryCatch(as.numeric(t(fit$beta[pre]) %*% solve(fit$V[pre, pre, drop = FALSE], fit$beta[pre])), error = function(e) NA_real_)
+    out$p_pretrend <- stats::pchisq(w, length(pre), lower.tail = FALSE)
+  }
+  post <- k[days >= 0]
+  if (!anyNA(post)) {
+    out$estimate[nrow(out)] <- sign * mean(fit$beta[post])
+    out$se[nrow(out)] <- sqrt(sum(fit$V[post, post]) / length(post)^2)
+  }
+  out
+}
+
+# ---- The comparison event: high-flow oxygen or NIV, never intubated (09) ---------------
+# If the lung-size gradient steepens at intubation because the illness does, it should
+# steepen too when other hypoxemic patients get worse and start high-flow nasal oxygen or
+# non-invasive ventilation but are never intubated: the same demographics, a worsening
+# illness, and no set tidal volume. The estimate is the change at intubation minus the
+# change at that event. (NIV does deliver pressure, and HFNC patients can breathe hard, so
+# a small gradient there is possible: subtracting it makes this contrast conservative.)
+# Who: the never-intubated extraction (controls/nosupport/: an ICU stay, room air or nasal
+# cannula before any advanced support, no invasive ventilation in the stay), at the first
+# COMPARISON_DEVICES row; SF below 315 at an SpO2 of 97 or less within 24 h of it (the
+# ventilated cohort's gate); one stay per patient (the last); no patient of the ventilated
+# cohort. CPAP is left out: it is often a home sleep-apnea device. t0 is the event;
+# follow-up ends at the last such row, as it ends at extubation for the ventilated.
+# Severity: SOFA is not scored for these stays, so both arms of this contrast are adjusted
+# for S/F alone (sf_c: the ratio, standardised over both arms together).
+# device names by CLIF version, as the waterfall stores them (lower case)
+COMPARISON_DEVICES <- list("2.1" = c("high flow nc", "nippv"), "3.0" = c("hfnc", "nippv"))
+load_comparison_event <- function(config, vent_patients) {
+  dir <- file.path(config$output_dir, "controls", "nosupport")
+  version <- as.character(config$clif_version)
+  devices <- COMPARISON_DEVICES[[version]]
+  if (is.null(devices)) stop("clif_version '", version, "': no device names for the comparison event; use one of ", paste(names(COMPARISON_DEVICES), collapse = ", "))
+  need <- file.path(dir, c("cohort_demographics.parquet", "cohort_heights_clean.parquet", "cohort_vitals_clean.parquet", "resp_support_waterfall_clean.parquet"))
+  if (!all(file.exists(need))) stop("no never-intubated extraction in ", dir, ": run code/01_build_cohorts.R first")
+  wf <- read_parquet(need[4], col_select = c("hospitalization_id", "recorded_dttm", "device_category", "fio2_set")) %>%
+    dplyr::mutate(device_category = tolower(device_category))
+  ev <- wf %>% dplyr::filter(device_category %in% devices) %>%
+    dplyr::group_by(hospitalization_id) %>% dplyr::summarise(t0 = min(recorded_dttm), t_off = max(recorded_dttm), .groups = "drop")
+  if (any(wf$device_category[wf$hospitalization_id %in% ev$hospitalization_id] %in% c("imv", "vent"))) stop("a never-intubated stay has an invasive-ventilation row")
+  # S/F after the event: each SpO2 (97 or less) with the last FiO2 of the 4 h before it
+  fio2 <- data.table::as.data.table(wf %>% dplyr::filter(hospitalization_id %in% ev$hospitalization_id, !is.na(fio2_set), fio2_set > 0) %>%
+                                      dplyr::transmute(id = hospitalization_id, s = as.numeric(recorded_dttm), fio2 = dplyr::if_else(fio2_set > 1, fio2_set / 100, fio2_set)))
+  spo2 <- data.table::as.data.table(read_parquet(need[3]) %>%
+    dplyr::filter(vital_category == "spo2", !is.na(vital_value), vital_value >= 50, vital_value <= 97) %>%
+    dplyr::inner_join(ev, by = "hospitalization_id") %>%
+    dplyr::filter(recorded_dttm >= t0, as.numeric(difftime(recorded_dttm, t0, units = "hours")) <= 24) %>%
+    dplyr::transmute(id = hospitalization_id, s = as.numeric(recorded_dttm), spo2 = vital_value))
+  data.table::setkeyv(fio2, c("id", "s")); data.table::setkeyv(spo2, c("id", "s"))
+  sf <- tibble::as_tibble(fio2[spo2, roll = 4 * 3600, on = c("id", "s"), mult = "last"]) %>%
+    dplyr::mutate(sf_ratio_raw = spo2 / fio2) %>% dplyr::filter(is.finite(sf_ratio_raw), sf_ratio_raw < 315) %>%
+    dplyr::group_by(id) %>% dplyr::slice_min(s, n = 1, with_ties = FALSE) %>% dplyr::ungroup() %>% dplyr::select(id, sf_ratio_raw)
+  days <- function(a, b) as.numeric(difftime(a, b, units = "days"))
+  sex_code <- c(Male = 1, Female = 2); race_code <- c(WHITE = 1, BLACK = 2, OTHER = 5)     # rspiro's codes, as derive_variables.R
+  read_parquet(need[1]) %>% dplyr::mutate(death_dttm = dplyr::if_else(deceased == 1 & is.na(death_dttm), discharge_dttm, death_dttm)) %>%
+    dplyr::select(hospitalization_id, patient_id, admission_dttm, discharge_dttm, death_dttm, age_at_admission, sex_category, race_category) %>%
+    dplyr::inner_join(ev, by = "hospitalization_id") %>%
+    dplyr::inner_join(read_parquet(need[2]), by = "hospitalization_id") %>%
+    dplyr::inner_join(sf, by = c("hospitalization_id" = "id")) %>%
+    dplyr::filter(!patient_id %in% vent_patients$patient_id, sex_category %in% names(sex_code), race_category %in% names(race_code),
+                  height_cm >= 150, height_cm <= 210, is.finite(age_at_admission)) %>%
+    dplyr::group_by(patient_id) %>% dplyr::slice_max(admission_dttm, n = 1, with_ties = FALSE) %>% dplyr::ungroup() %>%
+    dplyr::mutate(pbw = ifelse(sex_category == "Male", 50, 45.5) + 2.3 * (height_cm / 2.54 - 60),
+                  pfvc = rspiro::pred_GLI(age = age_at_admission, height = height_cm / 100, gender = unname(sex_code[sex_category]),
+                                          ethnicity = unname(race_code[race_category]), param = "FVC")) %>%
+    dplyr::filter(is.finite(pfvc), pfvc > 0, pbw > 0) %>%
+    dplyr::transmute(id = hospitalization_id, patient_id, arm = "HFNC or NIV", vent = 0, t0, t_off_d = days(t_off, t0),
+                     stay_end_d = days(discharge_dttm, t0), death_d = days(death_dttm, t0),
+                     pre_avail_d = pmin(pmax(days(t0, admission_dttm), 0), PRE_DAYS),
+                     age10 = age_at_admission / 10, sex_category = factor(sex_category, levels = c("Male", "Female")),
+                     race_category = factor(race_category, levels = c("WHITE", "BLACK", "OTHER")), height_cm, pbw, pfvc,
+                     sf_ratio_raw, lv0 = 0)
+}
+# the two arms in one patient table, every size term centred on the ventilated
+with_comparison_event <- function(vent_patients, comparison) {
+  v <- vent_patients[vent_patients$vent == 1, , drop = FALSE]
+  keep <- intersect(names(comparison), names(v))
+  d <- dplyr::bind_rows(v[keep], comparison[keep]); on <- d$vent == 1
+  mid <- function(x) x - mean(x[on])
+  d$lpbw <- mid(log(d$pbw)); d$ldisc <- mid(log(d$pbw / d$pfvc)); d$lsmall <- mid(-log(d$pfvc))
+  d$sf_c <- as.numeric(scale(d$sf_ratio_raw))
+  d
+}
+# the change at the comparison event, the change at intubation, and their difference, all
+# from one model with S/F as the severity term in both arms
+fit_prepost_comparison <- function(both, panel, form, arm, family = "gaussian", sign = 1, vtpbw = TRUE) {
+  x <- PREPOST_FORMS[[form]]
+  rhs <- paste(c("sf_c", if (nzchar(PREPOST_ADJ[[arm]])) PREPOST_ADJ[[arm]], if (form == "twoterm_pfvc") "lpbw + ldisc" else "lsmall"), collapse = " + ")
+  out <- tibble::tibble(form = form, adjustment = arm,
+                        quantity = c("change at intubation", "before HFNC or NIV", "change at HFNC or NIV", "difference in changes"),
+                        estimate = NA_real_, se = NA_real_, n_ventilated = NA_integer_, n_comparison = NA_integer_)
+  design <- tibble::tibble(design = "comparison", arms = list(c("ventilated", "HFNC or NIV")), phases = list(c("pre", "on")),
+                           formula = paste0("~ on * vent * (", rhs, ")", if (vtpbw) " + lv_on" else ""), target = paste0("on:vent:", x), sign = 1, fails_if = "")
+  ids <- function(a) { p <- panel[panel$id %in% both$id[both$arm == a], ]; length(intersect(p$id[p$phase == "pre"], p$id[p$phase == "on"])) }
+  out$n_ventilated <- ids("ventilated"); out$n_comparison <- ids("HFNC or NIV")
+  prep <- tryCatch(prepare_design(design, both, panel, raw = family == "poisson"), error = function(e) list(ok = FALSE))
+  fit <- if (isTRUE(prep$ok)) fit_coefs(prep, align_outcome(prep, panel), family) else NULL
+  if (is.null(fit)) return(out)
+  pos <- function(term) match(sorted_term(term), sorted_term(names(fit$beta)))
+  kp <- pos(x); kc <- pos(paste0("on:", x)); kd <- pos(design$target)
+  if (anyNA(c(kp, kc, kd))) return(out)
+  b <- fit$beta; V <- fit$V
+  out$estimate <- sign * c(b[[kc]] + b[[kd]], b[[kp]], b[[kc]], b[[kd]])
+  out$se <- sqrt(c(V[kc, kc] + V[kd, kd] + 2 * V[kc, kd], V[kp, kp], V[kc, kc], V[kd, kd]))
+  out
+}
+# The same contrast from the day-by-day profiles, which read many more patients: the
+# lung-size gap that opened after intubation (the mean over days 0 to ON_DAYS - 1, against
+# the last 24 h before) minus the gap that opened after HFNC or NIV. The two groups share no
+# patient, so the profiles are fitted apart and their variances add. It cancels a gradient
+# that the illness has in both groups, whether steady or steepening at the event.
+fit_profile_comparison <- function(both, panel, form, arm, family = "gaussian", sign = 1, vtpbw = TRUE) {
+  one <- function(group) { d <- fit_prepost_profile(both, panel, form, arm, family, sign, vtpbw, group, severity = "sf_c")
+    d[d$summary != "day", , drop = FALSE] }
+  v <- one(1); h <- one(0)
+  tibble::tibble(form = form, adjustment = arm,
+                 quantity = c("mean gap after intubation", "mean gap after HFNC or NIV", "difference in mean gaps"),
+                 estimate = c(v$estimate, h$estimate, v$estimate - h$estimate), se = c(v$se, h$se, sqrt(v$se^2 + h$se^2)),
+                 n_ventilated = v$n_patients, n_comparison = h$n_patients)
+}
