@@ -60,9 +60,11 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   "Table 3", "Main", "Table_3_VT_PFVC_and_VT_PBW_outcomes.csv", "pooling/manuscript_set.R (from each site's cross_sectional/regression_results_long_)",
   "VT/PFVC and VT/PBW with in-hospital mortality and 28-day ventilator-free days",
   paste("Each site's models from script 03, one exposure at a time and both together. Mortality: odds ratio per",
-        "1 percentage point of VT/PFVC or per 1 mL/kg of VT/PBW; ventilator-free days: difference in days per unit.",
+        "1 percentage point of VT/PFVC or per 1 mL/kg of VT/PBW; ventilator-free days: Fine-Gray",
+        "subdistribution hazard ratio of liberation by day 28, death as the competing event (above 1 = sooner off the",
+        "ventilator).",
         "Adjusted: the site's full covariate set; SOFA + S/F only: severity alone. Pooled: common-effect (inverse",
-        "variance) meta-analysis of the site estimates (log odds ratios for mortality), with I2 (I-squared). 95% CIs."),
+        "variance) meta-analysis of the site estimates (log ratios), with I2 (I-squared). 95% CIs."),
 
   "Table 4", "Main", "Table_4_PBW_error_outcomes_and_mechanics.csv", "pooling/manuscript_set.R (from surrogate/all/surrogate_pooled_all.csv)",
   "PBW's error and mortality, respiratory system compliance and spontaneous tidal volume",

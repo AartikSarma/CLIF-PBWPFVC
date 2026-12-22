@@ -431,17 +431,17 @@ if (nrow(regression_results_long)) {
 # mortality), so it lies on the causal pathway / is the identifying variation in
 # the exposure, not a backdoor — conditioning on it is over-adjustment. The single
 # enumerable residual confounder is therefore the FUNCTIONAL FORM of age (a genuine
-# confounder, entered linearly in the main models). Anything beyond that would have
+# confounder, entered as AGE_ADJ, a 4-df spline, in the main models). Anything beyond that would have
 # to be a truly unmeasured common cause acting outside this deterministic structure
 # — exactly what the E-value bounds.
 #
 # This section reports, for each dose in EXPOSURE_TERMS in the mortality OR models
 # (and the 28-day liberation Fine-Gray SHR models, supplement):
-#   1. the per-1-SD estimate under LINEAR age (the main-model specification),
-#   2. the per-1-SD estimate under SPLINE age (race + ns(age, 4) + sex + SOFA + SF):
+#   1. the per-1-SD estimate under LINEAR age (a refit; est_linage),
+#   2. the per-1-SD estimate under SPLINE age (the main model; est_splineage):
 #      the direct bound on nonlinear-age confounding — an estimate unchanged under
 #      flexible age is robust to it; one that collapses was carrying age, and
-#   3. the E-value (point and CI-limit) for the linear-age estimate: the minimum
+#   3. the E-value (point and CI-limit) for the main model's (spline-age) estimate: the minimum
 #      association, on the risk-ratio scale, an unmeasured confounder would need
 #      with BOTH the exposure and the outcome to explain the estimate (or, for the
 #      CI E-value, to move the CI to include the null).
@@ -455,10 +455,11 @@ if (nrow(regression_results_long)) {
 EXPOSURE_TERMS <- c("vtpfvc", "vtpbw")
 exposure_term_labels_ev <- c(vtpfvc = "VT/PFVC", vtpbw = "VT/PBW")
 
-# Spline-age covariate set (mirrors the linear-age set, age10 -> ns(age, 4)).
-# Reused for the mortality and Fine-Gray refits below; the Cox refit is spelled
-# out separately because it carries its own exposure terms.
-spline_covars <- "race_category + ns(age_at_admission, 4) + sex_category + sofa_total + sf10"
+# Linear-age covariate set (the main set with AGE_ADJ -> age10), for the mortality
+# and Fine-Gray refits below. The main models carry the age spline, so the refit that
+# makes this comparison is the linear one. (Until 2026-12-22 the refit was a spline
+# too, and both columns held the same number.)
+linear_covars <- "race_category + age10 + sex_category + sofa_total + sf10"
 
 # Per-SD-rescaled ratio estimate + 95% CI from a fitted model. beta and its SE
 # are the log-OR / log-HR (link scale); multiplying by the exposure SD gives the
@@ -502,15 +503,15 @@ evalue_for <- function(est, lo, hi, type) {
 }
 
 # One model's exposure rows: per-SD estimate under linear age (model_lin) and
-# under spline age (model_spl) side by side, plus the E-value for the linear-age
-# estimate. Both fits use the same sd_data so the per-SD contrast is identical.
+# under spline age (model_spl, the main model) side by side, plus the E-value for
+# the main model's estimate. Both fits use the same sd_data so the per-SD contrast is identical.
 residual_conf_rows <- function(model_lin, model_spl, model_spec, analysis, type, sd_data) {
   lin <- persd_terms(model_lin, sd_data)
   spl <- persd_terms(model_spl, sd_data)
   if (nrow(lin) == 0) return(tibble())
-  ev  <- pmap_dfr(list(lin$estimate, lin$conf_low, lin$conf_high),
+  spl <- spl[match(lin$term, spl$term), ]
+  ev  <- pmap_dfr(list(spl$estimate, spl$conf_low, spl$conf_high),
                   function(e, l, h) as_tibble(evalue_for(e, l, h, type)))
-  spl_i <- match(lin$term, spl$term)
   tibble(
     analysis      = analysis,
     model_spec    = model_spec,
@@ -521,33 +522,33 @@ residual_conf_rows <- function(model_lin, model_spl, model_spec, analysis, type,
     est_linage    = lin$estimate,
     lo_linage     = lin$conf_low,
     hi_linage     = lin$conf_high,
-    est_splineage = spl$estimate[spl_i],
-    lo_splineage  = spl$conf_low[spl_i],
-    hi_splineage  = spl$conf_high[spl_i],
+    est_splineage = spl$estimate,
+    lo_splineage  = spl$conf_low,
+    hi_splineage  = spl$conf_high,
     evalue_point  = ev$evalue_point,
     evalue_ci     = ev$evalue_ci
   )
 }
 
-# --- Spline-age refits of each model (age10 -> ns(age_at_admission, 4)) ---
-mortality_models_spline <- if (!is.null(mortality_models)) {
+# --- Linear-age refits of each model (AGE_ADJ -> age10) ---
+mortality_models_linear <- if (!is.null(mortality_models)) {
   map(exposure_specs, ~ glm(
-    as.formula(paste("deceased ~", .x, "+", spline_covars)),
+    as.formula(paste("deceased ~", .x, "+", linear_covars)),
     data = cross_sectional, family = binomial))
 } else NULL
-fit_vfd_finegray_spline <- function(exposure_spec) fit_vfd_finegray(exposure_spec, spline_covars)
-vfd_cr_models_spline <- if (!is.null(vfd_cr_models)) map(exposure_specs, fit_vfd_finegray_spline) else NULL
+fit_vfd_finegray_linear <- function(exposure_spec) fit_vfd_finegray(exposure_spec, linear_covars)
+vfd_cr_models_linear <- if (!is.null(vfd_cr_models)) map(exposure_specs, fit_vfd_finegray_linear) else NULL
 
 residual_list <- list()
 if (!is.null(mortality_models)) {
   residual_list <- c(residual_list, imap(mortality_models,
-    ~ residual_conf_rows(.x, mortality_models_spline[[.y]], exposure_labels[[.y]],
+    ~ residual_conf_rows(mortality_models_linear[[.y]], .x, exposure_labels[[.y]],
                          "Mortality (in-hospital)", "OR", cross_sectional)))
 }
 if (!is.null(vfd_cr_models)) {
   vfd_sd_data <- cross_sectional %>% filter(!is.na(vfd_time), vfd_time > 0)
   residual_list <- c(residual_list, imap(vfd_cr_models,
-    ~ residual_conf_rows(.x, vfd_cr_models_spline[[.y]], exposure_labels[[.y]],
+    ~ residual_conf_rows(vfd_cr_models_linear[[.y]], .x, exposure_labels[[.y]],
                          "28-day VFDs (liberation)", "HR", vfd_sd_data)))
 }
 residual_confounding <- bind_rows(residual_list)

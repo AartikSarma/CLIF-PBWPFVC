@@ -161,7 +161,8 @@ additive mortality risks) on both cohorts, and `supplement/xsec_vtpbw_gate_colli
   Compliance analysis from `regression_results_long_` that `03` no longer writes.
 - `dev/`: development, simulation and synthetic-data scripts (the causal suite, the
   injury and surrogate simulations and recovery checks, `injury_jm.R` for joint models
-  with the other sizes, `manuscript_tables.R`) and their protocols; `dev/tools/` holds
+  with the other sizes, `manuscript_tables.R`) and their protocols; `RIGOR_REVIEW.md`
+  and `rigor_*.R` test what the analyses can and cannot rule out; `dev/tools/` holds
   `subset_synthetic.R`, `make_synthetic_sites.R`, `calc_external_pfvc.R`,
   `creatinine_positive_control.R`, `enrollment_feasibility.R` and
   `pediatric_pbw_vs_pfvc.R`. Never run at a site. The dev scripts default to every size

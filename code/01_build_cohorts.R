@@ -64,6 +64,13 @@ Sys.unsetenv(c("PBWPFVC_COHORT", "PBWPFVC_VTPBW_GATE"))
 cfg_env <- new.env()
 source(file.path("utils", "config.R"), local = cfg_env)
 paths <- cfg_env$config
+# The cohort steps match CLIF 2.1's mixed-case category values (race "White", sex "Male",
+# ...). On 3.0's lowercase codes no patient has a sex or race, so none has a PBW or PFVC,
+# and the build dies inside the GLI equations. Stop here with the reason instead.
+COHORT_CLIF_VERSIONS <- "2.1"
+if (!as.character(paths$clif_version %||% "2.1") %in% COHORT_CLIF_VERSIONS)
+  stop("01_build_cohorts.R: clif_version '", paths$clif_version, "' is not supported by the cohort steps (supported: ",
+       paste(COHORT_CLIF_VERSIONS, collapse = ", "), "). Their category values have no map for it yet.", call. = FALSE)
 step_dir <- function(cohort) if (cohort == "imv") paths$intermediate_site else
   file.path(paths$intermediate_site, "controls", cohort)
 
