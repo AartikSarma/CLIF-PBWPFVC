@@ -409,19 +409,24 @@ ppc <- read_pooled(inj_dir, "pooled_prepost_coverage.csv")
 if (!is.null(pp) && nrow(pp)) {
   tot <- function(n, masked) if_else(is.na(n), paste0("masked at ", masked, " site(s)"),
                                      paste0(n, if_else(masked > 0, paste0(" (", masked, " site(s) masked)"), "")))
+  if (!"window" %in% names(pp)) pp$window <- "to_day7"
+  if (!is.null(ppc) && !"window" %in% names(ppc)) ppc$window <- "to_day7"
+  WIN_TEXT <- c(matched = "72 h each side (primary)", to_day7 = "72 h before, to day 7 after (sensitivity)")
   cov_cols <- if (!is.null(ppc) && nrow(ppc)) ppc %>%
-    transmute(marker, `Ventilated patients` = n_ventilated_total, `With a period before intubation` = n_pre_total,
+    transmute(marker, window, `Ventilated patients` = n_ventilated_total, `With a period before intubation` = n_pre_total,
               `With both periods` = n_both_total,
               `Both, with a vasopressor before intubation` = if ("n_both_pre_nonzero_total" %in% names(ppc)) n_both_pre_nonzero_total else NA_real_) else
-    tibble(marker = character())
+    tibble(marker = character(), window = character())
   PP_PERIODS <- c("before intubation", "on the ventilator", "change at intubation")
   s8 <- pp %>% mutate(marker = as.character(marker)) %>%
-    left_join(cov_cols %>% mutate(marker = as.character(marker)), by = "marker") %>%
+    left_join(cov_cols %>% mutate(marker = as.character(marker)), by = c("marker", "window")) %>%
     mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))),
+           window = factor(window, names(WIN_TEXT)),
            form = factor(form, c("twoterm_pfvc", "pfvc")), period = factor(period, PP_PERIODS),
            adjustment = factor(adjustment, unique(c(JM_ARM_LEVELS, adjustment)))) %>%
-    arrange(marker, form, adjustment, period) %>%
-    transmute(Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Exposure = exposure,
+    arrange(window, marker, form, adjustment, period) %>%
+    transmute(Window = unname(WIN_TEXT[as.character(window)]),
+              Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)), Exposure = exposure,
               Adjustment = coalesce(unname(JM_ARM_SHORT[as.character(adjustment)]), as.character(adjustment)),
               Period = as.character(period),
               `Per 10% smaller predicted lung (0.1 log units) x100, toward injury, common effect (95% CI)` =

@@ -291,6 +291,21 @@ PREPOST_ADJ <- c(severity = "", severity_age = "splines::ns(age10, 4)", severity
                  severity_race = "race_category", severity_height = "splines::ns(height_cm, 3)")
 PREPOST_SEVERITY <- "sofa_z + sf_z"    # index SOFA and S/F, as the slopes of 06
 prepost_arms <- function(form) setdiff(names(PREPOST_ADJ), if (form != "pfvc") "severity_height")
+# The windows after intubation. Primary: as long as the window before (PRE_DAYS, 72 h),
+# so the two slopes cover stretches of the same length; a 7-day slope averages the
+# steep first days with a later plateau or recovery. Sensitivity: to extubation or
+# ON_DAYS (day 7), the window of 06 and the joint models. Either ends at extubation.
+PREPOST_WINDOWS <- c(matched = PRE_DAYS, to_day7 = ON_DAYS)
+prepost_window_label <- function(w) if (w == "matched")
+  sprintf("%g h before and %g h after intubation (primary)", 24 * PRE_DAYS, 24 * PRE_DAYS) else
+  sprintf("%g h before intubation, to day %g after (sensitivity)", 24 * PRE_DAYS, ON_DAYS)
+# a panel cut to one window after intubation: on-phase rows from t = 0 to the window's
+# end (a pressor bin counts by its midpoint, so a whole bin inside it), then each
+# patient-phase checked again for two measurements MIN_SPAN_D apart
+prepost_window_panel <- function(panel, window) {
+  d <- PREPOST_WINDOWS[[window]]
+  complete_phases(panel[panel$phase != "on" | panel$t < d, , drop = FALSE])
+}
 with_lsmall <- function(patients) {
   lp <- log(patients$pfvc)
   patients$lsmall <- -(lp - mean(lp[patients$vent == 1], na.rm = TRUE))
@@ -335,5 +350,5 @@ prepost_coverage <- function(patients, panel, marker) {
                  n_both = length(intersect(pre, on)),
                  n_both_pre_nonzero = if (marker == "pressor_dose") length(intersect(intersect(pre, on), pos_pre)) else NA_integer_,
                  n_pre_measurements = sum(p$phase == "pre"),
-                 pre_days = PRE_DAYS, on_days = ON_DAYS)
+                 pre_days = PRE_DAYS)
 }
