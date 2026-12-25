@@ -221,7 +221,9 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   paste("Script 09. Strain can act only once the ventilator is on, so lung size should not predict how a marker",
         "moves before intubation. In each ventilated patient with measurements in both periods (two at least 6 h",
         "apart in each), the slope of the log marker (vasopressor dose: of its log mean, zeros kept) is read in the",
-        "3 days before the first invasive-ventilation record and from it to extubation or day 7. Points: the",
+        "72 h before the first invasive-ventilation record and in the 72 h after it (black; primary: windows of the",
+        "same length), or, as a sensitivity analysis, from it to day 7 (grey), each ending at extubation if earlier.",
+        "A 7-day slope averages the steep first days with a later plateau or recovery. Points: the",
         "lung-size gradient before intubation and on the ventilator; diamond: its change at intubation; each per",
         "10% smaller predicted lung (0.1 log units), toward injury, in percent per day, pooled",
         "estimate (as Table S5), 95% CI. Page 1: PBW/PFVC at a fixed PBW (log PBW in the model); page 2: PFVC alone (no PBW term).",
@@ -233,16 +235,17 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
 
   "Table S8", "Supplement", "Table_S8_slopes_before_and_after_intubation.csv", "pooling/manuscript_set.R (from estimates/injury/pooled_prepost.csv)",
   "Negative control: marker slopes before intubation and on the ventilator, pooled, with coverage",
-  paste("Figure S4's estimates for every marker, exposure, adjustment and period, per 10% smaller predicted lung",
-        "(0.1 log units) x100, toward injury: pooled estimate (as Table S5; 95% CI), the smallest true effect the estimate",
-        "would find with 80% power (a flat gradient before intubation rules out only larger ones), k, I2, patients",
+  paste("Figure S4's estimates for each window after intubation (72 h, primary; to day 7, sensitivity), marker,",
+        "exposure, adjustment and period, per 10% smaller predicted lung",
+        "(0.1 log units) x100, toward injury: pooled estimate (as Table S5; 95% CI), the smallest true effect the",
+        "estimate would find with 80% power (a flat gradient before intubation rules out only larger ones), k, I2, patients",
         "summed over sites. Coverage: ventilated patients, those with measurements before intubation, and those with",
         "both periods (vasopressor dose: and any dose before intubation, the only patients its conditional model",
-        "reads), summed over the sites that released them."),
+        "reads), summed over the sites that released them, for each window."),
 
   "Table S9", "Supplement", "Table_S9_day_by_day_around_intubation.csv", "pooling/manuscript_set.R (from estimates/injury/pooled_prepost_profile.csv and _comparison.csv)",
   "The lung-size gap day by day around intubation, and the comparison event, pooled",
-  paste("Figure 4's estimates for every marker, exposure and adjustment, day by day, with the slope version of the comparison, the",
+  paste("Figure 4's estimates for every marker, exposure and adjustment, day by day, with the slope version of the comparison (to day 7), the",
         "smallest true effect each would find with 80% power, patients summed over sites, and each site's test that",
         "the days before intubation are flat.")
 )
