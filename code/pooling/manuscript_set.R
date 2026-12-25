@@ -462,6 +462,7 @@ if (!is.null(ppf) && nrow(ppf)) {
 # Table 5: the lead injury result, the gap after intubation minus the gap after HFNC or NIV
 # =============================================================================
 if (!is.null(ppd) && nrow(ppd)) {
+  p_text <- function(p) case_when(is.na(p) ~ "", p < 0.001 ~ "<0.001", TRUE ~ formatC(p, format = "f", digits = 3))
   key <- c("marker", "form", "exposure", "adjustment")
   gap <- function(q) ppd %>% filter(quantity == q) %>% mutate(ci = ci_text(100 * effect_01, 100 * lo_01, 100 * hi_01, 2))
   by_site <- read_sites("surrogate", "prepost_comparison_") %>% filter(quantity == "difference in mean gaps") %>%
@@ -473,6 +474,9 @@ if (!is.null(ppd) && nrow(ppd)) {
     left_join(gap("mean gap after intubation") %>% select(all_of(key), after = ci), by = key) %>%
     left_join(gap("mean gap after HFNC or NIV") %>% select(all_of(key), event = ci), by = key) %>%
     left_join(by_site, by = key) %>%
+    # the lead test: PBW/PFVC at a fixed PBW, S/F only, the two primary markers
+    mutate(lead = form == "twoterm_pfvc" & adjustment == "severity" & marker %in% PRIMARY_MARKERS,
+           p_holm = replace(rep(NA_real_, n()), lead, holm_primary(marker[lead], p[lead]))) %>%
     mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))), form = factor(form, c("twoterm_pfvc", "pfvc")),
            adjustment = factor(adjustment, unique(c(JM_ARM_LEVELS, adjustment)))) %>%
     arrange(form, marker, adjustment) %>%
@@ -481,7 +485,8 @@ if (!is.null(ppd) && nrow(ppd)) {
                              severity_height = "S/F + height")[as.character(adjustment)],
               `After intubation, pooled (95% CI)` = coalesce(after, "not estimable"),
               `After HFNC or NIV, pooled (95% CI)` = coalesce(event, "not estimable"),
-              across(any_of(paste0("Difference, ", SITE_LABELS))), `Difference, pooled (95% CI)` = coalesce(ci, "not estimable"), Pooling = pooling_text(k), k, `I2` = i2_text(i2),
+              across(any_of(paste0("Difference, ", SITE_LABELS))), `Difference, pooled (95% CI)` = coalesce(ci, "not estimable"),
+              `p, two-sided` = p_text(p), `p, Holm-corrected (two primary markers)` = p_text(p_holm), Pooling = pooling_text(k), k, `I2` = i2_text(i2),
               `Smallest difference it could find (80% power)` = num(100 * mde80_01, 2),
               `Ventilated patients (summed)` = if_else(is.na(k), "", if_else(is.na(n_ventilated_total), "masked", as.character(n_ventilated_total))),
               `Never-intubated patients (summed)` = if_else(is.na(k), "", if_else(is.na(n_comparison_total), "masked", as.character(n_comparison_total))))

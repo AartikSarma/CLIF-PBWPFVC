@@ -279,7 +279,8 @@ before/after contrast (3.2), random-effects pooling (3.5).
 
 **Decided by the investigators:** the before/after contrast against the comparison event leads the
 injury results (Figure 4, Table 5). The joint models follow and describe the course on the
-ventilator (Figure 5, Table 6). `MANUSCRIPT_ANALYSIS_PLAN.md` records the change.
+ventilator (Figure 5, Table 6). Platelets and creatinine are both primary and share one 5% error
+rate by Holm's correction. `MANUSCRIPT_ANALYSIS_PLAN.md` records the change.
 
 **Not in this paper:** the dose test (3.1), and the ARMA reanalysis, which is a separate planned
 paper.
@@ -301,7 +302,6 @@ paper.
    result is about demographics, not the lung.
 5. **Compare with a measured lung.** Where pulmonary function tests or CT volumes exist, check
    that VT over measured volume predicts better than VT/PFVC, and VT/PFVC better than VT/PBW.
-6. **Correct for several primary markers** (Holm), if more than one is named primary.
 
 ## 5. Code tests
 

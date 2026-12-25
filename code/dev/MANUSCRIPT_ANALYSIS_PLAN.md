@@ -30,7 +30,11 @@ Where this section and the rest of the plan differ, this section holds.
 - **What was already seen:** earlier injury results in the local cohort and MIMIC, so this estimate is
   exploratory there. Outside sites have not run the injury analyses and can confirm it,
   if this plan is frozen and registered before the code goes out.
-- **Still to decide before freezing:** how the two primary markers share the 5% error rate.
+- **Two primary markers, one 5% error rate:** Holm's correction, two-sided, on the pooled lead
+  estimate. The marker with the smaller p value must reach p < 0.025; only then is the other
+  tested, at p < 0.05. The hypothesis is supported if either marker passes *toward injury*. A
+  marker that cannot be estimated still counts as one of the two. Confidence intervals are not
+  corrected. Every other marker, exposure and adjustment is secondary, with uncorrected p values.
 
 ## 1. Question and estimand
 

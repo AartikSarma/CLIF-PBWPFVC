@@ -37,11 +37,12 @@ pool_effects <- function(y, se) {
   out <- tibble::tibble(k = k, method = NA_character_, pooled = NA_real_, se = NA_real_, lo = NA_real_, hi = NA_real_,
                         q_p = NA_real_, i2 = NA_real_, tau2 = NA_real_, pi_lo = NA_real_, pi_hi = NA_real_,
                         re_pooled = NA_real_, re_se = NA_real_, re_lo = NA_real_, re_hi = NA_real_,
-                        ce_pooled = NA_real_, ce_se = NA_real_, ce_lo = NA_real_, ce_hi = NA_real_, mde80 = NA_real_, pool_note = "")
+                        ce_pooled = NA_real_, ce_se = NA_real_, ce_lo = NA_real_, ce_hi = NA_real_, mde80 = NA_real_, p = NA_real_, pool_note = "")
   if (k == 0) { out$pool_note <- "no estimate"; return(out) }
   z <- stats::qnorm(0.975)
   if (k == 1) {
     out$method <- POOL_METHOD[["one"]]; out$pooled <- y; out$se <- se; out$lo <- y - z * se; out$hi <- y + z * se; out$mde80 <- smallest_effect(se)
+    out$p <- 2 * stats::pnorm(-abs(y / se))
     return(out)
   }
   ce <- metafor::rma(yi = y, sei = se, method = "EE")
@@ -60,6 +61,8 @@ pool_effects <- function(y, se) {
     out[c("pooled", "se", "lo", "hi")] <- out[c("ce_pooled", "ce_se", "ce_lo", "ce_hi")]
   }
   out$mde80 <- smallest_effect(out$se, if (k >= MIN_K_RANDOM) k - 1 else Inf)
+  # two-sided, from the same distribution as the interval
+  out$p <- 2 * stats::pt(-abs(out$pooled / out$se), if (k >= MIN_K_RANDOM) k - 1 else Inf)
   out
 }
 # the same for a data frame with site, estimate and se, naming the sites it pooled
@@ -68,6 +71,16 @@ pool_sites <- function(d) {
   if (!nrow(d)) return(NULL)
   dplyr::bind_cols(pool_effects(d$estimate, d$se),
                    tibble::tibble(sites = paste(d$site, collapse = ";"), site_estimates = paste(signif(d$estimate, 4), collapse = ";")))
+}
+# Holm's correction for the primary markers of the lead injury result: the two pooled p
+# values share one 5% error rate. PRIMARY_MARKERS is fixed by the analysis plan, so a marker
+# that could not be estimated still counts (n = 2) and never loosens the other's test.
+PRIMARY_MARKERS <- c("platelets", "creatinine")
+holm_primary <- function(marker, p, primary = PRIMARY_MARKERS) {
+  out <- rep(NA_real_, length(p)); i <- which(marker %in% primary)
+  if (anyDuplicated(marker[i])) stop("holm_primary: one row per primary marker")
+  out[i] <- stats::p.adjust(p[i], "holm", n = length(primary))
+  out
 }
 # How a set of pooled rows was pooled, for a figure's caption
 pool_caption <- function(k) {
