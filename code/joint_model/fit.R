@@ -193,7 +193,7 @@ USE_MALA   <- identical(Sys.getenv("PBWPFVC_JM_MALA", "0"), "1")
 CUM_FORM <- Sys.getenv("PBWPFVC_JM_CUM", "none")
 stopifnot(CUM_FORM %in% c("none", "mean", "days"))
 CUM_TERM <- switch(CUM_FORM, none = NULL, mean = "mean_prior_vtpfvc", days = "cum_days_above")
-# The form of the lung-size term. Figure 4 (the default) is "pfvc", described below.
+# The form of the lung-size term. Figure 5 (the default) is "pfvc", described below.
 # "disc" (not in the paper): the within-patient VT/PBW
 # change interacts with centred log PBW/PFVC discordance and, in the adjusted
 # model, with the age spline (the within-demographic adjudicator: discordance is 99%

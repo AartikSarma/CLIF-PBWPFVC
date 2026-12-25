@@ -120,6 +120,8 @@ finish <- function(d, unit) if (!nrow(d)) d else d %>%
          mde80_01 = 0.1 * mde80(se), unit = unit)
 write_out(finish(bind_rows(rows), SLOPE_UNIT), "")
 if (length(profile)) write_out(finish(bind_rows(profile), GAP_UNIT), "_profile")
+for (d in contrast) if (any(is.na(d$estimate)))
+  message("  ", d$marker[1], ", ", d$form[1], ", ", d$adjustment[1], ": not estimable: ", paste(d$quantity[is.na(d$estimate)], collapse = ", "))
 if (length(contrast)) write_out(finish(bind_rows(contrast), SLOPE_UNIT) %>%
                                   mutate(unit = if_else(grepl("mean gap", quantity), GAP_UNIT, SLOPE_UNIT)), "_comparison")
 write_out(bind_rows(coverage), "_coverage")

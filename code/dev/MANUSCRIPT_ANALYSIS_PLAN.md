@@ -8,6 +8,30 @@ builds every item below from a site's result files with the same code for synthe
 and real sites. A table cannot drift from the plan, because no number in it is typed
 by hand.
 
+## Amendment, December 25, 2026: the lead injury result
+
+Where this section and the rest of the plan differ, this section holds.
+
+- **Lead estimate:** the lung-size gap that opens after intubation (mean of days 0 to 6, against the
+  last 24 hours before), minus the gap that opens after starting high-flow oxygen or
+  non-invasive ventilation in hypoxemic patients who are never intubated. Script 09, `difference in
+  mean gaps` in `prepost_comparison_`; Figure 4 and Table 5.
+- **Exposure:** λ = log(PBW/PFVC) at a fixed PBW, with the index VT/PBW held. **Adjustment:** S/F. PFVC alone and the
+  arms adding age, sex, race or height are secondary.
+- **Markers:** platelets primary and creatinine co-primary, as in section 1. Vasopressor dose is secondary.
+- **Assumption:** without the ventilator, the gap would have widened equally in both groups. If the
+  intubated were worsening faster for other reasons, part of that would look like strain.
+- **Second:** the joint models' change since day 0 (Figure 5, Table 6), the course on the ventilator.
+- **Pooling:** random effects from three datasets up, with a prediction interval; with two, each
+  dataset's estimate first and their average beside it. This replaces the pooling rule in section 5.
+- **Why it changed:** in simulation the slopes in section 1 and the joint models could not tell
+  strain from age, or from illness that steepens at intubation; this contrast largely could
+  (`RIGOR_REVIEW.md`, section 3.2).
+- **What was already seen:** earlier injury results in the local cohort and MIMIC, so this estimate is
+  exploratory there. Outside sites have not run the injury analyses and can confirm it,
+  if this plan is frozen and registered before the code goes out.
+- **Still to decide before freezing:** how the two primary markers share the 5% error rate.
+
 ## 1. Question and estimand
 
 **Question.** At a fixed VT/PBW, does a larger tidal volume relative to predicted lung

@@ -37,7 +37,7 @@
 #   pooled_prepost_coverage.csv         09's coverage, summed over sites (and by site)
 # and <root>/All sites/Figure_S3_injury_slopes.pdf, the forest of the unadjusted 06
 # slopes and contrasts, and Figure_S4_slopes_before_and_after_intubation.pdf (09; one
-# page per exposure) and Figure_S5_day_by_day_around_intubation.pdf (09's profile and
+# page per exposure) and Figure_4_day_by_day_around_intubation.pdf (09's profile and
 # comparison event) (lib/manuscript_items.R names them).
 #
 # Usage: uvr run code/pooling/run_pooling.R runs this with the other pooling steps. Alone:
@@ -226,7 +226,7 @@ if (nrow(pp)) {
     message("Figure S4: ", length(pages), " page(s) -> ", ms_path(fig_dir, "Figure S4"))
   }
 }
-# --- 09: the day-by-day profile and the comparison event (Figure S5) -------------------
+# --- 09: the day-by-day profile and the comparison event (Figure 4) -------------------
 prof <- read_site_table("prepost_profile_"); cmp <- read_site_table("prepost_comparison_")
 PP_LABEL <- c(platelets = "Platelets", creatinine = "Creatinine", pressor_dose = "Vasopressor dose", pressor_any = "Any vasopressor")
 PP_FORM <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
@@ -274,7 +274,15 @@ if (nrow(cmp)) {
          "difference in mean gaps" = "Difference")
   d <- pooled_cmp %>% filter(quantity %in% names(Q), adjustment == "severity", marker %in% names(PP_LABEL), is.finite(pooled)) %>%
     mutate(marker = factor(PP_LABEL[marker], PP_LABEL), form = factor(PP_FORM[form], PP_FORM), what = factor(Q[quantity], rev(Q)))
-  if (nrow(d)) s5_pages$comparison <- ggplot(d, aes(100 * effect_01, what, shape = what == "Difference")) +
+  # each dataset's own difference beside the pool: with two datasets these are read first
+  by_site <- cmp %>% filter(quantity == "difference in mean gaps", adjustment == "severity", marker %in% names(PP_LABEL), is.finite(estimate), is.finite(se)) %>%
+    transmute(marker = factor(PP_LABEL[marker], PP_LABEL), form = factor(PP_FORM[form], PP_FORM), what = paste0("Difference, ", site), site,
+              effect_01 = 0.1 * estimate, lo_01 = 0.1 * (estimate - 1.96 * se), hi_01 = 0.1 * (estimate + 1.96 * se))
+  forest_sites <- sort(unique(by_site$site))
+  rows <- c(Q[1:2], paste0("Difference, ", forest_sites), "Difference")
+  d <- bind_rows(d %>% mutate(what = as.character(what), site = SITE_FOREST_POOLED), by_site) %>% mutate(what = factor(what, rev(rows)))
+  if (nrow(d)) s5_pages$comparison <- ggplot(d, aes(100 * effect_01, what, shape = what == "Difference", colour = site)) +
+    scale_colour_manual(values = site_forest_colours(forest_sites), guide = "none") +
     geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
     geom_errorbar(aes(xmin = 100 * lo_01, xmax = 100 * hi_01), width = 0.2, orientation = "y", linewidth = 0.6) + geom_point(size = 3) +
     scale_shape_manual(values = c(`TRUE` = 18, `FALSE` = 16), guide = "none") +
@@ -282,11 +290,11 @@ if (nrow(cmp)) {
     labs(title = "Is it the ventilator, or getting sicker?",
          subtitle = paste0("the lung-size gap that opened over the 7 days after intubation, and after starting HFNC or NIV without intubation\n",
                            "worsening illness would open a gap in both groups; strain only in the ventilated. 95% CI; adjusted for S/F"),
-         caption = paste0("pooled: ", pool_caption(d$k)), x = "% toward injury per 10% smaller predicted lung", y = NULL) + s5_theme
+         caption = paste0("black: pooled, ", pool_caption(d$k), "; colour: each dataset"), x = "% toward injury per 10% smaller predicted lung", y = NULL) + s5_theme
 }
 if (length(s5_pages)) {
-  pdf(ms_path(fig_dir, "Figure S5"), width = 10, height = 8.5); for (pg in s5_pages) print(pg); invisible(dev.off())
-  message("Figure S5: ", length(s5_pages), " page(s) -> ", ms_path(fig_dir, "Figure S5"))
+  pdf(ms_path(fig_dir, "Figure 4"), width = 10, height = 8.5); for (pg in s5_pages) print(pg); invisible(dev.off())
+  message("Figure 4: ", length(s5_pages), " page(s) -> ", ms_path(fig_dir, "Figure 4"))
 }
 if (!nrow(slopes) && !nrow(lag_tbl) && !nrow(pp)) message("pooled_injury: no site returned injury_quick_, injury_lag_ or prepost_ tables; nothing pooled")
 message("pooled_injury complete -> ", out_dir)

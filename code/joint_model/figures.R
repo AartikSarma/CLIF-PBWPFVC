@@ -25,7 +25,7 @@
 #   biotrauma_fig_channels_{tag}.pdf   the channels form only: the contrast per
 #       GLI piece
 #
-# Figure 4 = PBWPFVC_JM_MODIFIER=pfvc, daily grid, 7 days, as set by 08_injury_joint_model.R.
+# Figure 5 = PBWPFVC_JM_MODIFIER=pfvc, daily grid, 7 days, as set by 08_injury_joint_model.R.
 #
 # Convergence: the figure's estimates are gated on the lung-size terms (hollow = the
 # level and divergence did not reach R-hat <= 1.1; fit_convergence(), lib/biotrauma_grid.R);

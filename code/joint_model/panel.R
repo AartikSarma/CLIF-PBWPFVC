@@ -87,7 +87,7 @@ output_dir <- config$output_dir
 final_dir  <- final_dir_for("injury")
 dir.create(final_dir, recursive = TRUE, showWarnings = FALSE)
 
-# --- time grid. Figure 4 (the default) is "daily": one row per ventilator day over
+# --- time grid. Figure 5 (the default) is "daily": one row per ventilator day over
 # PBWPFVC_JM_HORIZON days (7), with a spline in day in the fit. "6h", six-hour
 # periods over the first 48 hours, is kept for development and is not in the paper.
 # Both grids share the joint_model/fit.R / _report.R code through the `period`

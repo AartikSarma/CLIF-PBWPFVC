@@ -245,10 +245,10 @@ manuscript should not present agreement as support for strain.
 
 - `MANUSCRIPT_ANALYSIS_PLAN.md` fixes the primary estimand as the ventilation-specific change
   in slope against the no-support control, with a decision rule. The current manuscript set
-  leads with the joint models' mean gap over days 1 to 7.
+  led with the joint models' mean gap over days 1 to 7. (Resolved: section 4.)
 - The joint-model arms changed on 16 to 18 December, after some real results had been seen.
-- `SYNTHETIC_VALIDATION.md` says the joint models "remain unvalidated". They are Figure 4 and
-  Table 5.
+- `SYNTHETIC_VALIDATION.md` says the joint models "remain unvalidated". They are now Figure 5 and
+  Table 6.
 - The no-support control arm is empty for the marker slopes in the synthetic cohort (38 or 75
   controls, no estimable fit), so the plan's primary contrast has not been exercised end to end
   on these tables.
@@ -277,31 +277,31 @@ In order of value for the argument.
 **Done in this change:** the joint models' change since day 0 (section 3.3), the strengthened
 before/after contrast (3.2), random-effects pooling (3.5).
 
+**Decided by the investigators:** the before/after contrast against the comparison event leads the
+injury results (Figure 4, Table 5). The joint models follow and describe the course on the
+ventilator (Figure 5, Table 6). `MANUSCRIPT_ANALYSIS_PLAN.md` records the change.
+
 **Not in this paper:** the dose test (3.1), and the ARMA reanalysis, which is a separate planned
 paper.
 
 **Still proposed:**
 
-1. **Choose the lead injury result before the next look at real data.** I would lead with script
-   09's gap after intubation minus the comparison event. It is the only one here that rejects
-   the main alternative explanations, and its assumption can be stated in one sentence. The joint
-   model then describes the course on the ventilator.
-2. **Use the outside sites as the confirmation.** Only the local cohort and MIMIC have been analysed
+1. **Use the outside sites as the confirmation.** Only the local cohort and MIMIC have been analysed
    for lung size and injury, so what they show is exploratory. Freeze the code, the primary outcome,
    the estimate, the adjustment set and the pooling rule; register them; then send the code
    out. Few studies of this kind have an untouched confirmation set.
-3. **Compare the intubated with the comparison group** before the event: S/F, SOFA, vasopressors, age
+2. **Compare the intubated with the comparison group** before the event: S/F, SOFA, vasopressors, age
    and λ. If they differ a lot, reweight the comparison group to match.
-4. **Measure how much confounding is needed.** Estimate γ for death in the never-ventilated
+3. **Measure how much confounding is needed.** Estimate γ for death in the never-ventilated
    hypoxemic patients, where strain is impossible. Subtract it, and report the age effect (in
    log-odds per year) that would bring the ventilated estimate to zero. Replace the E-value,
    which assumes an unmeasured confounder; here the confounder is age, which is measured.
-5. **Extend the placebo lung-size formulas to death and the slopes.** They exist, opt-in, for the
+4. **Extend the placebo lung-size formulas to death and the slopes.** They exist, opt-in, for the
    joint models. If random weightings of age, height, sex and race predict as well as GLI, the
    result is about demographics, not the lung.
-6. **Compare with a measured lung.** Where pulmonary function tests or CT volumes exist, check
+5. **Compare with a measured lung.** Where pulmonary function tests or CT volumes exist, check
    that VT over measured volume predicts better than VT/PFVC, and VT/PFVC better than VT/PBW.
-7. **Correct for several primary markers** (Holm), if more than one is named primary.
+6. **Correct for several primary markers** (Holm), if more than one is named primary.
 
 ## 5. Code tests
 

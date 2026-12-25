@@ -5,7 +5,7 @@
 # holds one subfolder per site (each site's final/ renamed to the site name,
 # PBWPFVC_RESULTS_ROOT, default results/). The pooled tables go to All sites/
 # estimates/biotrauma/ and the figures to All sites/ under their manuscript numbers
-# (Figure 4 and S2; lib/manuscript_items.R). All sites/ is excluded from discovery.
+# (Figures 5 and S2; lib/manuscript_items.R). All sites/ is excluded from discovery.
 #
 # How the pooling is done:
 #   units   log_pfvc_sd is standardised inside each site's own panel, so a per-SD
@@ -393,7 +393,7 @@ if (nrow(es)) {
 }
 
 # The injury summary is read two ways: the joint model's mean gap is pooled in section
-# 1b (Figure 4), and the same mean gap from its longitudinal
+# 1b (Figure 5), and the same mean gap from its longitudinal
 # submodel fitted alone (no death correction) is pooled here, under `estimator`, for
 # the divergence check figure.
 LME_METHOD <- "longitudinal only"
@@ -470,7 +470,7 @@ JM_EXPOSURE_ADJ_TEXT <- c(twoterm_pfvc = "the other columns add one of age, sex 
 #     size over days 1 to 7 (the injury summary) read from each fit's longitudinal
 #     submodel alone, with no death correction, site by site and pooled; one page per
 #     exposure and adjustment. Main model, the daily panel, per 0.1 log units.
-#     It checks the joint model's mean gap (Figure 4,
+#     It checks the joint model's mean gap (Figure 5,
 #     below): a fit whose joint model failed to converge still has a longitudinal
 #     submodel, so this figure fills cells the joint-model figure leaves empty.
 #     A site run before Dec 17 has no mean-gap row in its jm_lme_check_ table and is
@@ -521,7 +521,7 @@ for (form in names(JM_EXPOSURE_FORMS)) {
       subtitle = paste0(JM_ARM_SHORT[[adj]], ": severity = ", JM_ARM_SEVERITY_LINES,
                         "\neach site's marker model fitted without the death and extubation parts of its joint model:",
                         "\nno death correction, and no R-hat to fail;",
-                        "\ncompare Figure 4 (the same mean difference, from the joint model)",
+                        "\ncompare Figure 5 (the same mean difference, from the joint model)",
                         "\nthe marker difference averaged over ", days, ", in percent",
                         if (any(d$marker == "any_pressor")) " (log-odds x 100 for the any-vasopressor row)" else "",
                         ", 95% CI; injury upward for every marker",
@@ -535,7 +535,7 @@ for (form in names(JM_EXPOSURE_FORMS)) {
 # Figure S2: PBW/PFVC at a fixed PBW, then PFVC alone; one page per arm, severity only first
 if (length(check_pages)) save_pages(ms_path(out_dir, "Figure S2"), check_pages, width = 11, height = check_height)
 
-# --- Figure 4, the joint-model injury figure, pooled: the mean difference toward injury
+# --- Figure 5, the joint-model injury figure, pooled: the mean difference toward injury
 #     over days 1 to 7 (jm_mean_gap_), one row per marker (platelets, creatinine with
 #     dialysis as a third cause, vasopressor dose, OSI, and any other marker some site
 #     returned except the any-vasopressor sensitivity; PBWPFVC_FIG_MARKERS picks the
@@ -548,7 +548,7 @@ if (length(check_pages)) save_pages(ms_path(out_dir, "Figure S2"), check_pages, 
 #     The full ventilated cohort, main model, the daily panel.
 #     A site whose lung-size terms did not converge is left out of the pool and the
 #     figure and named under it, and so is a site that returned no jm_mean_gap_ table.
-#     Output: All sites/Figure_4_injury_biomarkers_joint_model.pdf
+#     Output: All sites/Figure_5_injury_biomarkers_joint_model.pdf
 draw_pooled_jm_page <- function(form, panel, rrt_sites) {
   ex <- JM_EXPOSURE_FORMS[[form]]; fm <- form; u <- JM_EXPOSURE_UNITS[[form]]
   primary_arm <- function(d) d %>%
@@ -618,7 +618,7 @@ draw_pooled_jm_figure <- function() {
   rrt_sites <- unique(lc$site[lc$marker == "creatinine" & lc$arm_tag == "rrtcause_" & lc$panel_h == panel])
   pages <- compact(map(names(JM_EXPOSURE_FORMS), draw_pooled_jm_page, panel = panel, rrt_sites = rrt_sites))
   if (!length(pages)) return(invisible(NULL))
-  out <- ms_path(out_dir, "Figure 4")
+  out <- ms_path(out_dir, "Figure 5")
   save_pages(out, map(pages, "plot"), width = max(11, max(map_dbl(pages, "width"))), height = max(map_dbl(pages, "height")))
   message("pooled joint-model figure (", length(pages), " page(s): ",
           paste(JM_EXPOSURE_TITLE[map_chr(pages, "form")], collapse = ", "), ") -> ", out)

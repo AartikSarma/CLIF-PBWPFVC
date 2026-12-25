@@ -61,7 +61,7 @@
 # The restrictions, grid and window are read through lib/biotrauma_grid.R, which builds
 # the tag from them (day0_, sevstd_, sf<lo>to<hi>_, nolag_, nodose_, in that order).
 # PBWPFVC_VTPBW_GATE=0 (the ungated cohort) changes the folder, final/ungated/, not the tag.
-# Figure 4 = PBWPFVC_JM_MODIFIER=pfvc, daily grid, 7 days, as set by 08_injury_joint_model.R.
+# Figure 5 = PBWPFVC_JM_MODIFIER=pfvc, daily grid, 7 days, as set by 08_injury_joint_model.R.
 #
 # Usage: uvr run code/joint_model/report.R
 # =============================================================================

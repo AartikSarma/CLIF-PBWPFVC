@@ -14,7 +14,8 @@
 #                each site's estimates and their pool)
 #   Table 4, S7  PBW's error with mortality, compliance and PSV (surrogate_pooled_<label>.csv)
 #   Figure 3     the same, by site and pooled (04, 05 surrogate_ tables)
-#   Table 5, S4  the joint models (estimates/biotrauma/)
+#   Table 5      the lead injury result: after intubation minus after HFNC or NIV (09)
+#   Table 6, S4  the joint models (estimates/biotrauma/)
 #   Table S2     lambda left after each adjustment (02 surrogate_identifiability_)
 #   Table S3     E-values (03 evalues_)
 #   Table S5, S6 the injury slopes and day-by-day changes (estimates/injury/)
@@ -259,7 +260,7 @@ if (!is.null(sp)) {
   note(id, paste0("no pooled surrogate table (surrogate/", label, "/); the surrogate_pool step needs two or more sites"))
 
 # =============================================================================
-# Tables 5 and S4: the joint models, pooled
+# Tables 6 and S4: the joint models, pooled
 # =============================================================================
 MARKER <- c(platelets = "Platelets", creatinine = "Creatinine", pressor_dose = "Vasopressor dose", osi = "OSI",
             any_pressor = "Any vasopressor (sensitivity)")
@@ -287,7 +288,7 @@ if (!is.null(lc) && nrow(lc)) {
     filter(panel_days(panel_h) == max(panel_days(panel_h), na.rm = TRUE)) %>%
     mutate(day = horizon_h / 24, marker_lab = coalesce(MARKER[marker], marker),
            fit = if_else(arm_tag == "rrtcause_", "dialysis as a competing cause", "main"))
-  # Table 5: the fit Figure 4 draws (creatinine with dialysis as a competing cause where
+  # Table 6: the fit Figure 5 draws (creatinine with dialysis as a competing cause where
   # returned), the gap averaged over days 1 to 7 only, without the any-vasopressor
   # sensitivity, for each exposure. The difference on each day is in Table S4 (since
   # Dec 18; the time term is linear, so the mean carries what the days did).
@@ -315,8 +316,8 @@ if (!is.null(lc) && nrow(lc)) {
       arrange(Exposure, marker, adjustment) %>%
       transmute(Exposure = as.character(Exposure), Marker = marker_lab, Fit = fit,
                 Adjustment = unname(JM_ARM_SHORT[as.character(adjustment)]), across(starts_with("Mean")))
-    write_item(t5, "Table 5")
-  } else note("Table 5", "no pooled joint-model mean gap (a site run before Dec 17 has no jm_mean_gap_ table: rerun 08 there)")
+    write_item(t5, "Table 6")
+  } else note("Table 6", "no pooled joint-model mean gap (a site run before Dec 17 has no jm_mean_gap_ table: rerun 08 there)")
   s4 <- bind_rows(
     if (!is.null(mg)) mg %>% transmute(Family = "Mean gap (joint model)", Exposure, marker, Marker = marker_lab, Fit = fit,
                                        Adjustment = JM_ARM_SHORT[as.character(adjustment)], When = when, est, lo_, hi_, k, i2, ce_est, ce_l, ce_h),
@@ -338,7 +339,7 @@ if (!is.null(lc) && nrow(lc)) {
               `Per 10% smaller predicted lung (0.1 log units) x100, pooled (95% CI)` = ci_text(est, lo_, hi_), Pooling = pooling_text(k), k, `I2` = i2_text(i2),
               `Sensitivity: common effect (95% CI)` = ci_if(k >= MIN_K_RANDOM, ce_est, ce_l, ce_h))
   write_item(s4, "Table S4")
-} else for (id in c("Table 5", "Table S4")) note(id, "no pooled joint-model table (estimates/biotrauma/); run the biotrauma step")
+} else for (id in c("Table 6", "Table S4")) note(id, "no pooled joint-model table (estimates/biotrauma/); run the biotrauma step")
 
 # =============================================================================
 # Table S2: lambda left after each adjustment; Table S3: E-values
@@ -456,6 +457,36 @@ if (!is.null(ppf) && nrow(ppf)) {
     arrange(marker, form, adjustment, factor(part, unique(part)), ord) %>% select(-marker, -form, -adjustment, -part, -ord)
   write_item(s9, "Table S9")
 } else note("Table S9", "no pooled day-by-day table (estimates/injury/pooled_prepost_profile.csv); run 09 at the sites, then the injury step")
+
+# =============================================================================
+# Table 5: the lead injury result, the gap after intubation minus the gap after HFNC or NIV
+# =============================================================================
+if (!is.null(ppd) && nrow(ppd)) {
+  key <- c("marker", "form", "exposure", "adjustment")
+  gap <- function(q) ppd %>% filter(quantity == q) %>% mutate(ci = ci_text(100 * effect_01, 100 * lo_01, 100 * hi_01, 2))
+  by_site <- read_sites("surrogate", "prepost_comparison_") %>% filter(quantity == "difference in mean gaps") %>%
+    mutate(cell = ci_text(10 * estimate, 10 * (estimate - 1.96 * se), 10 * (estimate + 1.96 * se), 2)) %>%
+    select(all_of(key), site, cell) %>% pivot_wider(names_from = site, values_from = cell, names_glue = "Difference, {site}")
+  # every row a dataset returned, so a model that could not be fitted reads "not estimable"
+  t5 <- by_site %>% select(all_of(key)) %>% distinct() %>%
+    left_join(gap("difference in mean gaps"), by = key) %>%
+    left_join(gap("mean gap after intubation") %>% select(all_of(key), after = ci), by = key) %>%
+    left_join(gap("mean gap after HFNC or NIV") %>% select(all_of(key), event = ci), by = key) %>%
+    left_join(by_site, by = key) %>%
+    mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))), form = factor(form, c("twoterm_pfvc", "pfvc")),
+           adjustment = factor(adjustment, unique(c(JM_ARM_LEVELS, adjustment)))) %>%
+    arrange(form, marker, adjustment) %>%
+    transmute(Exposure = exposure, Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)),
+              Adjustment = c(severity = "S/F only", severity_age = "S/F + age", severity_sex = "S/F + sex", severity_race = "S/F + race",
+                             severity_height = "S/F + height")[as.character(adjustment)],
+              `After intubation, pooled (95% CI)` = coalesce(after, "not estimable"),
+              `After HFNC or NIV, pooled (95% CI)` = coalesce(event, "not estimable"),
+              across(any_of(paste0("Difference, ", SITE_LABELS))), `Difference, pooled (95% CI)` = coalesce(ci, "not estimable"), Pooling = pooling_text(k), k, `I2` = i2_text(i2),
+              `Smallest difference it could find (80% power)` = num(100 * mde80_01, 2),
+              `Ventilated patients (summed)` = if_else(is.na(k), "", if_else(is.na(n_ventilated_total), "masked", as.character(n_ventilated_total))),
+              `Never-intubated patients (summed)` = if_else(is.na(k), "", if_else(is.na(n_comparison_total), "masked", as.character(n_comparison_total))))
+  write_item(t5, "Table 5")
+} else note("Table 5", "no pooled comparison (estimates/injury/pooled_prepost_comparison.csv); run 09 at the sites, then the injury step")
 
 # =============================================================================
 # The figures the other steps draw, and INDEX.md
