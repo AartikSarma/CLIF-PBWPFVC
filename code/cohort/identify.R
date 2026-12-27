@@ -150,6 +150,9 @@ clif_crrt <- if (crrt_available) {
 # tables are optional in CLIF; an absent one is reported, as for crrt_therapy.
 DIALYSIS_PROCEDURE_CODES <- c("90935", "90937", "90945", "90947",      # CPT: haemodialysis; dialysis other than HD
                               "5A1D70Z", "5A1D80Z", "5A1D90Z")        # ICD-10-PCS: intermittent, prolonged intermittent, continuous
+# cohort_esrd keeps this broad set (the joint model's default, PBWPFVC_JM_ESRD=cohort);
+# 09 narrows it to N18.6 / 585.6 from hospital_diagnosis itself (lib/renal.R), since a
+# stay where dialysis starts also carries Z99.2 and CKD 5 is not dialysis.
 ESRD_DIAGNOSIS_CODES     <- c("N185", "N186", "Z992",                  # ICD-10-CM: CKD 5, ESRD, dialysis dependence
                               "5855", "5856", "V4511")                 # ICD-9-CM equivalents
 optional_clif <- function(tbl) file.exists(file.path(tables_path, paste0("clif_", tbl, ".", file_type)))

@@ -76,8 +76,8 @@
 #                                 ESRD or renal replacement by day 7
 #   prepost_baseline_quartiles_<site>.csv  the marker's median before the event by quartile
 #                                 of the exposure (cells under min_cell show no value)
-# Creatinine stops at the first CRRT or dialysis record and ESRD patients leave, in both
-# groups, as in the joint model (PBWPFVC_PREPOST_RRT=keep reads it as recorded); the
+# Creatinine stops at the first CRRT or dialysis record and ESRD patients (N18.6 or 585.6,
+# lib/renal.R) leave, in both groups (PBWPFVC_PREPOST_RRT=keep reads it as recorded); the
 # coverage table counts them.
 # Usage: uvr run code/09_pre_post_intubation.R
 # =============================================================================
@@ -87,6 +87,7 @@ source(here::here("code", "lib", "biotrauma_grid.R"))
 source(here::here("code", "lib", "causal_common.R"))
 source(here::here("code", "lib", "surrogate_common.R"))   # masking
 source(here::here("code", "lib", "injury_common.R"))
+source(here::here("code", "lib", "renal.R"))              # ESRD: N18.6 or 585.6
 
 t_start <- Sys.time()
 site <- config$site_name
@@ -113,10 +114,10 @@ if (!is.null(comparison)) message("  comparison event: ", masked_n(n_comparison_
 both <- if (!is.null(comparison) && nrow(comparison)) with_comparison_event(patients, comparison) else NULL
 if (!is.null(both)) message("  comparison event: ", sum(both$vent == 0), " never-intubated hypoxemic patients starting HFNC or NIV")
 
-# Creatinine stops at renal replacement and ESRD patients leave, as in the joint model
+# Creatinine stops at renal replacement and ESRD patients (lib/renal.R) leave
 # (lib/injury_common.R, cut_at_rrt). PBWPFVC_PREPOST_RRT=keep reads creatinine as recorded.
 cut_rrt <- "creatinine" %in% markers && Sys.getenv("PBWPFVC_PREPOST_RRT", "cut") != "keep"
-rrt <- if ("creatinine" %in% markers) tryCatch(load_rrt_records(config), error = function(e) { message("  renal replacement records not read: ", conditionMessage(e)); NULL })
+rrt <- if ("creatinine" %in% markers) tryCatch(load_rrt_records(config, ids = c(patients$id[patients$vent == 1], if (!is.null(comparison)) comparison$id)), error = function(e) { message("  renal replacement records not read: ", conditionMessage(e)); NULL })
 if (is.null(rrt)) cut_rrt <- FALSE
 if ("creatinine" %in% markers) message("  creatinine: ", if (cut_rrt) "stopped at the first CRRT or dialysis record; ESRD patients left out" else "as recorded (no renal-replacement cut)")
 rrt_counts <- NULL   # from the widest creatinine panel cut: patients left out or cut, per group

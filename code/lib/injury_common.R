@@ -542,10 +542,12 @@ fit_profile_comparison <- function(both, panel, form, arm, family = "gaussian", 
 # As the joint model (joint_model/panel.R, 21a): renal replacement is the first CRRT
 # record or dialysis procedure of the stay (script 01's cohort_crrt and cohort_dialysis).
 # Creatinine after it is the machine's, not the kidney's, so each patient's creatinine
-# stops at its start, and a patient with ESRD (cohort_esrd) has no creatinine at all. Both
-# extractions are read (ventilated and never intubated). A site without a table has no
-# record of that kind; the joint model's summary says which tables a site has.
-load_rrt_records <- function(config) {
+# stops at its start, and a patient with ESRD has no creatinine at all. ESRD is
+# lib/renal.R's definition (N18.6 or 585.6), read for `ids` from the site's
+# hospital_diagnosis table; without that table, cohort_esrd's broader set stands in and
+# a message says so. Both extractions are read (ventilated and never intubated). A site
+# without a table has no record of that kind.
+load_rrt_records <- function(config, ids = NULL) {
   dirs <- c(config$output_dir, file.path(config$output_dir, "controls", "nosupport"))
   read_all <- function(file, cols) purrr::map_dfr(dirs, function(d) {
     f <- file.path(d, file); if (file.exists(f)) read_parquet(f, col_select = dplyr::all_of(cols)) else NULL })
@@ -553,8 +555,13 @@ load_rrt_records <- function(config) {
     dplyr::bind_rows(read_all("cohort_dialysis.parquet", c("hospitalization_id", "recorded_dttm")))
   start <- if (nrow(start)) start %>% dplyr::filter(!is.na(recorded_dttm)) %>% dplyr::group_by(id = hospitalization_id) %>%
     dplyr::summarise(rrt_start = min(recorded_dttm), .groups = "drop") else tibble::tibble(id = character(), rrt_start = as.POSIXct(character()))
-  esrd <- read_all("cohort_esrd.parquet", "hospitalization_id")
-  list(start = start, esrd = unique(if (nrow(esrd)) esrd$hospitalization_id else character()))
+  esrd <- if (!is.null(ids)) read_esrd_ids(config, ids) else NULL
+  if (is.null(esrd)) {
+    message("  ESRD: no hospital_diagnosis table read; cohort_esrd's broader codes (N18.5, N18.6, Z99.2 and ICD-9) stand in")
+    esrd <- read_all("cohort_esrd.parquet", "hospitalization_id")
+    esrd <- if (nrow(esrd)) esrd$hospitalization_id else character()
+  }
+  list(start = start, esrd = unique(as.character(esrd)))
 }
 # A creatinine panel (id, phase, t days from the patient's t0, y) cut at renal replacement:
 # rows at or after its start leave, and ESRD patients leave. complete_phases() runs again,
