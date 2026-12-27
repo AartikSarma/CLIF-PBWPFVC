@@ -218,8 +218,11 @@ message("  ", length(jobs), " fit sets on ", workers, " worker(s) in ", round(as
 res <- bind_rows(rows) %>% mutate(effect_01 = 0.1 * gamma, lo_01 = 0.1 * (gamma - 1.96 * se_gamma), hi_01 = 0.1 * (gamma + 1.96 * se_gamma),
                                      p_gamma = 2 * stats::pnorm(-abs(gamma / se_gamma)))
 write_out(res, "")
-write_out(bind_rows(panels, tibble(marker = "all", arm = "no-support control left out: cleaned record shows invasive ventilation",
-                                   n_patients = n_ctrl_imv, n_measurements = NA_integer_)), "_panels")
+# panels is a named list: bind it first, because bind_rows() would read a named list
+# beside a data frame as columns and nest each panel as a data-frame column
+write_out(bind_rows(bind_rows(panels),
+                    tibble(marker = "all", arm = "no-support control left out: cleaned record shows invasive ventilation",
+                           n_patients = as.integer(n_ctrl_imv), n_measurements = NA_integer_)), "_panels")
 
 size_label <- function(x) dplyr::recode(x, !!!SURROGATE_SIZES)
 # the figure: the main ventilated slopes, and the ICU-clock contrast at the main window
