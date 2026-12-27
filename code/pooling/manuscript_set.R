@@ -499,6 +499,77 @@ if (!is.null(ppd) && nrow(ppd)) {
 } else note("Table 5", "no pooled comparison (estimates/injury/pooled_prepost_comparison.csv); run 09 at the sites, then the injury step")
 
 # =============================================================================
+# Table S10 and Figure S5: the before/after comparison at each site (script 09)
+# =============================================================================
+# The gap after intubation, the gap after HFNC or NIV and their difference, for each
+# site and pooled, every marker, exposure and adjustment (Table 5 shows each site's
+# difference only). Figure S5's last page: the ventilated day-by-day gap by site.
+cmp_site <- read_sites("surrogate", "prepost_comparison_")
+if (nrow(cmp_site) && !is.null(ppd) && nrow(ppd)) {
+  Q10 <- c("mean gap after intubation" = "After intubation", "mean gap after HFNC or NIV" = "After HFNC or NIV (never intubated)",
+           "difference in mean gaps" = "Difference")
+  ADJ10 <- c(severity = "S/F only", severity_age = "S/F + age", severity_sex = "S/F + sex", severity_race = "S/F + race", severity_height = "S/F + height")
+  site_rows <- cmp_site %>% filter(quantity %in% names(Q10)) %>%
+    transmute(marker, form, exposure, adjustment, quantity, site, est = 10 * estimate, lo = 10 * (estimate - 1.96 * se), hi = 10 * (estimate + 1.96 * se),
+              n_v = as.character(n_ventilated), n_c = as.character(n_comparison), k = NA_real_, i2 = NA_real_)
+  pool_rows <- ppd %>% filter(quantity %in% names(Q10)) %>%
+    transmute(marker, form, exposure, adjustment, quantity, site = SITE_FOREST_POOLED, est = 100 * effect_01, lo = 100 * lo_01, hi = 100 * hi_01,
+              n_v = if_else(is.na(n_ventilated_total), "masked", as.character(n_ventilated_total)),
+              n_c = if_else(is.na(n_comparison_total), "masked", as.character(n_comparison_total)), k, i2)
+  site_levels <- sort(unique(site_rows$site))
+  s10 <- bind_rows(site_rows, pool_rows) %>%
+    mutate(marker = factor(marker, unique(c(names(INJ_MARKER), marker))), form = factor(form, c("twoterm_pfvc", "pfvc")),
+           adjustment = factor(adjustment, unique(c(names(ADJ10), adjustment))), quantity = factor(quantity, names(Q10)),
+           site = factor(site, c(site_levels, SITE_FOREST_POOLED)))
+  write_item(s10 %>% arrange(form, marker, adjustment, quantity, site) %>%
+    transmute(Exposure = exposure, Marker = coalesce(INJ_MARKER[as.character(marker)], as.character(marker)),
+              Adjustment = coalesce(ADJ10[as.character(adjustment)], as.character(adjustment)), Estimate = Q10[as.character(quantity)],
+              Dataset = as.character(site), `Per 10% smaller predicted lung x100, toward injury (95% CI)` = ci_text(est, lo, hi, 2),
+              Pooling = if_else(site == SITE_FOREST_POOLED, pooling_text(k), ""), `I2` = i2_text(i2),
+              `Ventilated patients` = n_v, `Never-intubated patients` = n_c), "Table S10")
+  fcols <- site_forest_colours(site_levels)
+  d <- s10 %>% filter(is.finite(est)) %>%
+    mutate(row = factor(paste(Q10[as.character(quantity)], site, sep = " | "),
+                        rev(as.vector(outer(Q10, c(site_levels, SITE_FOREST_POOLED), paste, sep = " | ")))),
+           panel = factor(coalesce(ADJ10[as.character(adjustment)], as.character(adjustment)), unique(c(ADJ10, as.character(adjustment)))))
+  FORM10 <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
+  combos <- d %>% distinct(marker, form) %>% arrange(form, marker)
+  pages <- lapply(seq_len(nrow(combos)), function(i) {
+    mk <- as.character(combos$marker[i]); fm <- as.character(combos$form[i])
+    dm <- d %>% filter(marker == mk, form == fm) %>% droplevels()
+    ggplot(dm, aes(est, row, colour = as.character(site), shape = site == SITE_FOREST_POOLED)) +
+      geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+      geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.25, orientation = "y", linewidth = 0.5) + geom_point(size = 2.2) +
+      scale_colour_manual(values = fcols, guide = "none") + scale_shape_manual(values = c(`TRUE` = 18, `FALSE` = 16), guide = "none") +
+      facet_wrap(~ panel, ncol = 3, scales = "free_x") +
+      labs(title = paste0(coalesce(INJ_MARKER[mk], mk), ", ", FORM10[[fm]], ": the gap after intubation and after HFNC or NIV, at each site"),
+           subtitle = "mean gap over days 0 to 6 against the last 24 h before the event, % toward injury per 10% smaller predicted lung, 95% CI\ncolour: each dataset; black diamond: pooled",
+           x = "% toward injury per 10% smaller predicted lung", y = NULL) + site_forest_theme(9)
+  })
+  # the ventilated day-by-day gap by site (the comparison group's days are not kept by 09)
+  prof_site <- read_sites("surrogate", "prepost_profile_")
+  if (nrow(prof_site)) {
+    dp <- prof_site %>% filter(summary == "day", adjustment == "severity", is.finite(estimate), is.finite(se)) %>%
+      transmute(marker, form, site, day = as.numeric(day), est = 10 * estimate, lo = 10 * (estimate - 1.96 * se), hi = 10 * (estimate + 1.96 * se))
+    dp <- bind_rows(dp, dp %>% distinct(marker, form, site) %>% mutate(day = -1, est = 0, lo = NA_real_, hi = NA_real_)) %>%
+      mutate(marker = coalesce(INJ_MARKER[marker], marker), form = c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")[form])
+    pages$profile <- ggplot(dp, aes(day, est, colour = site)) +
+      geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") + geom_vline(xintercept = -0.5, colour = "grey70") +
+      geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.15, position = position_dodge(0.4), na.rm = TRUE) +
+      geom_point(position = position_dodge(0.4), size = 1.8) + scale_colour_manual(values = fcols, name = NULL) +
+      facet_grid(marker ~ form, scales = "free_y") + scale_x_continuous(breaks = -3:6) +
+      labs(title = "The lung-size gap in the ventilated, day by day, at each site",
+           subtitle = "% toward injury per 10% smaller predicted lung against the last 24 h before intubation (day -1), 95% CI; S/F and SOFA only",
+           x = "Day from intubation", y = "% toward injury") + site_forest_theme(9) + theme(legend.position = "bottom")
+  }
+  pdf(ms_path(out_dir, "Figure S5"), width = 11, height = 8.5); for (pg in pages) print(pg); invisible(dev.off())
+  note("Figure S5", paste0("made: ", length(pages), " page(s)"))
+} else {
+  note("Table S10", "no prepost_comparison_<site>.csv tables; run 09 at the sites")
+  note("Figure S5", "no prepost_comparison_<site>.csv tables; run 09 at the sites")
+}
+
+# =============================================================================
 # The figures the other steps draw, and INDEX.md
 # =============================================================================
 for (id in MANUSCRIPT_ITEMS$id[grepl("\\.pdf$", MANUSCRIPT_ITEMS$file)]) {
