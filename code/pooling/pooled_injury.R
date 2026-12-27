@@ -182,7 +182,7 @@ with_window <- function(d) {
 pp <- with_window(read_site_table("prepost_"))
 cov_tbl <- with_window(read_site_table("prepost_coverage_"))
 if (nrow(cov_tbl)) {
-  cov_cols <- intersect(c("n_ventilated", "n_pre", "n_on", "n_both", "n_both_pre_nonzero"), names(cov_tbl))
+  cov_cols <- intersect(c("n_ventilated", "n_pre", "n_on", "n_both", "n_both_pre_nonzero", "n_comparison_excluded_imv"), names(cov_tbl))
   cov_tbl <- cov_tbl %>% mutate(across(all_of(cov_cols), as.character))
   pooled_cov <- cov_tbl %>% group_by(marker, window, window_label) %>%
     summarise(k_sites = n_distinct(site), across(all_of(cov_cols), ~ if (all(is.na(.x))) NA_real_ else count_total(.x), .names = "{.col}_total"),

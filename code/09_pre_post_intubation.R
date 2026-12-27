@@ -85,12 +85,19 @@ write_out <- function(x, name)
 markers <- trimws(strsplit(Sys.getenv("PBWPFVC_PREPOST_MARKERS", "platelets,creatinine,pressor_dose"), ",")[[1]])
 markers <- intersect(markers, c("platelets", "creatinine", "pressor_dose", "pressor_any"))   # markers with a pre-intubation record
 
-patients <- with_lsmall(as.data.frame(load_causal_patients(config)))
+patients_raw <- load_causal_patients(config)
+patients <- with_lsmall(as.data.frame(patients_raw))
 message("pre_post [", site, "]: ", sum(patients$vent == 1), " ventilated patients; before = ", 24 * PRE_DAYS,
         " h before intubation; after = ", 24 * PRE_DAYS, " h (primary) or to day ", ON_DAYS, " (sensitivity), each to extubation")
 
 comparison <- tryCatch(load_comparison_event(config, patients[patients$vent == 1, ]),
                        error = function(e) { message("  comparison event left out: ", conditionMessage(e)); NULL })
+# never-intubated stays left out because their cleaned record shows invasive
+# ventilation (waterfall_imv_ids): counted here and in the coverage table
+masked_n <- function(n) if (is.na(n)) "NA" else if (n > 0 && n < min_cell) paste0("<", min_cell) else as.character(n)
+n_comparison_imv <- if (is.null(comparison)) NA_integer_ else { k <- attr(comparison, "n_excluded_imv"); if (is.null(k)) 0L else as.integer(k) }
+if (!is.null(comparison)) message("  comparison event: ", masked_n(n_comparison_imv),
+                                  " never-intubated stay(s) left out: their cleaned record shows invasive ventilation")
 both <- if (!is.null(comparison) && nrow(comparison)) with_comparison_event(patients, comparison) else NULL
 if (!is.null(both)) message("  comparison event: ", sum(both$vent == 0), " never-intubated hypoxemic patients starting HFNC or NIV")
 
@@ -103,7 +110,8 @@ for (m in markers) {
   for (w in names(PREPOST_WINDOWS)) {
     panel <- prepost_window_panel(panel_all, w)
     coverage[[paste(m, w)]] <- prepost_coverage(patients, panel, m) %>%
-      mutate(window = w, window_label = prepost_window_label(w), on_days = PREPOST_WINDOWS[[w]], .after = marker)
+      mutate(window = w, window_label = prepost_window_label(w), on_days = PREPOST_WINDOWS[[w]], .after = marker) %>%
+      mutate(n_comparison_excluded_imv = n_comparison_imv)
     message("  ", m, ", ", prepost_window_label(w), ": ", coverage[[paste(m, w)]]$n_both,
             " ventilated patients with measurements in both periods")
     for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))

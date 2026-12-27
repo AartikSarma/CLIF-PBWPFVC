@@ -99,8 +99,14 @@ control_window_h <- suppressWarnings(as.numeric(Sys.getenv("PBWPFVC_CONTROL_INDE
 if (!is.finite(control_window_h) || control_window_h <= 0) control_window_h <- 6
 CONTROL_WINDOWS <- unique(c(control_window_h, 24))
 
-patients <- as.data.frame(load_causal_patients(config))
+patients_raw <- load_causal_patients(config)
+patients <- as.data.frame(patients_raw)
 message("injury_quick [", site, "]: ", sum(patients$vent == 1), " ventilated patients")
+# never-intubated controls left out because their cleaned respiratory record shows
+# invasive ventilation (lib/causal_common.R's waterfall_imv_ids)
+n_ctrl_imv <- attr(patients_raw, "n_ctrl_imv_dropped"); if (is.null(n_ctrl_imv)) n_ctrl_imv <- NA_integer_
+message("  no-support control: ", if (is.na(n_ctrl_imv)) "NA" else if (n_ctrl_imv > 0 && n_ctrl_imv < min_cell) paste0("<", min_cell) else n_ctrl_imv,
+        " never-intubated stay(s) left out: their cleaned record shows invasive ventilation")
 
 # the SD of the patients' own slopes of the log marker on the ventilator (the scale of d)
 slope_sd <- function(panel) {
@@ -212,7 +218,8 @@ message("  ", length(jobs), " fit sets on ", workers, " worker(s) in ", round(as
 res <- bind_rows(rows) %>% mutate(effect_01 = 0.1 * gamma, lo_01 = 0.1 * (gamma - 1.96 * se_gamma), hi_01 = 0.1 * (gamma + 1.96 * se_gamma),
                                      p_gamma = 2 * stats::pnorm(-abs(gamma / se_gamma)))
 write_out(res, "")
-write_out(bind_rows(panels), "_panels")
+write_out(bind_rows(panels, tibble(marker = "all", arm = "no-support control left out: cleaned record shows invasive ventilation",
+                                   n_patients = n_ctrl_imv, n_measurements = NA_integer_)), "_panels")
 
 size_label <- function(x) dplyr::recode(x, !!!SURROGATE_SIZES)
 # the figure: the main ventilated slopes, and the ICU-clock contrast at the main window

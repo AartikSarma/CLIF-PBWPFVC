@@ -127,6 +127,23 @@ CAUSAL_DENOMINATORS <- c(pfvc = "ldisc", pfvc_age25 = "ldisc25", tlc = "ldisc_tl
 # patients (IMV within 6 h of ICU admission, no room air or cannula between) and the
 # control keeps the patients whose hypoxemic index falls within control_window_h of
 # ICU admission.
+# Never-intubated stays whose cleaned respiratory record still shows invasive
+# ventilation. identify.R picks the never-intubated extraction (controls/nosupport/) from
+# the RAW respiratory table: no row with device imv or a set tidal volume. The cleaned
+# record (utils/process_resp_support_waterfall.R) then fills a missing device from the
+# ventilator mode: a row with no device but an invasive mode (assist control-volume
+# control, SIMV, pressure control) becomes imv. Such a stay was charted on a ventilator
+# mode, so it is not clearly never intubated, and every analysis that needs a
+# never-intubated stay leaves it out: the no-support control of 06 and 07 (here) and the
+# HFNC/NIV comparison event of 09 (load_comparison_event). Returns their ids.
+waterfall_imv_ids <- function(dir) {
+  f <- file.path(dir, "resp_support_waterfall_clean.parquet")
+  if (!file.exists(f)) return(character(0))
+  wf <- read_parquet(f, col_select = c("hospitalization_id", "device_category", "tidal_volume_set"))
+  unique(wf$hospitalization_id[tolower(dplyr::coalesce(wf$device_category, "")) %in% c("imv", "vent") |
+                                 (!is.na(wf$tidal_volume_set) & wf$tidal_volume_set > 0)])
+}
+
 load_causal_patients <- function(config, vent_only = FALSE, clock = c("intubation", "icu"), control_window_h = 6) {
   clock <- match.arg(clock)
   site_root <- dirname(config$output_dir)
@@ -145,6 +162,14 @@ load_causal_patients <- function(config, vent_only = FALSE, clock = c("intubatio
   ctrl <- if (vent_only) NULL else read_parquet(ctrl_file) %>%
     select(all_of(keep), escalation_dttm, any_of(c("bmi", "icu_admission_dttm"))) %>% mutate(arm = "no support", vtpbw = NA_real_, crs = NA_real_, peep_set = NA_real_)
   if (!is.null(ctrl) && !"bmi" %in% names(ctrl)) ctrl$bmi <- NA_real_
+  # never-intubated controls whose cleaned record shows invasive ventilation leave
+  # (waterfall_imv_ids); the count travels as an attribute of the result
+  n_ctrl_imv <- 0L
+  if (!is.null(ctrl)) {
+    drop_ids <- intersect(ctrl$hospitalization_id, waterfall_imv_ids(ctrl_dir))
+    n_ctrl_imv <- length(drop_ids)
+    if (n_ctrl_imv) ctrl <- ctrl[!ctrl$hospitalization_id %in% drop_ids, , drop = FALSE]
+  }
   # the on switch: the stay's first invasive-ventilation record
   wf_file <- file.path(config$output_dir, "resp_support_waterfall_clean.parquet")
   if (!file.exists(wf_file)) stop("missing ", wf_file, ": run script 02 first")
@@ -205,7 +230,8 @@ load_causal_patients <- function(config, vent_only = FALSE, clock = c("intubatio
                   ~ .x - mean(.x[vent == 1], na.rm = TRUE))) %>%
     select(id, patient_id, arm, vent, t0, t_off_d, stay_end_d, pre_avail_d, death_d, age10, age_z,
            sex_category, race_category, height_cm, pbw, pfvc, ptlc, pva, pfrc, pfvc_age25, crs, peep_set, index_lag_h, sf_ratio_raw = sf_ratio, laer0, lbmi, lpbw, lage, lrest, ldisc, ldisc25, ldisc_norace, ldisc_tlc, ldisc_va,
-           fp, lv0, sofa_z, sf_z, sofa_total, vtpbw)
+           fp, lv0, sofa_z, sf_z, sofa_total, vtpbw) %>%
+    structure(n_ctrl_imv_dropped = n_ctrl_imv)
 }
 
 # The patients with lambda on another denominator. `common` keeps only the patients in

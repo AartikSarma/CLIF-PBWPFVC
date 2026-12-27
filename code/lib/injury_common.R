@@ -431,7 +431,8 @@ fit_prepost_profile <- function(patients, panel, form, arm, family = "gaussian",
 # change at that event. (NIV does deliver pressure, and HFNC patients can breathe hard, so
 # a small gradient there is possible: subtracting it makes this contrast conservative.)
 # Who: the never-intubated extraction (controls/nosupport/: an ICU stay, room air or nasal
-# cannula before any advanced support, no invasive ventilation in the stay), at the first
+# cannula before any advanced support, no invasive ventilation in the stay, in the raw
+# record or in the cleaned one: waterfall_imv_ids), at the first
 # COMPARISON_DEVICES row; SF below 315 at an SpO2 of 97 or less within 24 h of it (the
 # ventilated cohort's gate); one stay per patient (the last); no patient of the ventilated
 # cohort. CPAP is left out: it is often a home sleep-apnea device. t0 is the event;
@@ -451,7 +452,10 @@ load_comparison_event <- function(config, vent_patients) {
     dplyr::mutate(device_category = tolower(device_category))
   ev <- wf %>% dplyr::filter(device_category %in% devices) %>%
     dplyr::group_by(hospitalization_id) %>% dplyr::summarise(t0 = min(recorded_dttm), t_off = max(recorded_dttm), .groups = "drop")
-  if (any(wf$device_category[wf$hospitalization_id %in% ev$hospitalization_id] %in% c("imv", "vent"))) stop("a never-intubated stay has an invasive-ventilation row")
+  # a stay whose cleaned record shows invasive ventilation is not clearly never
+  # intubated (waterfall_imv_ids, lib/causal_common.R): it leaves, and is counted
+  drop_ids <- intersect(ev$hospitalization_id, waterfall_imv_ids(dir))
+  ev <- ev[!ev$hospitalization_id %in% drop_ids, , drop = FALSE]
   # S/F after the event: each SpO2 (97 or less) with the last FiO2 of the 4 h before it
   fio2 <- data.table::as.data.table(wf %>% dplyr::filter(hospitalization_id %in% ev$hospitalization_id, !is.na(fio2_set), fio2_set > 0) %>%
                                       dplyr::transmute(id = hospitalization_id, s = as.numeric(recorded_dttm), fio2 = dplyr::if_else(fio2_set > 1, fio2_set / 100, fio2_set)))
@@ -483,7 +487,8 @@ load_comparison_event <- function(config, vent_patients) {
                      pre_avail_d = pmin(pmax(days(t0, admission_dttm), 0), PRE_DAYS),
                      age10 = age_at_admission / 10, sex_category = factor(sex_category, levels = c("Male", "Female")),
                      race_category = factor(race_category, levels = c("WHITE", "BLACK", "OTHER")), height_cm, pbw, pfvc,
-                     sf_ratio_raw, lv0 = 0)
+                     sf_ratio_raw, lv0 = 0) %>%
+    structure(n_excluded_imv = length(drop_ids))
 }
 # the two arms in one patient table, every size term centred on the ventilated
 with_comparison_event <- function(vent_patients, comparison) {
