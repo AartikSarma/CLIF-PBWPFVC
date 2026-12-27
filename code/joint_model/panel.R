@@ -333,7 +333,23 @@ if (!rrt_sources[["dialysis"]])
   message("*** This site has no patient_procedures table: intermittent dialysis does not censor the creatinine trajectory. ***")
 if (!rrt_sources[["esrd"]])
   message("*** This site has no hospital_diagnosis table: ESRD patients are not identified. ***")
+# Which ESRD definition (PBWPFVC_JM_ESRD):
+#   cohort (default)  cohort_esrd as identify.R wrote it: N18.5, N18.6, Z99.2 and their
+#                     ICD-9 codes. The cached creatinine fits were made under it.
+#   n186              lib/renal.R's N18.6 or 585.6, as 09's before/after design uses
+#                     since December 27, 2026. It changes the creatinine panel, and a
+#                     saved fit is reused by file name whatever the panel: delete the
+#                     creatinine fits (or PBWPFVC_JM_FRESH=1) so they are refitted.
+JM_ESRD <- Sys.getenv("PBWPFVC_JM_ESRD", "cohort")
+stopifnot(JM_ESRD %in% c("cohort", "n186"))
 esrd_ids <- read_parquet(file.path(output_dir, "cohort_esrd.parquet"))$hospitalization_id
+if (JM_ESRD == "n186") {
+  source(here("code", "lib", "renal.R"))
+  narrow <- read_esrd_ids(config, base$hospitalization_id)
+  if (is.null(narrow)) message("*** PBWPFVC_JM_ESRD=n186 but no hospital_diagnosis table was read: cohort_esrd stands. ***") else esrd_ids <- narrow
+}
+message("ESRD (", JM_ESRD, " definition): ", sum(base$hospitalization_id %in% esrd_ids), " patients",
+        if (JM_ESRD == "cohort") "; 09 uses N18.6 or 585.6 only (PBWPFVC_JM_ESRD=n186 here, with a refit of the creatinine fits)" else "")
 rrt <- bind_rows(read_parquet(file.path(output_dir, "cohort_crrt.parquet")) %>% select(hospitalization_id, recorded_dttm),
                  read_parquet(file.path(output_dir, "cohort_dialysis.parquet")) %>% select(hospitalization_id, recorded_dttm)) %>%
   group_by(hospitalization_id) %>%
