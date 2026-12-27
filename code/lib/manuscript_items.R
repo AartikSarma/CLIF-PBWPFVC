@@ -247,7 +247,19 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   "The lung-size gap day by day around intubation, and the comparison event, pooled",
   paste("Figure 4's estimates for every marker, exposure and adjustment, day by day, with the slope version of the comparison (to day 7), the",
         "smallest true effect each would find with 80% power, patients summed over sites, and each site's test that",
-        "the days before intubation are flat.")
+        "the days before intubation are flat."),
+
+  "Table S10", "Supplement", "Table_S10_before_after_by_site.csv", "pooling/manuscript_set.R (from each site's surrogate/prepost_comparison_ and estimates/injury/pooled_prepost_comparison.csv)",
+  "The gap after intubation and after HFNC or NIV, at each site and pooled",
+  paste("Table 5's three estimates (the gap after intubation, the gap after HFNC or NIV in the never intubated, and their",
+        "difference; mean over days 0 to 6 against the last 24 h before the event) for each dataset and pooled, every marker,",
+        "exposure and adjustment, per 10% smaller predicted lung x100, toward injury, 95% CI. Patients as each dataset released them."),
+
+  "Figure S5", "Supplement", "Figure_S5_before_after_by_site.pdf", "pooling/manuscript_set.R",
+  "The before/after comparison at each site",
+  paste("One page per marker and exposure: Table S10's three estimates for each dataset (colour) and pooled (black diamond), one panel per",
+        "adjustment. Last page: the ventilated gap on each day around intubation at each dataset (S/F and SOFA only);",
+        "the comparison group's day-by-day gaps are not kept by script 09.")
 )
 
 # The numbered item's path in the pooled folder; ext overrides the registered one.
