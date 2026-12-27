@@ -537,3 +537,126 @@ fit_profile_comparison <- function(both, panel, form, arm, family = "gaussian", 
                  estimate = c(v$estimate, h$estimate, v$estimate - h$estimate), se = c(v$se, h$se, sqrt(v$se^2 + h$se^2)),
                  n_ventilated = v$n_patients, n_comparison = h$n_patients)
 }
+
+# ---- Renal replacement in the before/after design (09) --------------------------------
+# As the joint model (joint_model/panel.R, 21a): renal replacement is the first CRRT
+# record or dialysis procedure of the stay (script 01's cohort_crrt and cohort_dialysis).
+# Creatinine after it is the machine's, not the kidney's, so each patient's creatinine
+# stops at its start, and a patient with ESRD (cohort_esrd) has no creatinine at all. Both
+# extractions are read (ventilated and never intubated). A site without a table has no
+# record of that kind; the joint model's summary says which tables a site has.
+load_rrt_records <- function(config) {
+  dirs <- c(config$output_dir, file.path(config$output_dir, "controls", "nosupport"))
+  read_all <- function(file, cols) purrr::map_dfr(dirs, function(d) {
+    f <- file.path(d, file); if (file.exists(f)) read_parquet(f, col_select = dplyr::all_of(cols)) else NULL })
+  start <- read_all("cohort_crrt.parquet", c("hospitalization_id", "recorded_dttm")) %>%
+    dplyr::bind_rows(read_all("cohort_dialysis.parquet", c("hospitalization_id", "recorded_dttm")))
+  start <- if (nrow(start)) start %>% dplyr::filter(!is.na(recorded_dttm)) %>% dplyr::group_by(id = hospitalization_id) %>%
+    dplyr::summarise(rrt_start = min(recorded_dttm), .groups = "drop") else tibble::tibble(id = character(), rrt_start = as.POSIXct(character()))
+  esrd <- read_all("cohort_esrd.parquet", "hospitalization_id")
+  list(start = start, esrd = unique(if (nrow(esrd)) esrd$hospitalization_id else character()))
+}
+# A creatinine panel (id, phase, t days from the patient's t0, y) cut at renal replacement:
+# rows at or after its start leave, and ESRD patients leave. complete_phases() runs again,
+# since a cut can leave a phase with one measurement. The counts ride along as attributes,
+# per group (vent 1 / 0): ESRD patients left out, and patients whose creatinine stopped early.
+cut_at_rrt <- function(panel, patients, rrt, complete = TRUE) {
+  pats <- patients[, c("id", "vent", "t0")]
+  s <- dplyr::inner_join(rrt$start, pats, by = "id") %>%
+    dplyr::transmute(id, t_rrt = as.numeric(difftime(rrt_start, t0, units = "days")))
+  p <- dplyr::left_join(panel, s, by = "id")
+  esrd <- p$id %in% rrt$esrd
+  late <- !esrd & !is.na(p$t_rrt) & p$t >= p$t_rrt
+  vent_of <- function(ids) pats$vent[match(unique(ids), pats$id)]
+  counts <- function(ids, g) sum(vent_of(ids) == g)
+  out <- p[!esrd & !late, setdiff(names(p), "t_rrt"), drop = FALSE] %>% complete_phases(complete)
+  structure(out, n_esrd = c(vent = counts(p$id[esrd], 1), comparison = counts(p$id[esrd], 0)),
+            n_cut = c(vent = counts(p$id[late], 1), comparison = counts(p$id[late], 0)))
+}
+
+# ---- Is the post-event change a matter of the pre-event level? (09) -------------------
+# The day-by-day model gives each patient their own intercept, so differences in the level
+# of a marker before the event never show. This check shows them, and asks whether the
+# change after the event depends on them. For the ventilated (event: intubation) and the
+# never intubated (event: HFNC or NIV) apart, per 0.1 log units of a smaller predicted lung:
+#   level, last 24 h          the lung-size gap in the log marker in the 24 h before the event
+#   level, days -3 to -2      the same, 72 to 24 h before
+#   change, by baseline       the mean gap of days 0 to 6 against day -1 (the profile's summary),
+#                             within strata of the days -3 to -2 level. That baseline is not the
+#                             reference day, so a stratum cut on it builds in less regression to
+#                             the mean than a cut on day -1 would
+#   change, all with baseline the same, every patient with a days -3 to -2 level, unstratified
+#   change + baseline x day   sensitivity: the profile with that baseline's own term on every
+#                             day. It conditions on values the pre-event days are read from,
+#                             so its pre-event days are flat by construction; read days 0 to 6
+# The level gaps are least squares, one row per patient (mean log value in the window), with
+# HC1 standard errors. "difference" rows are ventilated minus never intubated. Sign as the
+# profile's: toward injury (creatinine up, platelets down).
+BASELINE_STRATA <- list(creatinine = c(0, 1, 1.5, Inf), platelets = c(0, 150, 300, Inf))
+BASELINE_WINDOWS <- list(`level, last 24 h` = c(-1, 0), `level, days -3 to -2` = c(-3, -1))
+baseline_levels <- function(panel) {
+  lv <- function(w) panel[panel$t >= w[1] & panel$t < w[2], c("id", "y")] %>%
+    dplyr::group_by(id) %>% dplyr::summarise(y = mean(y), .groups = "drop")
+  list(b1 = lv(BASELINE_WINDOWS[[1]]), b32 = lv(BASELINE_WINDOWS[[2]]))
+}
+prepost_baseline_check <- function(both, panel, form, arm, marker, sign = 1, family = "gaussian", vtpbw = TRUE) {
+  x <- PREPOST_FORMS[[form]]
+  rhs <- paste(c("sf_c", if (nzchar(PREPOST_ADJ[[arm]])) PREPOST_ADJ[[arm]], if (form == "twoterm_pfvc") "lpbw + ldisc" else "lsmall"), collapse = " + ")
+  G <- c(`1` = "ventilated", `0` = "HFNC or NIV (never intubated)")
+  row <- function(part, group, est, se, n, stratum = NA_character_)
+    tibble::tibble(form = form, adjustment = arm, part = part, group = group, stratum = stratum, estimate = est, se = se, n_patients = as.integer(n))
+  lev <- baseline_levels(panel)
+  out <- list()
+  # the level gaps, per group and window
+  for (w in names(BASELINE_WINDOWS)) {
+    b <- if (w == names(BASELINE_WINDOWS)[1]) lev$b1 else lev$b32
+    est <- list()
+    for (g in c(1, 0)) {
+      d <- dplyr::inner_join(both[both$vent == g, , drop = FALSE], b, by = "id")
+      r <- if (nrow(d) >= MIN_PATIENTS) tryCatch({
+        f <- stats::lm(stats::as.formula(paste("y ~", rhs)), data = d)
+        c(sign * stats::coef(f)[[x]], sqrt(sandwich::vcovHC(f, type = "HC1")[x, x]))
+      }, error = function(e) c(NA_real_, NA_real_)) else c(NA_real_, NA_real_)
+      est[[as.character(g)]] <- r
+      out[[length(out) + 1]] <- row(w, G[[as.character(g)]], r[1], r[2], nrow(d))
+    }
+    out[[length(out) + 1]] <- row(w, "difference", est[["1"]][1] - est[["0"]][1], sqrt(est[["1"]][2]^2 + est[["0"]][2]^2), NA)
+  }
+  # the change after the event, among patients with a days -3 to -2 level
+  change <- function(pats, part, stratum = NA_character_, severity = "sf_c") {
+    v <- fit_prepost_profile(pats, panel, form, arm, family, sign, vtpbw, 1, severity = severity)
+    h <- fit_prepost_profile(pats, panel, form, arm, family, sign, vtpbw, 0, severity = severity)
+    v <- v[v$summary != "day", ]; h <- h[h$summary != "day", ]
+    dplyr::bind_rows(row(part, G[["1"]], v$estimate, v$se, v$n_patients, stratum), row(part, G[["0"]], h$estimate, h$se, h$n_patients, stratum),
+                     row(part, "difference", v$estimate - h$estimate, sqrt(v$se^2 + h$se^2), NA, stratum))
+  }
+  wb <- dplyr::inner_join(both, lev$b32 %>% dplyr::rename(base = y), by = "id")
+  out[[length(out) + 1]] <- change(wb, "change, all with a days -3 to -2 level")
+  cuts <- BASELINE_STRATA[[marker]]
+  if (!is.null(cuts)) {
+    s <- cut(exp(wb$base), cuts, right = FALSE)
+    for (k in levels(s)) out[[length(out) + 1]] <- change(wb[!is.na(s) & s == k, , drop = FALSE], "change, by days -3 to -2 level", k)
+  }
+  wb$base_z <- as.numeric(scale(wb$base))
+  out[[length(out) + 1]] <- change(wb, "change + baseline x day (sensitivity)", severity = "sf_c + base_z")
+  dplyr::bind_rows(out)
+}
+# The marker by quartile of the exposure, per group and window: patients and the median
+# (and quartiles) of the patient's mean value, on the marker's own scale. A cell under
+# min_cell patients shows no value.
+prepost_baseline_quartiles <- function(both, panel, form, min_cell) {
+  x <- PREPOST_FORMS[[form]]; lev <- baseline_levels(panel)
+  purrr::map_dfr(names(BASELINE_WINDOWS), function(w) {
+    b <- if (w == names(BASELINE_WINDOWS)[1]) lev$b1 else lev$b32
+    purrr::map_dfr(c(1, 0), function(g) {
+      d <- dplyr::inner_join(both[both$vent == g, c("id", x)], b, by = "id")
+      if (nrow(d) < 4) return(NULL)
+      d$q <- dplyr::ntile(d[[x]], 4)
+      d %>% dplyr::group_by(quartile = q) %>%
+        dplyr::summarise(n_patients = dplyr::n(), exposure_lo = min(.data[[x]]), exposure_hi = max(.data[[x]]),
+                         median = stats::median(exp(y)), q25 = stats::quantile(exp(y), 0.25), q75 = stats::quantile(exp(y), 0.75), .groups = "drop") %>%
+        dplyr::mutate(dplyr::across(c(median, q25, q75, exposure_lo, exposure_hi), ~ dplyr::if_else(n_patients < min_cell, NA_real_, .x)),
+                      form = form, window = w, group = c(`1` = "ventilated", `0` = "HFNC or NIV (never intubated)")[[as.character(g)]], .before = 1)
+    })
+  })
+}

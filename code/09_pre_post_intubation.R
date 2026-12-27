@@ -67,6 +67,18 @@
 #                                 mean gaps" is the design's main estimate: it cancels an
 #                                 illness gradient common to both groups and reads the most
 #                                 patients (code/dev/rigor_prepost_sim.R)
+#   prepost_baseline_<site>.csv   (PBWPFVC_PREPOST_BASELINE, default creatinine) the level of
+#                                 the marker before the event by lung size, and whether the
+#                                 change after it depends on that level, per group
+#                                 (lib/injury_common.R, prepost_baseline_check), in three
+#                                 samples: as recorded; stopped at renal replacement with
+#                                 ESRD left out (the primary rule above); and no patient with
+#                                 ESRD or renal replacement by day 7
+#   prepost_baseline_quartiles_<site>.csv  the marker's median before the event by quartile
+#                                 of the exposure (cells under min_cell show no value)
+# Creatinine stops at the first CRRT or dialysis record and ESRD patients leave, in both
+# groups, as in the joint model (PBWPFVC_PREPOST_RRT=keep reads it as recorded); the
+# coverage table counts them.
 # Usage: uvr run code/09_pre_post_intubation.R
 # =============================================================================
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(purrr); library(arrow) })
@@ -101,9 +113,27 @@ if (!is.null(comparison)) message("  comparison event: ", masked_n(n_comparison_
 both <- if (!is.null(comparison) && nrow(comparison)) with_comparison_event(patients, comparison) else NULL
 if (!is.null(both)) message("  comparison event: ", sum(both$vent == 0), " never-intubated hypoxemic patients starting HFNC or NIV")
 
-rows <- list(); coverage <- list(); profile <- list(); contrast <- list()
+# Creatinine stops at renal replacement and ESRD patients leave, as in the joint model
+# (lib/injury_common.R, cut_at_rrt). PBWPFVC_PREPOST_RRT=keep reads creatinine as recorded.
+cut_rrt <- "creatinine" %in% markers && Sys.getenv("PBWPFVC_PREPOST_RRT", "cut") != "keep"
+rrt <- if ("creatinine" %in% markers) tryCatch(load_rrt_records(config), error = function(e) { message("  renal replacement records not read: ", conditionMessage(e)); NULL })
+if (is.null(rrt)) cut_rrt <- FALSE
+if ("creatinine" %in% markers) message("  creatinine: ", if (cut_rrt) "stopped at the first CRRT or dialysis record; ESRD patients left out" else "as recorded (no renal-replacement cut)")
+rrt_counts <- NULL   # from the widest creatinine panel cut: patients left out or cut, per group
+load_marker <- function(pats, m, complete = TRUE, cut = cut_rrt) {
+  p <- as.data.frame(load_injury_outcome(config, pats, m, complete))
+  if (m == "creatinine" && cut) p <- cut_at_rrt(p, pats, rrt, complete)
+  p
+}
+note_rrt <- function(p) if (!is.null(attr(p, "n_esrd")))
+  rrt_counts <<- c(n_esrd_left_out = attr(p, "n_esrd")[["vent"]], n_cut_at_rrt = attr(p, "n_cut")[["vent"]],
+                   n_comparison_esrd_left_out = attr(p, "n_esrd")[["comparison"]], n_comparison_cut_at_rrt = attr(p, "n_cut")[["comparison"]])
+baseline_markers <- intersect(trimws(strsplit(Sys.getenv("PBWPFVC_PREPOST_BASELINE", "creatinine"), ",")[[1]]), markers)
+BASELINE_ARMS <- c("severity", "severity_age", "severity_sex", "severity_race")
+
+rows <- list(); coverage <- list(); profile <- list(); contrast <- list(); baseline <- list(); baseline_q <- list()
 for (m in markers) {
-  panel_all <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m)), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
+  panel_all <- tryCatch(load_marker(patients, m), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
   if (is.null(panel_all) || !nrow(panel_all)) next
   sign <- INJURY_OUTCOMES$sign[INJURY_OUTCOMES$marker == m]
   family <- INJURY_OUTCOMES$family[INJURY_OUTCOMES$marker == m]
@@ -112,6 +142,9 @@ for (m in markers) {
     coverage[[paste(m, w)]] <- prepost_coverage(patients, panel, m) %>%
       mutate(window = w, window_label = prepost_window_label(w), on_days = PREPOST_WINDOWS[[w]], .after = marker) %>%
       mutate(n_comparison_excluded_imv = n_comparison_imv)
+    if (m == "creatinine") coverage[[paste(m, w)]] <- coverage[[paste(m, w)]] %>%
+      mutate(rrt_cut = cut_rrt, n_esrd_left_out = NA_integer_, n_cut_at_rrt = NA_integer_,
+             n_comparison_esrd_left_out = NA_integer_, n_comparison_cut_at_rrt = NA_integer_)
     message("  ", m, ", ", prepost_window_label(w), ": ", coverage[[paste(m, w)]]$n_both,
             " ventilated patients with measurements in both periods")
     for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
@@ -119,16 +152,36 @@ for (m in markers) {
         mutate(marker = m, window = w, window_label = prepost_window_label(w), .before = 1)
   }
   # the profile keeps patients with a single measurement in a period
-  loose <- tryCatch(as.data.frame(load_injury_outcome(config, patients, m, complete = FALSE)), error = function(e) NULL)
+  loose <- tryCatch(load_marker(patients, m, complete = FALSE), error = function(e) NULL)
+  if (!is.null(loose) && is.null(both)) note_rrt(loose)
   if (!is.null(loose)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
     profile[[length(profile) + 1]] <- fit_prepost_profile(patients, loose, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
   if (!is.null(both)) {
-    pl <- tryCatch(as.data.frame(load_injury_outcome(config, both, m, complete = FALSE)), error = function(e) NULL)
+    pl <- tryCatch(load_marker(both, m, complete = FALSE), error = function(e) NULL)
+    if (!is.null(pl)) note_rrt(pl)
     if (!is.null(pl)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
       contrast[[length(contrast) + 1]] <- fit_profile_comparison(both, pl, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
-    pb <- tryCatch(as.data.frame(load_injury_outcome(config, both, m)), error = function(e) { message("  ", m, ", comparison: ", conditionMessage(e)); NULL })
+    pb <- tryCatch(load_marker(both, m), error = function(e) { message("  ", m, ", comparison: ", conditionMessage(e)); NULL })
     if (!is.null(pb)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
       contrast[[length(contrast) + 1]] <- fit_prepost_comparison(both, pb, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
+    # does the change after the event depend on the level before it? (prepost_baseline_check)
+    if (m %in% baseline_markers && !is.null(pl)) {
+      raw <- if (m == "creatinine" && cut_rrt) tryCatch(load_marker(both, m, complete = FALSE, cut = FALSE), error = function(e) NULL) else pl
+      samples <- list(`as recorded` = raw)
+      if (m == "creatinine" && !is.null(rrt) && !is.null(raw)) {
+        samples[["stopped at renal replacement, ESRD left out"]] <- if (cut_rrt) pl else cut_at_rrt(raw, both, rrt, FALSE)
+        s <- dplyr::inner_join(rrt$start, both[, c("id", "t0")], by = "id") %>% mutate(t_rrt = as.numeric(difftime(rrt_start, t0, units = "days")))
+        gone <- union(rrt$esrd, s$id[s$t_rrt < ON_DAYS])
+        samples[["no patient with ESRD or renal replacement by day 7"]] <- raw[!raw$id %in% gone, , drop = FALSE]
+      }
+      for (sm in names(samples)) if (!is.null(samples[[sm]])) for (f in names(PREPOST_FORMS)) {
+        baseline_q[[length(baseline_q) + 1]] <- prepost_baseline_quartiles(both, samples[[sm]], f, min_cell) %>% mutate(marker = m, sample = sm, .before = 1)
+        for (a in intersect(prepost_arms(f), BASELINE_ARMS))
+          baseline[[length(baseline) + 1]] <- tryCatch(prepost_baseline_check(both, samples[[sm]], f, a, m, sign, family, CAUSAL_VTPBW),
+                                                       error = function(e) { message("  ", m, " baseline check, ", f, ", ", a, ": ", conditionMessage(e)); NULL }) %>%
+            { if (is.null(.)) NULL else mutate(., marker = m, sample = sm, .before = 1) }
+      }
+    }
   }
 }
 SLOPE_UNIT <- "per 0.1 log units of a smaller predicted lung, toward injury; slope of the log marker per day (vasopressor dose: of its log mean)"
@@ -143,5 +196,14 @@ for (d in contrast) if (any(is.na(d$estimate)))
   message("  ", d$marker[1], ", ", d$form[1], ", ", d$adjustment[1], ": not estimable: ", paste(d$quantity[is.na(d$estimate)], collapse = ", "))
 if (length(contrast)) write_out(finish(bind_rows(contrast), SLOPE_UNIT) %>%
                                   mutate(unit = if_else(grepl("mean gap", quantity), GAP_UNIT, SLOPE_UNIT)), "_comparison")
-write_out(bind_rows(coverage), "_coverage")
+cov <- bind_rows(coverage)
+if (!is.null(rrt_counts) && "n_cut_at_rrt" %in% names(cov)) for (k in names(rrt_counts))
+  cov[[k]][cov$marker == "creatinine"] <- as.integer(rrt_counts[[k]])
+if (!is.null(rrt_counts)) message("  creatinine and renal replacement: ESRD left out ", masked_n(rrt_counts[["n_esrd_left_out"]]), " ventilated, ",
+                                  masked_n(rrt_counts[["n_comparison_esrd_left_out"]]), " never intubated; creatinine stopped early at renal replacement ",
+                                  masked_n(rrt_counts[["n_cut_at_rrt"]]), " ventilated, ", masked_n(rrt_counts[["n_comparison_cut_at_rrt"]]), " never intubated")
+write_out(cov, "_coverage")
+LEVEL_UNIT <- "per 0.1 log units of a smaller predicted lung, toward injury; log marker (level parts: the patient's mean log value in the window; change parts: the mean gap of days 0 to 6 against day -1)"
+if (length(baseline)) write_out(finish(bind_rows(baseline), LEVEL_UNIT), "_baseline")
+if (length(baseline_q)) write_out(bind_rows(baseline_q) %>% mutate(note = "quartile 4 = the smallest predicted lungs (largest exposure); median, q25, q75: the patient's mean value in the window, marker units"), "_baseline_quartiles")
 message("pre_post [", site, "]: done in ", round(as.numeric(difftime(Sys.time(), t_start, units = "mins")), 1), " min -> ", out_dir)

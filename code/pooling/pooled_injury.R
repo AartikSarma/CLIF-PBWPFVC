@@ -35,6 +35,8 @@
 #   pooled_prepost_profile.csv          09, the day-by-day gap around intubation
 #   pooled_prepost_comparison.csv       09, intubation against HFNC or NIV without intubation
 #   pooled_prepost_coverage.csv         09's coverage, summed over sites (and by site)
+#   pooled_prepost_baseline.csv         09, the marker's level before the event by lung size, and the change by that level
+#   prepost_baseline_quartiles_by_site.csv  09, the marker's median before the event by exposure quartile, each site
 # and <root>/All sites/Figure_S3_injury_slopes.pdf, the forest of the unadjusted 06
 # slopes and contrasts, and Figure_S4_slopes_before_and_after_intubation.pdf (09; one
 # page per exposure) and Figure_4_day_by_day_around_intubation.pdf (09's profile and
@@ -182,7 +184,8 @@ with_window <- function(d) {
 pp <- with_window(read_site_table("prepost_"))
 cov_tbl <- with_window(read_site_table("prepost_coverage_"))
 if (nrow(cov_tbl)) {
-  cov_cols <- intersect(c("n_ventilated", "n_pre", "n_on", "n_both", "n_both_pre_nonzero", "n_comparison_excluded_imv"), names(cov_tbl))
+  cov_cols <- intersect(c("n_ventilated", "n_pre", "n_on", "n_both", "n_both_pre_nonzero", "n_comparison_excluded_imv",
+                         "n_esrd_left_out", "n_cut_at_rrt", "n_comparison_esrd_left_out", "n_comparison_cut_at_rrt"), names(cov_tbl))
   cov_tbl <- cov_tbl %>% mutate(across(all_of(cov_cols), as.character))
   pooled_cov <- cov_tbl %>% group_by(marker, window, window_label) %>%
     summarise(k_sites = n_distinct(site), across(all_of(cov_cols), ~ if (all(is.na(.x))) NA_real_ else count_total(.x), .names = "{.col}_total"),
@@ -267,6 +270,17 @@ if (nrow(cmp)) {
     left_join(counts, by = c("marker", "form", "exposure", "adjustment", "quantity", "unit")) %>% per_01()
   write_pooled(pooled_cmp, "pooled_prepost_comparison")
 }
+# 09's check of the level before the event (prepost_baseline_check): pooled per row, and
+# the quartile medians side by side by site (medians do not pool)
+bl <- read_site_table("prepost_baseline_")
+if (nrow(bl)) {
+  keys <- c("marker", "sample", "form", "exposure", "adjustment", "part", "group", "stratum", "unit")
+  counts <- bl %>% group_by(across(all_of(keys))) %>%
+    summarise(n_total = count_total(n_patients), n_sites_masked = count_masked(n_patients), .groups = "drop")
+  write_pooled(pool_by(bl, across(all_of(keys))) %>% left_join(counts, by = keys) %>% per_01(), "pooled_prepost_baseline")
+}
+blq <- read_site_table("prepost_baseline_quartiles_")
+if (nrow(blq)) write_pooled(blq, "prepost_baseline_quartiles_by_site")
 s5_pages <- list()
 s5_theme <- theme_bw(base_size = 11) + theme(panel.grid.minor = element_blank(), panel.grid.major = element_line(colour = "grey92"),
                                              strip.background = element_rect(fill = "grey95"), strip.text = element_text(face = "bold"))
