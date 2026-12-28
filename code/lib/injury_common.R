@@ -383,7 +383,8 @@ fit_prepost_profile <- function(patients, panel, form, arm, family = "gaussian",
   days <- setdiff(seq(-ceiling(PRE_DAYS), ceiling(ON_DAYS) - 1L), PROFILE_REF)
   out <- tibble::tibble(form = form, adjustment = arm, day = c(days, NA_integer_),
                         summary = c(rep("day", length(days)), "mean on the ventilator"),
-                        estimate = NA_real_, se = NA_real_, p_pretrend = NA_real_, n_patients = NA_integer_, n_obs = NA_integer_)
+                        estimate = NA_real_, se = NA_real_, p_pretrend = NA_real_, n_patients = NA_integer_, n_obs = NA_integer_,
+                        n_patients_day = NA_integer_)
   pats <- patients[patients$vent == group, , drop = FALSE]; vtpbw <- vtpbw && group == 1
   p <- panel[panel$id %in% pats$id & panel$phase %in% c("pre", "on"), , drop = FALSE]
   has_both <- intersect(unique(p$id[p$phase == "pre"]), unique(p$id[p$phase == "on"]))
@@ -395,6 +396,8 @@ fit_prepost_profile <- function(patients, panel, form, arm, family = "gaussian",
   C <- stats::model.matrix(stats::as.formula(paste("~", rhs)), data = pats)[i, , drop = FALSE]
   if (vtpbw) C <- cbind(C, lv0 = pats$lv0[i])
   day <- pmax(floor(p$t), min(days))
+  # patients with a value on each day (the reference day's count is not a row)
+  out$n_patients_day[seq_along(days)] <- vapply(days, function(d) length(unique(p$id[day == d])), integer(1))
   X <- do.call(cbind, lapply(days, function(d) {
     keep <- if (d < 0) colnames(C) != "lv0" else rep(TRUE, ncol(C))
     M <- C[, keep, drop = FALSE] * (day == d); colnames(M) <- paste0("d", d, "|", colnames(M)); M }))
@@ -529,13 +532,17 @@ fit_prepost_comparison <- function(both, panel, form, arm, family = "gaussian", 
 # patient, so the profiles are fitted apart and their variances add. It cancels a gradient
 # that the illness has in both groups, whether steady or steepening at the event.
 fit_profile_comparison <- function(both, panel, form, arm, family = "gaussian", sign = 1, vtpbw = TRUE) {
-  one <- function(group) { d <- fit_prepost_profile(both, panel, form, arm, family, sign, vtpbw, group, severity = "sf_c")
-    d[d$summary != "day", , drop = FALSE] }
+  full <- list(`1` = fit_prepost_profile(both, panel, form, arm, family, sign, vtpbw, 1, severity = "sf_c"),
+               `0` = fit_prepost_profile(both, panel, form, arm, family, sign, vtpbw, 0, severity = "sf_c"))
+  one <- function(group) { d <- full[[as.character(group)]]; d[d$summary != "day", , drop = FALSE] }
   v <- one(1); h <- one(0)
-  tibble::tibble(form = form, adjustment = arm,
+  # each group's day-by-day gaps (S/F as severity), kept for the by-site figure
+  days <- dplyr::bind_rows(full[["1"]] %>% dplyr::mutate(group = "ventilated"), full[["0"]] %>% dplyr::mutate(group = "HFNC or NIV (never intubated)"))
+  out <- tibble::tibble(form = form, adjustment = arm,
                  quantity = c("mean gap after intubation", "mean gap after HFNC or NIV", "difference in mean gaps"),
                  estimate = c(v$estimate, h$estimate, v$estimate - h$estimate), se = c(v$se, h$se, sqrt(v$se^2 + h$se^2)),
                  n_ventilated = v$n_patients, n_comparison = h$n_patients)
+  structure(out, days = days)
 }
 
 # ---- Renal replacement in the before/after design (09) --------------------------------

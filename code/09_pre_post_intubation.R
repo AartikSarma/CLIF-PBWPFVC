@@ -61,6 +61,9 @@
 #   prepost_profile_<site>.csv    per marker, exposure, adjustment and day: the gap against
 #                                 the last 24 h before intubation; the mean over days 0 to 6;
 #                                 the test of the days before
+#   prepost_profile_groups_<site>.csv  the day-by-day gaps of the comparison's two groups
+#                                 (ventilated and never intubated, S/F as severity), each
+#                                 day with the patients who have a value on it
 #   prepost_comparison_<site>.csv the change at intubation, the change at HFNC or NIV in the
 #                                 never-intubated, and their difference (S/F as severity),
 #                                 as slopes and as the profiles' mean gaps. "difference in
@@ -132,7 +135,7 @@ note_rrt <- function(p) if (!is.null(attr(p, "n_esrd")))
 baseline_markers <- intersect(trimws(strsplit(Sys.getenv("PBWPFVC_PREPOST_BASELINE", "creatinine"), ",")[[1]]), markers)
 BASELINE_ARMS <- c("severity", "severity_age", "severity_sex", "severity_race")
 
-rows <- list(); coverage <- list(); profile <- list(); contrast <- list(); baseline <- list(); baseline_q <- list()
+rows <- list(); coverage <- list(); profile <- list(); contrast <- list(); baseline <- list(); baseline_q <- list(); profile_groups <- list()
 for (m in markers) {
   panel_all <- tryCatch(load_marker(patients, m), error = function(e) { message("  ", m, ": ", conditionMessage(e)); NULL })
   if (is.null(panel_all) || !nrow(panel_all)) next
@@ -161,7 +164,9 @@ for (m in markers) {
     pl <- tryCatch(load_marker(both, m, complete = FALSE), error = function(e) NULL)
     if (!is.null(pl)) note_rrt(pl)
     if (!is.null(pl)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
-      contrast[[length(contrast) + 1]] <- fit_profile_comparison(both, pl, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
+      { r <- fit_profile_comparison(both, pl, f, a, family, sign, vtpbw = CAUSAL_VTPBW)
+        profile_groups[[length(profile_groups) + 1]] <- attr(r, "days") %>% mutate(marker = m, .before = 1)
+        contrast[[length(contrast) + 1]] <- r %>% mutate(marker = m, .before = 1) }
     pb <- tryCatch(load_marker(both, m), error = function(e) { message("  ", m, ", comparison: ", conditionMessage(e)); NULL })
     if (!is.null(pb)) for (f in names(PREPOST_FORMS)) for (a in prepost_arms(f))
       contrast[[length(contrast) + 1]] <- fit_prepost_comparison(both, pb, f, a, family, sign, vtpbw = CAUSAL_VTPBW) %>% mutate(marker = m, .before = 1)
@@ -193,6 +198,9 @@ finish <- function(d, unit) if (!nrow(d)) d else d %>%
          mde80_01 = 0.1 * mde80(se), unit = unit)
 write_out(finish(bind_rows(rows), SLOPE_UNIT), "")
 if (length(profile)) write_out(finish(bind_rows(profile), GAP_UNIT), "_profile")
+# both groups' day-by-day gaps from the comparison (S/F as the only severity term), with
+# the patients who have a value on each day
+if (length(profile_groups)) write_out(finish(bind_rows(profile_groups), GAP_UNIT), "_profile_groups")
 for (d in contrast) if (any(is.na(d$estimate)))
   message("  ", d$marker[1], ", ", d$form[1], ", ", d$adjustment[1], ": not estimable: ", paste(d$quantity[is.na(d$estimate)], collapse = ", "))
 if (length(contrast)) write_out(finish(bind_rows(contrast), SLOPE_UNIT) %>%

@@ -503,7 +503,7 @@ if (!is.null(ppd) && nrow(ppd)) {
 # =============================================================================
 # The gap after intubation, the gap after HFNC or NIV and their difference, for each
 # site and pooled, every marker, exposure and adjustment (Table 5 shows each site's
-# difference only). Figure S5's last page: the ventilated day-by-day gap by site.
+# difference only). Figure S5's last pages: the day-by-day gaps by site, S/F only and + age.
 cmp_site <- read_sites("surrogate", "prepost_comparison_")
 if (nrow(cmp_site) && !is.null(ppd) && nrow(ppd)) {
   Q10 <- c("mean gap after intubation" = "After intubation", "mean gap after HFNC or NIV" = "After HFNC or NIV (never intubated)",
@@ -544,23 +544,63 @@ if (nrow(cmp_site) && !is.null(ppd) && nrow(ppd)) {
       facet_wrap(~ panel, ncol = 3, scales = "free_x") +
       labs(title = paste0(coalesce(INJ_MARKER[mk], mk), ", ", FORM10[[fm]], ": the gap after intubation and after HFNC or NIV, at each site"),
            subtitle = "mean gap over days 0 to 6 against the last 24 h before the event, % toward injury per 10% smaller predicted lung, 95% CI\ncolour: each dataset; black diamond: pooled",
-           x = "% toward injury per 10% smaller predicted lung", y = NULL) + site_forest_theme(9)
+           x = "% toward injury per 10% smaller predicted lung", y = NULL) + site_forest_theme(9) + theme(plot.margin = margin(8, 8, 8, 14))
   })
-  # the ventilated day-by-day gap by site (the comparison group's days are not kept by 09)
+  # Day-by-day pages, by site: the ventilated (index SOFA and S/F, as the profile of 09),
+  # S/F only and + age; then both groups of the comparison (S/F as the only severity
+  # term, since the never intubated have no SOFA), when the sites returned them. Each
+  # marker keeps one y scale on every day page. Under the points, the patients with a
+  # value that day, by site (masked as returned; sites run before Dec 28 give none).
+  day_rows <- function(d, adj) d %>% filter(summary == "day", adjustment == adj, is.finite(estimate), is.finite(se)) %>%
+    transmute(marker, form, site, day = as.numeric(day), est = 10 * estimate, lo = 10 * (estimate - 1.96 * se), hi = 10 * (estimate + 1.96 * se),
+              n = if ("n_patients_day" %in% names(d)) as.character(n_patients_day) else NA_character_)
   prof_site <- read_sites("surrogate", "prepost_profile_")
-  if (nrow(prof_site)) {
-    dp <- prof_site %>% filter(summary == "day", adjustment == "severity", is.finite(estimate), is.finite(se)) %>%
-      transmute(marker, form, site, day = as.numeric(day), est = 10 * estimate, lo = 10 * (estimate - 1.96 * se), hi = 10 * (estimate + 1.96 * se))
-    dp <- bind_rows(dp, dp %>% distinct(marker, form, site) %>% mutate(day = -1, est = 0, lo = NA_real_, hi = NA_real_)) %>%
-      mutate(marker = coalesce(INJ_MARKER[marker], marker), form = c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")[form])
-    pages$profile <- ggplot(dp, aes(day, est, colour = site)) +
-      geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") + geom_vline(xintercept = -0.5, colour = "grey70") +
-      geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.15, position = position_dodge(0.4), na.rm = TRUE) +
-      geom_point(position = position_dodge(0.4), size = 1.8) + scale_colour_manual(values = fcols, name = NULL) +
-      facet_grid(marker ~ form, scales = "free_y") + scale_x_continuous(breaks = -3:6) +
-      labs(title = "The lung-size gap in the ventilated, day by day, at each site",
-           subtitle = "% toward injury per 10% smaller predicted lung against the last 24 h before intubation (day -1), 95% CI; S/F and SOFA only",
-           x = "Day from intubation", y = "% toward injury") + site_forest_theme(9) + theme(legend.position = "bottom")
+  grp_site <- read_sites("surrogate", "prepost_profile_groups_")
+  day_sets <- list()
+  ADJ_DAY <- c(severity = "S/F only", severity_age = "S/F + age")
+  if (nrow(prof_site)) for (a in names(ADJ_DAY))
+    day_sets[[paste("vent", a)]] <- list(d = day_rows(prof_site, a), title = paste0("The lung-size gap in the ventilated, day by day, at each site: ", c(severity = "SOFA and S/F", severity_age = "SOFA and S/F + age")[[a]]),
+      sub = paste0("adjusted for SOFA and S/F at intubation", if (a == "severity_age") " and age (4-df spline)" else "",
+                   ", each with its own term on every day\n% toward injury per 10% smaller predicted lung against the last 24 h before intubation (day -1), 95% CI"),
+      x = "Day from intubation")
+  if (nrow(grp_site)) for (a in names(ADJ_DAY)) {
+    g <- grp_site %>% filter(group == "HFNC or NIV (never intubated)")
+    if (nrow(g)) day_sets[[paste("ctrl", a)]] <- list(d = day_rows(g, a), title = paste0("The lung-size gap in the never intubated, day by day, at each site: ", ADJ_DAY[[a]]),
+      sub = paste0("adjusted for S/F at the start of HFNC or NIV", if (a == "severity_age") " and age (4-df spline)" else "",
+                   ", each with its own term on every day\n% toward injury per 10% smaller predicted lung against the last 24 h before HFNC or NIV (day -1), 95% CI"),
+      x = "Day from the start of HFNC or NIV")
+  }
+  day_sets <- Filter(function(x) nrow(x$d) > 0, day_sets)
+  if (length(day_sets)) {
+    # one y scale per marker for the two pages of a group (S/F only and + age)
+    all_d <- bind_rows(lapply(names(day_sets), function(k) day_sets[[k]]$d %>% mutate(set = sub(" .*", "", k))))
+    lims <- all_d %>% group_by(set, marker) %>% summarise(ylo = min(c(lo, 0), na.rm = TRUE), yhi = max(c(hi, 0), na.rm = TRUE), .groups = "drop") %>%
+      mutate(gap = 0.07 * (yhi - ylo))
+    n_sites <- length(site_levels)
+    LAB_FORM <- c(twoterm_pfvc = "PBW/PFVC at a fixed PBW", pfvc = "PFVC alone")
+    for (k in names(day_sets)) {
+      ds <- day_sets[[k]]; dd <- ds$d; lim_k <- lims %>% filter(set == sub(" .*", "", k)) %>% select(-set)
+      dd <- bind_rows(dd, dd %>% distinct(marker, form, site) %>% mutate(day = -1, est = 0, lo = NA_real_, hi = NA_real_, n = NA_character_)) %>%
+        left_join(lim_k, by = "marker")
+      cnt <- dd %>% filter(!is.na(n), nzchar(n), n != "NA") %>%
+        mutate(y = ylo - gap * (1.2 + match(site, site_levels) - 1))
+      frame <- lim_k %>% tidyr::crossing(form = unique(dd$form)) %>%
+        transmute(marker, form, y1 = ylo - gap * (n_sites + 0.8), y2 = yhi) %>% tidyr::pivot_longer(c(y1, y2), values_to = "y")
+      lab <- function(z) z %>% mutate(marker = coalesce(INJ_MARKER[marker], marker), form = factor(LAB_FORM[form], LAB_FORM))
+      dd <- lab(dd); cnt <- lab(cnt); frame <- lab(frame)
+      pg <- ggplot(dd, aes(day, est, colour = site)) +
+        geom_blank(data = frame, aes(x = 0, y = y), inherit.aes = FALSE) +
+        geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") + geom_vline(xintercept = -0.5, colour = "grey70") +
+        geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.15, position = position_dodge(0.4), na.rm = TRUE) +
+        geom_point(position = position_dodge(0.4), size = 1.8) +
+        scale_colour_manual(values = fcols, name = NULL) +
+        facet_grid(marker ~ form, scales = "free_y") + scale_x_continuous(breaks = -3:6) +
+        labs(title = ds$title, subtitle = paste0(ds$sub, if (nrow(cnt)) "\nnumbers under the points: patients with a value that day, by site (colour)" else ""),
+             x = ds$x, y = "% toward injury per 10% smaller predicted lung") +
+        site_forest_theme(9) + theme(legend.position = "bottom", plot.margin = margin(8, 8, 8, 14))
+      if (nrow(cnt)) pg <- pg + geom_text(data = cnt, aes(day, y, label = n, colour = site), size = 2.3, show.legend = FALSE)
+      pages[[k]] <- pg
+    }
   }
   pdf(ms_path(out_dir, "Figure S5"), width = 11, height = 8.5); for (pg in pages) print(pg); invisible(dev.off())
   note("Figure S5", paste0("made: ", length(pages), " page(s)"))

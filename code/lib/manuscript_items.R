@@ -258,8 +258,9 @@ MANUSCRIPT_ITEMS <- tibble::tribble(
   "Figure S5", "Supplement", "Figure_S5_before_after_by_site.pdf", "pooling/manuscript_set.R",
   "The before/after comparison at each site",
   paste("One page per marker and exposure: Table S10's three estimates for each dataset (colour) and pooled (black diamond), one panel per",
-        "adjustment. Last page: the ventilated gap on each day around intubation at each dataset (S/F and SOFA only);",
-        "the comparison group's day-by-day gaps are not kept by script 09.")
+        "adjustment. Then the gap on each day around the event at each dataset, S/F only and + age, with one y scale per",
+        "marker on the two pages of each group and the patients with a value that day under the points: the ventilated (adjusted for SOFA and",
+        "S/F at intubation, as 09's profile) and, from sites run since December 28, 2026, the never intubated (S/F only as severity).")
 )
 
 # The numbered item's path in the pooled folder; ext overrides the registered one.
